@@ -124,7 +124,10 @@ if (optional_param('mobileapp', 0, PARAM_INT)) {
 $PAGE->add_body_class('path-mod-interactivevideo');
 
 $contentoptions = \mod_flexbook\util::get_all_activitytypes();
-$interactions = \mod_flexbook\util::get_items($cm->instance, $modulecontext->id);
+// Keyed by the course module id, which is what flexbook_items.cmid holds and what every other
+// reader of this cache uses. Passing the instance id here served, and stored, another activity's
+// interactions whenever some course module id happened to equal this instance id.
+$interactions = \mod_flexbook\util::get_items($cm->id, $modulecontext->id);
 
 // Enable jQuery UI.
 $PAGE->requires->jquery_plugin('ui-css');

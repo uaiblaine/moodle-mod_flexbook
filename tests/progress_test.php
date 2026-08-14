@@ -1,0 +1,678 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_flexbook;
+
+use mod_flexbook\tests\fixtures\flexbook_fixture;
+use mod_flexbook\tests\fixtures\unavailable_lock_factory;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
+require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/unavailable_lock_factory.php');
+
+/**
+ * Tests for the completion writers: their locking, and what they recompute rather than accept.
+ *
+ * A lock held by another request for longer than the timeout is a state nothing single-threaded can
+ * produce, so the tests that turn on the refusal path point $CFG->lock_factory at a factory that
+ * never grants. Each of those carries a control run under the real factory, because a test that
+ * asserts nothing happened passes just as well when nothing was switched on.
+ *
+ * @package    mod_flexbook
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \mod_flexbook\util::save_progress
+ * @covers     \mod_flexbook\util::get_progress
+ * @covers     \mod_flexbook\util::get_or_create_progress
+ * @covers     \mod_flexbook\util::save_log
+ * @covers     \mod_flexbook\util::write_owned_completion_fields
+ * @covers     \mod_flexbook\util::delete_progress_by_id
+ * @covers     \mod_flexbook\util::delete_completion_data
+ * @covers     \mod_flexbook\util::delete_user_data_for_cm
+ * @covers     \mod_flexbook\util::get_cached_items
+ * @covers     \mod_flexbook\util::get_completion_inputs
+ * @covers     \mod_flexbook\util::calculate_completion_percentage
+ * @covers     \mod_flexbook\util::quick_edit
+ * @covers     \mod_flexbook\util::invalidate_items_cache
+ * @covers     \mod_flexbook\util::override_completion_xp
+ * @covers     \flexbook_delete_instance
+ */
+final class progress_test extends \advanced_testcase {
+    use flexbook_fixture;
+
+    /** @var \stdClass The activity under test. */
+    private $flexbook;
+
+    /** @var \stdClass The learner saving progress. */
+    private $learner;
+
+    /**
+     * One activity with a learner enrolled on it.
+     *
+     * @return void
+     */
+    protected function setUp(): void {
+        parent::setUp();
+        $this->resetAfterTest();
+
+        $this->flexbook = $this->create_flexbook();
+        $this->learner = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($this->learner->id, $this->flexbook->courseid, 'student');
+        $this->setUser($this->learner);
+    }
+
+    /**
+     * Mark one interaction done for the learner under test.
+     *
+     * @param \stdClass $item The interaction.
+     * @param array $overrides Values to override in the client payload.
+     * @return \stdClass The completion record save_progress returned.
+     */
+    private function mark_done(\stdClass $item, array $overrides = []): \stdClass {
+        $args = array_merge([
+            'completeditems' => json_encode([(string) $item->id]),
+            'xpclaimed' => 10,
+            'markdone' => true,
+            'hasdetails' => false,
+            'percentage' => 100,
+        ], $overrides);
+
+        return util::save_progress(
+            $this->flexbook->cmid,
+            $this->learner->id,
+            $args['completeditems'],
+            $this->completion_details($item->id, $args['xpclaimed'], $args['hasdetails']),
+            $args['markdone'],
+            'richtext',
+            'the details',
+            1,
+            $args['percentage'],
+            0,
+            0,
+            $args['xpclaimed'],
+            false,
+            $this->flexbook->courseid
+        );
+    }
+
+    /**
+     * The stored XP is what the interaction is worth, not what the client claimed.
+     *
+     * @return void
+     */
+    public function test_save_progress_clamps_the_claimed_xp(): void {
+        global $DB;
+
+        $item = $this->create_item($this->flexbook, ['xp' => 10]);
+        $this->mark_done($item, ['xpclaimed' => 999]);
+
+        $stored = $DB->get_record('flexbook_completion', [
+            'cmid' => $this->flexbook->cmid,
+            'userid' => $this->learner->id,
+        ]);
+        $this->assertEquals(10, $stored->xp);
+
+        // The control: a genuinely smaller claim is respected, so the clamp is a ceiling and not a
+        // constant.
+        $second = $this->create_item($this->flexbook, ['xp' => 10]);
+        $this->mark_done($second, ['xpclaimed' => 4]);
+        $stored = $DB->get_record('flexbook_completion', ['id' => $stored->id]);
+        $this->assertEquals(14, $stored->xp);
+    }
+
+    /**
+     * An id the activity does not own cannot be completed, however plausible it looks.
+     *
+     * @return void
+     */
+    public function test_save_progress_refuses_an_interaction_of_another_activity(): void {
+        $other = $this->create_flexbook();
+        $foreign = $this->create_item($other);
+
+        $this->expectException(\invalid_parameter_exception::class);
+        $this->mark_done($foreign);
+    }
+
+    /**
+     * A non-gradable interaction is not a completion input either.
+     *
+     * @return void
+     */
+    public function test_save_progress_refuses_an_interaction_without_completion(): void {
+        $item = $this->create_item($this->flexbook, ['hascompletion' => 0]);
+
+        $this->expectException(\invalid_parameter_exception::class);
+        $this->mark_done($item);
+    }
+
+    /**
+     * The completed list is merged per item, so a stale client snapshot cannot drop what is stored.
+     *
+     * @return void
+     */
+    public function test_save_progress_merges_the_completed_list(): void {
+        global $DB;
+
+        $first = $this->create_item($this->flexbook);
+        $second = $this->create_item($this->flexbook);
+
+        $this->mark_done($first);
+        // The second request carries the snapshot the page held before the first one landed.
+        $this->mark_done($second, ['completeditems' => json_encode([])]);
+
+        $stored = $DB->get_record('flexbook_completion', [
+            'cmid' => $this->flexbook->cmid,
+            'userid' => $this->learner->id,
+        ]);
+        $completed = array_map('intval', json_decode($stored->completeditems));
+        sort($completed);
+        $this->assertSame([(int) $first->id, (int) $second->id], $completed);
+        $this->assertEquals(100, $stored->completionpercentage);
+    }
+
+    /**
+     * Un-marking removes the item and the percentage follows it back down.
+     *
+     * @return void
+     */
+    public function test_save_progress_recomputes_the_percentage_on_undo(): void {
+        global $DB;
+
+        $first = $this->create_item($this->flexbook);
+        $this->create_item($this->flexbook);
+
+        $this->mark_done($first);
+        $stored = $DB->get_record('flexbook_completion', ['cmid' => $this->flexbook->cmid]);
+        $this->assertEquals(50, $stored->completionpercentage);
+
+        // The client insists it is still complete; the server recomputes from what it stores.
+        $this->mark_done($first, ['markdone' => false, 'percentage' => 100]);
+        $stored = $DB->get_record('flexbook_completion', ['id' => $stored->id]);
+        $this->assertEquals(0, $stored->completionpercentage);
+        $this->assertSame([], json_decode($stored->completeditems));
+    }
+
+    /**
+     * A save that cannot take the learner's lock refuses rather than writing unserialised.
+     *
+     * @return void
+     */
+    public function test_save_progress_refuses_without_the_lock(): void {
+        global $CFG, $DB;
+
+        $item = $this->create_item($this->flexbook);
+
+        // The control: with the real factory the same call writes, so the refusal below is the lock.
+        $this->mark_done($item);
+        $before = $DB->get_record('flexbook_completion', ['cmid' => $this->flexbook->cmid]);
+        $this->assertEquals(10, $before->xp);
+
+        $second = $this->create_item($this->flexbook);
+        $CFG->lock_factory = unavailable_lock_factory::class;
+        try {
+            $this->mark_done($second);
+            $this->fail('A save that cannot take the completion lock should have refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('locktimeout', $e->errorcode);
+            $after = $DB->get_record('flexbook_completion', ['id' => $before->id]);
+            $this->assertEquals($before->completeditems, $after->completeditems);
+            $this->assertEquals($before->xp, $after->xp);
+        }
+    }
+
+    /**
+     * A contended first read serves an unsaved record and creates nothing.
+     *
+     * @return void
+     */
+    public function test_get_progress_creates_no_row_under_contention(): void {
+        global $CFG, $DB;
+
+        $stranger = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($stranger->id, $this->flexbook->courseid, 'student');
+
+        // The control: with the real factory the read creates exactly one row.
+        [$record] = util::get_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid);
+        $this->assertNotEmpty($record->id);
+        $this->assertSame(1, $DB->count_records('flexbook_completion', ['userid' => $this->learner->id]));
+
+        $CFG->lock_factory = unavailable_lock_factory::class;
+        [$contended, $new] = util::get_progress($this->flexbook->cmid, $stranger->id, $this->flexbook->courseid);
+        $this->assertTrue($new);
+        // Named through property_exists() rather than an assertObjectNotHas* assertion: PHPUnit 9
+        // and PHPUnit 11 disagree on which of those two names exists.
+        $this->assertFalse(property_exists($contended, 'id'), 'A contended read must not have created a row.');
+        $this->assertSame(0, $DB->count_records('flexbook_completion', ['userid' => $stranger->id]));
+    }
+
+    /**
+     * A repeated read does not mint a second row for the same learner.
+     *
+     * @return void
+     */
+    public function test_get_progress_is_idempotent(): void {
+        global $DB;
+
+        util::get_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid);
+        util::get_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid);
+
+        $this->assertSame(1, $DB->count_records('flexbook_completion', [
+            'cmid' => $this->flexbook->cmid,
+            'userid' => $this->learner->id,
+        ]));
+    }
+
+    /**
+     * Guests and preview mode get the same two-element shape as a learner, which view.php unpacks.
+     *
+     * @return void
+     */
+    public function test_get_progress_returns_the_same_shape_in_preview(): void {
+        [$progress, $new] = util::get_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid, true);
+
+        $this->assertIsArray($progress);
+        $this->assertArrayHasKey('completeditems', $progress);
+        $this->assertTrue($new);
+    }
+
+    /**
+     * save_log decides the completion id itself; the client's is a value it was handed at page load.
+     *
+     * @return void
+     */
+    public function test_save_log_resolves_the_completion_id(): void {
+        global $DB;
+
+        $item = $this->create_item($this->flexbook);
+        $completion = util::get_or_create_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid);
+
+        $log = util::save_log(
+            $this->learner->id,
+            $item->id,
+            $this->flexbook->cmid,
+            json_encode(['text1' => 'draft', 'completionid' => 999999]),
+            $this->flexbook->contextid,
+            1
+        );
+
+        $this->assertEquals($completion->id, $log->completionid);
+        $this->assertEquals(
+            $completion->id,
+            $DB->get_field('flexbook_log', 'completionid', ['id' => $log->id])
+        );
+    }
+
+    /**
+     * Without the lock save_log updates a row that exists and declines to insert one that does not.
+     *
+     * @return void
+     */
+    public function test_save_log_declines_to_insert_without_the_lock(): void {
+        global $CFG, $DB;
+
+        $item = $this->create_item($this->flexbook);
+        $second = $this->create_item($this->flexbook);
+
+        // The control: under the real factory the insert happens.
+        $existing = util::save_log(
+            $this->learner->id,
+            $item->id,
+            $this->flexbook->cmid,
+            json_encode(['text1' => 'first']),
+            $this->flexbook->contextid,
+            1
+        );
+        $this->assertNotEmpty($existing->id);
+
+        $CFG->lock_factory = unavailable_lock_factory::class;
+
+        // A row that exists is still updated: updating cannot mint a duplicate.
+        util::save_log(
+            $this->learner->id,
+            $item->id,
+            $this->flexbook->cmid,
+            json_encode(['text1' => 'second']),
+            $this->flexbook->contextid,
+            1
+        );
+        $this->assertSame('second', $DB->get_field('flexbook_log', 'text1', ['id' => $existing->id]));
+
+        // A row that does not is left to whoever holds the lock.
+        $declined = util::save_log(
+            $this->learner->id,
+            $second->id,
+            $this->flexbook->cmid,
+            json_encode(['text1' => 'lost draft']),
+            $this->flexbook->contextid,
+            1
+        );
+        $this->assertFalse(property_exists($declined, 'id'), 'A declined draft must not have been inserted.');
+        $this->assertSame(0, $DB->count_records('flexbook_log', ['annotationid' => $second->id]));
+    }
+
+    /**
+     * A locked writer writes the columns it computed and leaves the unlocked ones alone.
+     *
+     * @return void
+     */
+    public function test_write_owned_completion_fields_leaves_the_unlocked_columns(): void {
+        global $DB;
+
+        $record = util::get_or_create_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid);
+
+        // What a beacon wrote after this record was read.
+        $DB->set_field('flexbook_completion', 'lastviewed', 77, ['id' => $record->id]);
+        $DB->set_field('flexbook_completion', 'timeended', 12345, ['id' => $record->id]);
+
+        // The stale record still carries the values the row had before that.
+        $record->lastviewed = 0;
+        $record->timeended = 0;
+        $record->completeditems = json_encode(['9']);
+        util::write_owned_completion_fields($record, ['completeditems']);
+
+        $stored = $DB->get_record('flexbook_completion', ['id' => $record->id]);
+        $this->assertSame(['9'], json_decode($stored->completeditems));
+        $this->assertEquals(77, $stored->lastviewed);
+        $this->assertEquals(12345, $stored->timeended);
+    }
+
+    /**
+     * And it refuses outright to be handed one of those columns.
+     *
+     * @return void
+     */
+    public function test_write_owned_completion_fields_refuses_an_unlocked_column(): void {
+        $record = util::get_or_create_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid);
+        $record->lastviewed = 3;
+
+        $this->expectException(\coding_exception::class);
+        util::write_owned_completion_fields($record, ['lastviewed']);
+    }
+
+    /**
+     * Deleting a learner's progress refuses while that learner's own writer holds the lock.
+     *
+     * @return void
+     */
+    public function test_delete_progress_refuses_without_the_lock(): void {
+        global $CFG, $DB;
+
+        $item = $this->create_item($this->flexbook);
+        $this->mark_done($item);
+        $record = $DB->get_record('flexbook_completion', ['cmid' => $this->flexbook->cmid]);
+
+        $CFG->lock_factory = unavailable_lock_factory::class;
+        try {
+            util::delete_progress_by_id(
+                $this->flexbook->contextid,
+                $record->id,
+                $this->flexbook->courseid,
+                $this->flexbook->cmid
+            );
+            $this->fail('Deleting progress without the lock should have refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('locktimeout', $e->errorcode);
+            $this->assertTrue($DB->record_exists('flexbook_completion', ['id' => $record->id]));
+        }
+
+        // The control: with the real factory the same call deletes, so the refusal was the lock.
+        unset($CFG->lock_factory);
+        util::delete_progress_by_id(
+            $this->flexbook->contextid,
+            $record->id,
+            $this->flexbook->courseid,
+            $this->flexbook->cmid
+        );
+        $this->assertFalse($DB->record_exists('flexbook_completion', ['id' => $record->id]));
+    }
+
+    /**
+     * Clearing one interaction leaves the rest of the learner's progress intact.
+     *
+     * @return void
+     */
+    public function test_delete_completion_data_keeps_the_other_interactions(): void {
+        global $DB;
+
+        $first = $this->create_item($this->flexbook);
+        $second = $this->create_item($this->flexbook);
+        $this->mark_done($first);
+        $this->mark_done($second, ['completeditems' => json_encode([(string) $first->id, (string) $second->id])]);
+        $record = $DB->get_record('flexbook_completion', ['cmid' => $this->flexbook->cmid]);
+
+        util::delete_completion_data($record->id, $first->id, $this->learner->id, $this->flexbook->contextid);
+
+        $stored = $DB->get_record('flexbook_completion', ['id' => $record->id]);
+        $this->assertSame([(string) $second->id], json_decode($stored->completeditems));
+    }
+
+    /**
+     * Clearing one interaction is a read-modify-write, so it refuses without the lock too.
+     *
+     * @return void
+     */
+    public function test_delete_completion_data_refuses_without_the_lock(): void {
+        global $CFG, $DB;
+
+        $item = $this->create_item($this->flexbook);
+        $this->mark_done($item);
+        $record = $DB->get_record('flexbook_completion', ['cmid' => $this->flexbook->cmid]);
+
+        $CFG->lock_factory = unavailable_lock_factory::class;
+        try {
+            util::delete_completion_data($record->id, $item->id, $this->learner->id, $this->flexbook->contextid);
+            $this->fail('Clearing an interaction without the lock should have refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('locktimeout', $e->errorcode);
+            $stored = $DB->get_field('flexbook_completion', 'completeditems', ['id' => $record->id]);
+            $this->assertSame([(string) $item->id], json_decode($stored));
+        }
+
+        // The control: with the real factory the same call clears it.
+        unset($CFG->lock_factory);
+        util::delete_completion_data($record->id, $item->id, $this->learner->id, $this->flexbook->contextid);
+        $stored = $DB->get_field('flexbook_completion', 'completeditems', ['id' => $record->id]);
+        $this->assertSame([], json_decode($stored));
+    }
+
+    /**
+     * Overriding an interaction's XP is authorised against the activity that owns the record.
+     *
+     * @return void
+     */
+    public function test_override_completion_xp_authorises_against_the_owning_activity(): void {
+        global $DB;
+
+        $item = $this->create_item($this->flexbook, ['xp' => 10]);
+        $this->mark_done($item);
+        $record = $DB->get_record('flexbook_completion', ['cmid' => $this->flexbook->cmid]);
+
+        // A teacher of a different course, holding editreport there and nothing here.
+        $elsewhere = $this->create_flexbook();
+        $teacher = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($teacher->id, $elsewhere->courseid, 'editingteacher');
+        $this->getDataGenerator()->enrol_user($teacher->id, $this->flexbook->courseid, 'student');
+        $this->setUser($teacher);
+
+        try {
+            util::override_completion_xp($record->id, $item->id, $this->learner->id, $elsewhere->contextid, 2);
+            $this->fail('Overriding XP from another course should have been refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertEquals(10, $DB->get_field('flexbook_completion', 'xp', ['id' => $record->id]));
+        }
+
+        // The control: a teacher of this activity may override, so the refusal was the course.
+        $owner = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($owner->id, $this->flexbook->courseid, 'editingteacher');
+        $this->setUser($owner);
+        util::override_completion_xp($record->id, $item->id, $this->learner->id, $this->flexbook->contextid, 2);
+        $this->assertEquals(2, $DB->get_field('flexbook_completion', 'xp', ['id' => $record->id]));
+    }
+
+    /**
+     * Deleting the activity removes its own rows, and only its own.
+     *
+     * The three tables were being cleared by the flexbook instance id while completion.cmid and
+     * log.cmid hold a course_modules.id, so a neighbour whose course module id happened to equal
+     * this instance id lost its learners' progress instead.
+     *
+     * @return void
+     */
+    public function test_delete_instance_removes_the_rows_of_this_activity(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/flexbook/lib.php');
+
+        $item = $this->create_item($this->flexbook);
+        $this->mark_done($item);
+
+        /* A row belonging to a neighbouring activity whose course module id is this activity's
+           instance id — the pair the old code confused. The two ids must actually differ, or the
+           row would be this activity's own and its survival would prove nothing. */
+        $this->assertNotEquals($this->flexbook->id, $this->flexbook->cmid);
+        $neighbour = $this->create_flexbook();
+        $survivor = (object) [
+            'timecreated' => time(),
+            'timecompleted' => 0,
+            'userid' => $this->learner->id,
+            'cmid' => $this->flexbook->id,
+            'courseid' => $neighbour->courseid,
+            'completeditems' => '[]',
+            'completionpercentage' => 0,
+            'completiondetails' => '[]',
+            'lastviewed' => 0,
+        ];
+        $survivor->id = $DB->insert_record('flexbook_completion', $survivor);
+
+        flexbook_delete_instance($this->flexbook->id);
+
+        // This activity's own rows are gone.
+        $this->assertSame(0, $DB->count_records('flexbook_completion', ['cmid' => $this->flexbook->cmid]));
+        $this->assertSame(0, $DB->count_records('flexbook_items', ['annotationid' => $this->flexbook->id]));
+        // The row that merely carried a colliding number is not.
+        $this->assertTrue($DB->record_exists('flexbook_completion', ['id' => $survivor->id]));
+    }
+
+    /**
+     * The privacy erasure refuses rather than racing a save that is already in flight.
+     *
+     * @return void
+     */
+    public function test_privacy_erasure_refuses_without_the_lock(): void {
+        global $CFG, $DB;
+
+        $item = $this->create_item($this->flexbook);
+        $this->mark_done($item);
+        $this->assertTrue($DB->record_exists('flexbook_completion', ['userid' => $this->learner->id]));
+
+        $CFG->lock_factory = unavailable_lock_factory::class;
+        try {
+            util::delete_user_data_for_cm($this->flexbook->cmid, $this->learner->id);
+            $this->fail('Erasing user data without the lock should have refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('locktimeout', $e->errorcode);
+            $this->assertTrue($DB->record_exists('flexbook_completion', ['userid' => $this->learner->id]));
+        }
+
+        // The control.
+        unset($CFG->lock_factory);
+        util::delete_user_data_for_cm($this->flexbook->cmid, $this->learner->id);
+        $this->assertFalse($DB->record_exists('flexbook_completion', ['userid' => $this->learner->id]));
+    }
+
+    /**
+     * The interaction cache is keyed by the course module id, which is what the rows carry.
+     *
+     * @return void
+     */
+    public function test_items_cache_is_keyed_by_course_module_id(): void {
+        $item = $this->create_item($this->flexbook, ['title' => 'Mine']);
+        $other = $this->create_flexbook();
+        $this->create_item($other, ['title' => 'Theirs']);
+
+        $mine = util::get_items($this->flexbook->cmid, $this->flexbook->contextid);
+        $this->assertCount(1, $mine);
+        $this->assertEquals($item->id, reset($mine)['id']);
+
+        // The instance id addresses nothing, rather than another activity's list.
+        $this->assertSame([], util::get_cached_items($this->flexbook->id));
+    }
+
+    /**
+     * An activity with no interactions caches its empty list instead of querying every time.
+     *
+     * @return void
+     */
+    public function test_empty_interaction_list_is_cached(): void {
+        global $DB;
+
+        $this->assertSame([], util::get_cached_items($this->flexbook->cmid));
+
+        $before = $DB->perf_get_reads();
+        $this->assertSame([], util::get_cached_items($this->flexbook->cmid));
+        $this->assertSame($before, $DB->perf_get_reads());
+    }
+
+    /**
+     * Writing an interaction drops the cached list, so the next reader sees the change.
+     *
+     * @return void
+     */
+    public function test_writing_an_interaction_invalidates_the_cache(): void {
+        $item = $this->create_item($this->flexbook, ['title' => 'Before']);
+        $warm = util::get_items($this->flexbook->cmid, $this->flexbook->contextid);
+        $this->assertSame('Before', reset($warm)['title']);
+
+        util::quick_edit($item->id, 'title', 'After', $this->flexbook->contextid);
+
+        $fresh = util::get_items($this->flexbook->cmid, $this->flexbook->contextid);
+        $this->assertSame('After', reset($fresh)['title']);
+    }
+
+    /**
+     * The quick edit path may only write the columns the editor edits.
+     *
+     * @return void
+     */
+    public function test_quick_edit_refuses_a_field_outside_the_allowlist(): void {
+        global $DB;
+
+        $item = $this->create_item($this->flexbook, ['title' => 'Before', 'xp' => 5]);
+
+        // The controls: both allowlisted columns are writable, so a refusal is about the allowlist.
+        util::quick_edit($item->id, 'title', 'After', $this->flexbook->contextid);
+        util::quick_edit($item->id, 'xp', '7', $this->flexbook->contextid);
+        $stored = $DB->get_record('flexbook_items', ['id' => $item->id]);
+        $this->assertSame('After', $stored->title);
+        $this->assertEquals(7, $stored->xp);
+
+        // A real column that is not inline-editable.
+        try {
+            util::quick_edit($item->id, 'courseid', '1', $this->flexbook->contextid);
+            $this->fail('Writing a column outside the allowlist should have been refused.');
+        } catch (\invalid_parameter_exception $e) {
+            $this->assertEquals(
+                $this->flexbook->courseid,
+                $DB->get_field('flexbook_items', 'courseid', ['id' => $item->id])
+            );
+        }
+
+        // And a name that is no column at all.
+        $this->expectException(\invalid_parameter_exception::class);
+        util::quick_edit($item->id, 'nosuchcolumn', '1', $this->flexbook->contextid);
+    }
+}

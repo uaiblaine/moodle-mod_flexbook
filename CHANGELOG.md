@@ -2,6 +2,51 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.2] - 2026-08-14
+
+### Security
+
+- **Quick edit could name any column.** The inline editor's field name was passed straight to a
+  column-name position in the update statement, which the database layer interpolates rather than
+  binds. It is now an allowlist of the columns the editor actually edits, and the web service
+  parameter is `PARAM_ALPHANUMEXT`.
+- **Authorisation is evaluated against the record being touched.** Every web service accepted a
+  context id from the caller, checked its capability there, and then acted on an item, completion
+  row or instance id that was never tied to that context — so the capability held in one course
+  reached every course. Each function now resolves the course module from the object it is about
+  (`resolve_item_context()`, `resolve_cm_context()`, `resolve_instance_context()`,
+  `resolve_completion_context()`) and checks there. Writes naming a user id also check
+  `require_user_access()`, which `save_progress` and `save_log` never did.
+- **The `getcontent` fragment instantiated a class named by the caller.** It read a handler class
+  out of the posted `prop` blob — a decoration the editor's JavaScript attaches — with no capability
+  check at all. It now reads only the interaction id, loads the row, authorises against that
+  activity, takes the handler from the row's own type, and rebuilds the handler arguments from the
+  row.
+
+### Fixed
+
+- **Concurrent writes to a learner's progress no longer lose data.** `save_progress()`,
+  `save_log()`, `delete_completion_data()`, `override_completion_xp()`, the progress deletions and
+  the privacy erasures all hold a per-(course module, user) lock, and the locked writers write only
+  the columns they computed so they cannot reinstate the reading position or the reached-the-end
+  marker that `save_interaction_data()` writes without the lock.
+- **Duplicate completion rows.** The first read of a learner's progress inserted its row without
+  serialising, so two first-time requests could mint two rows; the create is now under the lock, and
+  a contended read serves an unsaved record rather than inserting one.
+- **Stored XP, percentage and grade are computed server-side.** They were taken from the request,
+  along with the grade item and course; the interaction being toggled is now checked to be a
+  gradable interaction of the activity being written to, its XP is clamped to what it is configured
+  to be worth, and the completed list is merged per item instead of being replaced by the client's
+  snapshot.
+- **Interaction cache key.** `view.php` looked the interaction list up by the flexbook instance id
+  while every other reader uses the course module id, so one activity could be served another's
+  interactions. An empty interaction list is also cached now, instead of re-querying on every load.
+- **Instance deletion used the instance id for course-module-keyed rows.** Deleting a Flexbook left
+  its own completion and log rows behind and could delete those of an unrelated activity whose
+  course module id happened to equal the instance id.
+- **Progress data for guests and preview mode** is returned in the same shape as for a learner, so
+  `view.php` no longer destructures an associative array into nulls.
+
 ## [1.2] - 2026-08-02
 
 Requires **Interactive Video 1.9.3** or later.

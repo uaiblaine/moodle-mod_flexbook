@@ -59,7 +59,55 @@ class actions extends external_api {
     }
 
     /**
+     * Enter and authorise a module context that was resolved from the object being acted on.
+     *
+     * The contextid every one of these functions accepts is chosen by the caller and says nothing
+     * about the record named alongside it, so checking a capability against it authorises the wrong
+     * activity: anyone holding the capability in one course could act on any course. Each function
+     * therefore resolves the course module from the id it is about — the item, the completion row,
+     * the instance — and comes here with that context.
+     *
+     * @param \context $context The module context of the activity being acted on.
+     * @param string $capability The capability the caller must hold there.
+     * @return void
+     */
+    protected static function require_in_context(\context $context, $capability) {
+        self::validate_context($context);
+        if (!has_capability($capability, $context)) {
+            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+        }
+    }
+
+    /**
+     * Authorise a course-scoped action and answer with the course it applies to.
+     *
+     * For the endpoints whose records are keyed by course rather than by activity. The course comes
+     * from the context the capability was checked against, so a caller cannot hold the capability in
+     * one course and write the rows of another.
+     *
+     * @param int $contextid The context ID the caller claims.
+     * @param string $capability The capability the caller must hold there.
+     * @return int The course id the action applies to.
+     */
+    protected static function require_course_capability($contextid, $capability) {
+        $context = \context::instance_by_id($contextid, IGNORE_MISSING);
+        if (!$context) {
+            throw new \moodle_exception('invalidcontext', 'error');
+        }
+        $coursecontext = $context->get_course_context(false);
+        if (!$coursecontext) {
+            throw new \moodle_exception('invalidcontext', 'error');
+        }
+        self::require_in_context($context, $capability);
+        return (int) $coursecontext->instanceid;
+    }
+
+    /**
      * Validate edit permission
+     *
+     * Only for endpoints whose effect is confined to the caller's own draft file area, where the
+     * context is no more than an assertion of "somewhere I may edit". Anything that writes a stored
+     * record must resolve its context from that record and use require_in_context() instead.
      *
      * @param int $contextid The context ID.
      * @return void
@@ -146,9 +194,10 @@ class actions extends external_api {
     public static function duplicate($contextid, $id) {
         self::validate_parameters(self::duplicate_parameters(), ['contextid' => $contextid, 'id' => $id]);
 
-        self::validate_edit_context($contextid);
+        [, , $context] = util::resolve_item_context($id);
+        self::require_in_context($context, 'mod/flexbook:edit');
 
-        $item = util::copy_item($id, $contextid);
+        $item = util::copy_item($id, $context->id);
 
         return ['status' => 'success', 'data' => json_encode($item)];
     }
@@ -177,9 +226,11 @@ class actions extends external_api {
     public static function delete($contextid, $id, $cmid) {
         self::validate_parameters(self::delete_parameters(), ['contextid' => $contextid, 'id' => $id, 'cmid' => $cmid]);
 
-        self::validate_edit_context($contextid);
+        [, $cm, $context] = util::resolve_item_context($id);
+        self::require_in_context($context, 'mod/flexbook:edit');
 
-        util::delete_item($id, $cmid, $contextid);
+        // The course module and context come from the item, not from the request that named it.
+        util::delete_item($id, $cm->id, $context->id);
 
         return ['status' => 'success', 'data' => $id];
     }
@@ -225,9 +276,9 @@ class actions extends external_api {
             'sequence' => $sequence,
         ]);
 
-        self::validate_edit_context($contextid);
-
         $instanceid = (int) $instanceid;
+        [$cm, $context] = util::resolve_instance_context($instanceid);
+        self::require_in_context($context, 'mod/flexbook:edit');
 
         // Sanitise: keep only non-empty integer-like tokens so we never
         // write arbitrary data to the sequence field.
@@ -239,7 +290,7 @@ class actions extends external_api {
         // Validate that every ID actually belongs to this flexbook instance.
         if (!empty($ids)) {
             [$insql, $inparams] = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED);
-            $inparams['cmid'] = get_coursemodule_from_instance('flexbook', $instanceid)->id;
+            $inparams['cmid'] = $cm->id;
             $records = $DB->get_records_select(
                 'flexbook_items',
                 "id $insql AND cmid = :cmid",
@@ -293,7 +344,7 @@ class actions extends external_api {
         return new external_function_parameters([
             'contextid' => new external_value(PARAM_INT, 'The context ID', VALUE_REQUIRED),
             'id' => new external_value(PARAM_INT, 'The ID of the item to be edited'),
-            'field' => new external_value(PARAM_TEXT, 'The field to be edited'),
+            'field' => new external_value(PARAM_ALPHANUMEXT, 'The field to be edited'),
             'value' => new external_value(PARAM_RAW, 'The value of the field'),
             'draftitemid' => new external_value(PARAM_INT, 'The draft item ID', VALUE_DEFAULT, 0),
             'olddraftitemid' => new external_value(PARAM_INT, 'The old draft item ID', VALUE_DEFAULT, 0),
@@ -334,9 +385,10 @@ class actions extends external_api {
             'olddraftitemid' => $olddraftitemid,
         ]);
 
-        self::validate_edit_context($contextid);
+        [, , $context] = util::resolve_item_context($id);
+        self::require_in_context($context, 'mod/flexbook:edit');
 
-        $item = util::quick_edit($id, $field, $value, $contextid, $draftitemid, $olddraftitemid);
+        $item = util::quick_edit($id, $field, $value, $context->id, $draftitemid, $olddraftitemid);
 
         return ['status' => 'success', 'data' => json_encode($item)];
     }
@@ -430,7 +482,13 @@ class actions extends external_api {
             'courseid' => $courseid,
         ]);
 
-        self::validate_view_context($contextid);
+        /* The write lands on the (cmid, uid) row, so that is what has to be authorised. The context
+           the request carried decided nothing about either, and uid was never compared with anyone:
+           a learner could post another learner's id and have their progress overwritten. */
+        [$cm, $context] = util::resolve_cm_context($cmid);
+        self::require_in_context($context, 'mod/flexbook:view');
+        util::require_user_access($uid, $context);
+        $courseid = $cm->course;
 
         $progress = util::save_progress(
             $cmid,
@@ -499,33 +557,52 @@ class actions extends external_api {
             'reachend' => $reachend,
         ]);
 
-        self::validate_view_context($contextid);
-
         $overallcomplete = null;
-        if ($completionid > 0) {
-            $record = $DB->get_record('flexbook_completion', ['id' => $completionid], 'id, userid, cmid, courseid');
-            if ($record) {
-                $DB->set_field('flexbook_completion', 'details', $details, ['id' => $completionid]);
-                if ($lastviewed === 'endscreen') {
-                    $lastviewed = 0;
-                }
-                $DB->set_field('flexbook_completion', 'lastviewed', $lastviewed, ['id' => $completionid]);
-                if ($reachend) {
-                    $timeended = $DB->get_field('flexbook_completion', 'timeended', ['id' => $completionid]);
-                    if (!$timeended) {
-                        $DB->set_field('flexbook_completion', 'timeended', time(), ['id' => $completionid]);
+        if ($completionid <= 0) {
+            // Nothing to write: the page loaded before the learner had a completion row. The
+            // caller's own context is all there is to check, and nothing is decided by it.
+            self::validate_view_context($contextid);
+        } else {
+            /* Authorise against the row being written, not against the context the request chose.
+               Anyone holding view anywhere could otherwise name any completion id on the site and
+               overwrite the reading position, the timespent map and the reached-the-end marker that
+               grants activity completion. */
+            [$record, $cm, $context] = util::resolve_completion_context($completionid);
+            self::require_in_context($context, 'mod/flexbook:view');
+            util::require_user_access($record->userid, $context);
 
-                        // Trigger completion state update.
-                        $modinfo = get_fast_modinfo($record->courseid);
-                        $cm = $modinfo->get_cm($record->cmid);
-                        if ($cm->completion > 1) {
-                            require_once($CFG->dirroot . '/lib/completionlib.php');
-                            $course = new \stdClass();
-                            $course->id = $record->courseid;
-                            $completion = new \completion_info($course);
-                            $completion->update_state($cm);
-                            $overallcomplete = $completion->internal_get_state($cm, $record->userid, null);
-                        }
+            /* These three columns are written one at a time and deliberately without the completion
+               lock: the browser sends this through sendBeacon on every tab switch and unload, so a
+               ten second wait here would pin a worker for a request nobody reads the answer to.
+               util::COMPLETION_UNLOCKED_COLUMNS records that, and the locked writers stay out of
+               these columns so a stale whole-record write cannot put an old value back. */
+            $DB->set_field('flexbook_completion', 'details', $details, ['id' => $completionid]);
+            if ($lastviewed === 'endscreen') {
+                $lastviewed = 0;
+            }
+            $lastviewed = (int) $lastviewed;
+            $DB->set_field('flexbook_completion', 'lastviewed', $lastviewed, ['id' => $completionid]);
+            if ($reachend) {
+                $timeended = $DB->get_field('flexbook_completion', 'timeended', ['id' => $completionid]);
+                if (!$timeended) {
+                    /* Conditional on the column still being unset, so two beacons arriving together
+                       cannot both claim the first-reached-the-end instant. */
+                    $DB->execute(
+                        "UPDATE {flexbook_completion}
+                            SET timeended = :now
+                          WHERE id = :id AND (timeended IS NULL OR timeended = 0)",
+                        ['now' => time(), 'id' => $completionid]
+                    );
+
+                    // Trigger completion state update.
+                    $courseid = (int) $cm->course;
+                    $modinfo = get_fast_modinfo($courseid);
+                    $cminfo = $modinfo->get_cm($cm->id);
+                    if ($cminfo->completion > 1) {
+                        require_once($CFG->dirroot . '/lib/completionlib.php');
+                        $completion = new \completion_info(get_course($courseid));
+                        $completion->update_state($cminfo, COMPLETION_UNKNOWN, $record->userid);
+                        $overallcomplete = $completion->internal_get_state($cminfo, $record->userid, null);
                     }
                 }
             }
@@ -582,12 +659,10 @@ class actions extends external_api {
             'courseid' => $courseid,
         ]);
 
-        $context = \context::instance_by_id($contextid);
-        if (!has_capability('mod/flexbook:viewreport', $context)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
-        }
+        [$cm, $context] = util::resolve_cm_context($cmid);
+        self::require_in_context($context, 'mod/flexbook:viewreport');
 
-        $records = util::get_report_data_by_group($cmid, $groupid, $contextid, $courseid);
+        $records = util::get_report_data_by_group($cmid, $groupid, $context->id, $cm->course);
 
         return ['status' => 'success', 'data' => json_encode(array_values($records))];
     }
@@ -636,17 +711,26 @@ class actions extends external_api {
             'courseid' => $courseid,
         ]);
 
-        $context = \context::instance_by_id($contextid);
+        [$cm, $context] = util::resolve_cm_context($cmid);
+        self::require_in_context($context, 'mod/flexbook:view');
         $caneditreport = has_capability('mod/flexbook:editreport', $context);
 
-        $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, MUST_EXIST);
         $moduleinstance = $DB->get_record('flexbook', ['id' => $cm->instance], '*', MUST_EXIST);
         $displayoptions = json_decode($moduleinstance->displayoptions, true);
         $allowdeleteprogress = !empty($displayoptions['allowdeleteprogress']);
 
-        $ids = explode(',', $recordids);
+        $ids = array_values(array_filter(array_map('intval', explode(',', $recordids)), fn($id) => $id > 0));
+        if (empty($ids)) {
+            throw new \moodle_exception('invalidrecord', 'error');
+        }
         foreach ($ids as $id) {
             $completion = $DB->get_record('flexbook_completion', ['id' => $id], '*', MUST_EXIST);
+            /* Each record must belong to the activity that was authorised. Without this the
+               capability held here would reach every completion row on the site, since the ids are
+               named by the caller and nothing tied them to this course module. */
+            if ((int) $completion->cmid !== (int) $cm->id) {
+                throw new \moodle_exception('nopermission', 'error', '', $context->id);
+            }
             if (!$caneditreport) {
                 if (!$allowdeleteprogress || $completion->userid != $USER->id) {
                     throw new \moodle_exception('nopermission', 'error', '', $context->id);
@@ -655,9 +739,9 @@ class actions extends external_api {
         }
 
         if (count($ids) == 1) {
-            util::delete_progress_by_id($contextid, $ids[0], $courseid, $cmid);
+            util::delete_progress_by_id($context->id, $ids[0], $cm->course, $cm->id);
         } else {
-            util::delete_progress_by_ids($contextid, $ids, $courseid, $cmid);
+            util::delete_progress_by_ids($context->id, $ids, $cm->course, $cm->id);
         }
 
         return ['status' => 'success', 'data' => 'deleted'];
@@ -720,9 +804,15 @@ class actions extends external_api {
             throw new \moodle_exception('nopermission', 'error');
         }
 
-        self::validate_view_context($contextid);
+        // The completion row decides the activity; the record must also be this user's own, which
+        // the id alone does not establish.
+        [$record, , $context] = util::resolve_completion_context($id);
+        self::require_in_context($context, 'mod/flexbook:view');
+        if ((int) $record->userid !== (int) $USER->id) {
+            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+        }
 
-        $result = util::delete_completion_data($id, $itemid, $userid, $contextid);
+        $result = util::delete_completion_data($id, $itemid, $userid, $context->id);
         $resdecode = json_decode($result);
         if (isset($resdecode->error)) {
             return ['status' => 'error', 'data' => $result];
@@ -757,12 +847,10 @@ class actions extends external_api {
             'userid' => $userid,
         ]);
 
-        $context = \context::instance_by_id($contextid);
-        if (!has_capability('mod/flexbook:editreport', $context)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
-        }
+        [, , $context] = util::resolve_completion_context($id);
+        self::require_in_context($context, 'mod/flexbook:editreport');
 
-        $result = util::delete_completion_data($id, $itemid, $userid, $contextid);
+        $result = util::delete_completion_data($id, $itemid, $userid, $context->id);
         $resdecode = json_decode($result);
         if (isset($resdecode->error)) {
             return ['status' => 'error', 'data' => $result];
@@ -823,13 +911,10 @@ class actions extends external_api {
             'reportview' => $reportview,
         ]);
 
-        $context = \context::instance_by_id($contextid);
-        self::validate_context($context);
-        if (!has_capability('mod/flexbook:editreport', $context)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
-        }
+        [, , $context] = util::resolve_completion_context($id);
+        self::require_in_context($context, 'mod/flexbook:editreport');
 
-        $result = util::override_completion_xp($id, $itemid, $userid, $contextid, $xp, $courseid, $reportview);
+        $result = util::override_completion_xp($id, $itemid, $userid, $context->id, $xp, $courseid, $reportview);
         $resdecode = json_decode($result);
         if (isset($resdecode->error)) {
             return ['status' => 'error', 'data' => $result];
@@ -876,6 +961,7 @@ class actions extends external_api {
      * @return array
      */
     public static function get_logs($contextid, $userids, $annotationid, $type = '', $cmid = 0) {
+        global $USER;
         self::validate_parameters(self::get_logs_parameters(), [
             'contextid' => $contextid,
             'userids' => $userids,
@@ -884,10 +970,26 @@ class actions extends external_api {
             'cmid' => $cmid,
         ]);
 
-        self::validate_view_context($contextid);
+        /* The activity comes from the interaction being read, or from the course module when no
+           interaction was named. Reading somebody else's answers is a report action, so it is gated
+           on the report capability of that activity rather than on the caller's own context. */
+        if ($annotationid) {
+            [, $cm, $context] = util::resolve_item_context($annotationid);
+        } else {
+            [$cm, $context] = util::resolve_cm_context($cmid);
+        }
+        self::require_in_context($context, 'mod/flexbook:view');
+        $cmid = $cm->id;
 
-        $userids = explode(',', $userids);
-        $logs = util::get_logs_by_userids($userids, $annotationid, $contextid, $type, $cmid);
+        $userids = array_values(array_filter(array_map('intval', explode(',', $userids)), fn($id) => $id > 0));
+        foreach ($userids as $userid) {
+            util::require_user_access($userid, $context);
+        }
+        if (empty($userids)) {
+            $userids = [(int) $USER->id];
+        }
+
+        $logs = util::get_logs_by_userids($userids, $annotationid, $context->id, $type, $cmid);
 
         return ['status' => 'success', 'data' => json_encode($logs)];
     }
@@ -941,9 +1043,14 @@ class actions extends external_api {
             'replaceexisting' => $replaceexisting,
         ]);
 
-        self::validate_view_context($contextid);
+        /* The interaction decides the activity, and the row is written for $userid, so both have to
+           be authorised: the request's own context established neither, and userid was accepted
+           unchecked — a learner could write a log row against another learner's name. */
+        [, $cm, $context] = util::resolve_item_context($annotationid);
+        self::require_in_context($context, 'mod/flexbook:view');
+        util::require_user_access($userid, $context);
 
-        $log = util::save_log($userid, $annotationid, $cmid, $data, $contextid, $replaceexisting);
+        $log = util::save_log($userid, $annotationid, $cm->id, $data, $context->id, $replaceexisting);
 
         return ['status' => 'success', 'data' => json_encode($log)];
     }
@@ -1023,7 +1130,14 @@ class actions extends external_api {
             'char1' => $char1,
         ]);
 
-        self::validate_edit_context($contextid);
+        /* The instance the interaction is being added to decides the activity; the course, course
+           module and context the request also carried are ignored below in favour of the resolved
+           ones, so a caller cannot file an interaction into an activity they may not edit. */
+        [$cm, $context] = util::resolve_instance_context($annotationid);
+        self::require_in_context($context, 'mod/flexbook:edit');
+        $contextid = $context->id;
+        $cmid = $cm->id;
+        $courseid = $cm->course;
 
         // Global (singleton) types use -1 so they pin to the top and stay out of
         // the learner navigation sequence; regular pages use 0.
@@ -1115,14 +1229,16 @@ class actions extends external_api {
             'afterid' => $afterid,
         ]);
 
-        self::validate_edit_context($contextid);
+        // The destination instance decides where this lands, so it decides what is authorised.
+        [$cm, $context] = util::resolve_instance_context($tocm);
+        self::require_in_context($context, 'mod/flexbook:edit');
 
         $decoded = json_decode($items, true);
         if (!is_array($decoded)) {
             $decoded = [];
         }
 
-        $copied = util::import_items($fromcourse, $tocourse, $module, $fromcm, $tocm, $decoded, $contextid, $afterid);
+        $copied = util::import_items($fromcourse, $cm->course, $cm->id, $fromcm, $tocm, $decoded, $context->id, $afterid);
 
         return ['status' => 'success', 'data' => json_encode($copied)];
     }
@@ -1173,9 +1289,18 @@ class actions extends external_api {
             'afterid' => $afterid,
         ]);
 
-        self::validate_edit_context($contextid);
+        // The destination instance decides where this lands, so it decides what is authorised.
+        [$cm, $context] = util::resolve_instance_context($instanceid);
+        self::require_in_context($context, 'mod/flexbook:edit');
 
-        $result = util::import_pack_from_draft($contextid, $instanceid, $module, $courseid, $draftitemid, $afterid);
+        $result = util::import_pack_from_draft(
+            $context->id,
+            $instanceid,
+            $cm->id,
+            $cm->course,
+            $draftitemid,
+            $afterid
+        );
 
         return ['status' => 'success', 'data' => json_encode($result)];
     }
@@ -1213,6 +1338,7 @@ class actions extends external_api {
      * @return array The result containing the download URL.
      */
     public static function download_items($contextid, $cmid, $courseid, $items) {
+        global $DB;
         self::validate_parameters(self::download_items_parameters(), [
             'contextid' => $contextid,
             'cmid' => $cmid,
@@ -1220,9 +1346,29 @@ class actions extends external_api {
             'items' => $items,
         ]);
 
-        self::validate_edit_context($contextid);
+        [$cm, $context] = util::resolve_cm_context($cmid);
+        self::require_in_context($context, 'mod/flexbook:edit');
 
-        $url = util::download_items($items, $cmid, $courseid, $contextid);
+        /* Only the ids are taken from the request, and only those belonging to this activity. The
+           records themselves are re-read here: the packer reads contentid off each one to pull the
+           matching content bank file out of the course context, so accepting the caller's version of
+           a record would let them attach a content bank item they never named an interaction for. */
+        $decoded = json_decode($items, true);
+        $ids = [];
+        foreach (is_array($decoded) ? $decoded : [] as $item) {
+            $item = (array) $item;
+            if (!empty($item['id'])) {
+                $ids[] = (int) $item['id'];
+            }
+        }
+        if (empty($ids)) {
+            throw new \moodle_exception('selectinteraction', 'mod_interactivevideo');
+        }
+        [$insql, $inparams] = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED);
+        $inparams['cmid'] = $cm->id;
+        $records = $DB->get_records_select('flexbook_items', "id $insql AND cmid = :cmid", $inparams);
+
+        $url = util::download_items(json_encode(array_values($records)), $cm->id, $cm->course, $context->id);
 
         return ['status' => 'success', 'data' => $url];
     }
@@ -1361,7 +1507,9 @@ class actions extends external_api {
             'defaults' => $defaults,
         ]);
 
-        self::validate_edit_context($contextid);
+        // These rows are per course, so the course the caller may edit in is the one they may write
+        // defaults for — not whichever course id they put in the request beside it.
+        $courseid = self::require_course_capability($contextid, 'mod/flexbook:edit');
 
         $records = json_decode($defaults, true);
         if (!is_array($records)) {
@@ -1414,7 +1562,7 @@ class actions extends external_api {
             'type' => $type,
         ]);
 
-        self::validate_manage_context($contextid);
+        $courseid = self::require_course_capability($contextid, 'mod/flexbook:manage');
 
         util::delete_default($courseid, $type);
 

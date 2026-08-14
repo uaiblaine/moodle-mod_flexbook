@@ -133,6 +133,7 @@ $string['lastviewed'] = 'Last viewed';
 $string['limitedwidth'] = 'Limited width';
 $string['locked_desc'] = 'If "prevent skipping" is enabled, this interaction must be completed before users can access the proceeding interactions. In this case, they still can access the previous interactions. If "Locked till complete" is enabled, the navigation is locked till this interaction is completed.';
 $string['lockedtillcomplete'] = 'Locked till complete';
+$string['locktimeout'] = 'Your progress could not be saved because another update for this activity is still in progress. Please try again in a moment.';
 $string['managetitle'] = 'Manage Flexbook';
 $string['mascot_correct_1'] = 'Correct!';
 $string['mascot_correct_2'] = 'Exactly!';

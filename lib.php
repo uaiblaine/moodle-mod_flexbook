@@ -332,16 +332,14 @@ function flexbook_delete_instance($id) {
 
     $DB->delete_records('flexbook', ['id' => $id]);
 
-    // Delete all the items.
+    /* Only flexbook_items is keyed by the instance id. The cache, the completion rows and the log
+       rows are all keyed by the course module id, and were being deleted by the instance id — which
+       left this activity's own progress behind and, whenever some other activity's course module id
+       happened to equal this instance id, deleted that activity's learners' progress instead. */
     $DB->delete_records('flexbook_items', ['annotationid' => $id]);
-    $cache = cache::make('mod_flexbook', 'fb_items');
-    $cache->delete($id);
-
-    // Delete all the completion records.
-    $DB->delete_records('flexbook_completion', ['cmid' => $id]);
-
-    // Delete all the logs.
-    $DB->delete_records('flexbook_log', ['cmid' => $id]);
+    \mod_flexbook\util::invalidate_items_cache($cm->id);
+    $DB->delete_records('flexbook_completion', ['cmid' => $cm->id]);
+    $DB->delete_records('flexbook_log', ['cmid' => $cm->id]);
 
     return true;
 }
@@ -826,16 +824,55 @@ function flexbook_reset_userdata($data) {
 /**
  * Get content of the interaction.
  *
+ * Only the interaction id is taken from the request. Everything else — the activity, the context,
+ * the handler class and the arguments the handler reads — is rebuilt from the stored row, because
+ * the posted payload decides none of them honestly: prop is a decoration the editor's JavaScript
+ * attaches from the content type registry, so a crafted one could name any autoloadable class, and
+ * contentid taken from the request let any learner render any content bank item on the site by
+ * naming its id alongside an interaction they could legitimately see.
+ *
  * @param array $arg The arguments.
  * @return string The content.
  */
 function flexbook_output_fragment_getcontent($arg) {
-    $prop = json_decode($arg['prop']);
-    $class = $prop->class;
-    if (!class_exists($class)) {
+    global $DB;
+
+    $id = isset($arg['id']) ? (int) $arg['id'] : 0;
+    if ($id <= 0) {
+        throw new moodle_exception('invalidaccess', 'error');
+    }
+
+    $item = $DB->get_record('flexbook_items', ['id' => $id], '*', MUST_EXIST);
+    [$cm, $modulecontext] = \mod_flexbook\util::resolve_instance_context($item->annotationid);
+    // Preventredirect is on because this runs inside a web service, the way form validate_context does.
+    require_login($cm->course, false, $cm, false, true);
+    require_capability('mod/flexbook:view', $modulecontext);
+
+    $wantseditmode = !empty($arg['editmode']);
+    $arg = (array) $item;
+    $arg['plugin'] = 'flexbook';
+    if (empty($arg['contextid'])) {
+        $arg['contextid'] = $modulecontext->id;
+    }
+
+    /* editmode is the one argument that is legitimately not a column: several content types set it
+       in their own JS to ask for the draft file area instead of the permanent one while their edit
+       form is open. It survives the rebuild, but only for someone who may actually edit here — a
+       learner asserting it would otherwise decide a server-side file path for themselves. */
+    $arg['editmode'] = $wantseditmode && has_capability('mod/flexbook:edit', $modulecontext);
+
+    // The handler comes from the row's own type, through the registry of enabled content types.
+    $classmap = [];
+    foreach (\mod_flexbook\util::get_all_activitytypes(true) as $activitytype) {
+        if (!empty($activitytype['name']) && !empty($activitytype['class'])) {
+            $classmap[(string) $activitytype['name']] = (string) $activitytype['class'];
+        }
+    }
+    $class = $classmap[$item->type] ?? '';
+    if ($class === '' || !class_exists($class)) {
         return json_encode($arg);
     }
-    $arg['plugin'] = 'flexbook';
+
     $contenttype = new $class($arg);
     return $contenttype->get_content($arg);
 }

@@ -87,6 +87,15 @@ jobs:
         with:
           path: plugin
 
+      # mod_flexbook declares mod_interactivevideo as a dependency and its own classes extend
+      # interactivevideo_util, so the PHPUnit leg cannot load them without it installed. The static
+      # checks never needed it, which is why its absence went unnoticed while there were no tests.
+      - name: Check out the plugin dependency
+        uses: actions/checkout@v4
+        with:
+          repository: uaiblaine/moodle-mod_interactivevideo
+          path: extras/mod_interactivevideo
+
       - name: Setup PHP ${{ matrix.php }}
         uses: shivammathur/setup-php@v2
         with:
@@ -106,7 +115,7 @@ jobs:
           echo "NVM_DIR=$HOME/.nvm" >> $GITHUB_ENV
 
       - name: Install moodle-plugin-ci
-        run: moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
+        run: moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1 --extra-plugins="$(pwd)/extras"
         env:
           DB: ${{ matrix.database }}
           MOODLE_BRANCH: ${{ matrix.moodle-branch }}

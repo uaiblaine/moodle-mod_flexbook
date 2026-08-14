@@ -305,8 +305,7 @@ class base_form extends \core_form\dynamic_form {
         $fromform = $DB->get_record('flexbook_items', ['id' => $fromform->id]);
 
         // Delete the cache, so it will be updated.
-        $cache = \cache::make('mod_flexbook', 'fb_items');
-        $cache->delete($fromform->cmid);
+        \mod_flexbook\util::invalidate_items_cache($fromform->cmid);
 
         $fromform->formattedtitle = format_string($fromform->title);
         return $fromform;
