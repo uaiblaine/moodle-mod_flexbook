@@ -610,11 +610,16 @@ final class external_authorisation_test extends \advanced_testcase {
     }
 
     /**
-     * Quick edit answers with the same structure, so one declaration serves both.
+     * Quick edit still answers with a JSON string, and that is deliberate.
+     *
+     * It returns the same interaction as duplicate() and could share item_structure(), but
+     * local_ivform's fbmain.js does JSON.parse(response.data) on this one: handing it an object
+     * throws a SyntaxError there rather than degrading. This test pins the contract that plugin
+     * depends on, so converting quick_edit without converting local_ivform fails here first.
      *
      * @return void
      */
-    public function test_quick_edit_returns_the_whole_interaction(): void {
+    public function test_quick_edit_still_returns_a_json_string(): void {
         $item = $this->create_item($this->own, ['title' => 'Before']);
         $_POST['sesskey'] = sesskey();
 
@@ -630,10 +635,10 @@ final class external_authorisation_test extends \advanced_testcase {
         $this->assertFalse($raw['error']);
         $data = $raw['data']['data'];
 
-        $this->assertIsArray($data);
-        $this->assertSame('After', $data['title']);
-        $this->assertSame('After', $data['formattedtitle']);
-        $this->assertSame((int) $item->id, (int) $data['id']);
+        $this->assertIsString($data, 'local_ivform JSON.parse()s this; an object throws there.');
+        $decoded = json_decode($data, true);
+        $this->assertSame('After', $decoded['title']);
+        $this->assertSame((int) $item->id, (int) $decoded['id']);
     }
 
     /**

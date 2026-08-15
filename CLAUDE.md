@@ -260,10 +260,17 @@ Recorded so nobody rediscovers them; none are fixed yet.
   in their own form classes with the shape this plugin's `base_form` just
   stopped using — authorise the submitted `contextid`, write the submitted id.
   Those repos are outside this one; the same fix belongs in each.
-- 19 of the 21 web service functions still return their payload as one
+- 20 of the 21 web service functions still return their payload as one
   `PARAM_RAW` scalar, so `execute_returns()` is not the allowlist the fleet
-  standard expects. `duplicate` and `quick_edit` were converted first and share
-  `actions::item_structure()`; copy that shape. They divide into three groups,
+  standard expects. Only `duplicate` is converted; copy `actions::item_structure()`.
+  **`quick_edit` returns the same interaction and is held back on purpose:**
+  `local_ivform/amd/src/fbmain.js` does `JSON.parse(response.data)` on it, so
+  declaring the structure throws a SyntaxError there rather than degrading. The
+  two convert in the same release as that repo, and a test pins the string
+  contract so converting one without the other fails here first. Before
+  converting any endpoint, grep the companion repos for its name — `duplicate`
+  was safe only because nothing outside this plugin calls it. They divide into
+  three groups,
   and the third is the reason this is not simply a chore:
   - **trivial scalars** — `delete`, `delete_progress`, `update_sequence` return
     an id or a literal string; converting them is nearly free but buys little.

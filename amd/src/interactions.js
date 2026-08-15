@@ -974,7 +974,7 @@ const init = async(
                     draftitemid: 0
                 }
             }])[0];
-            const updated = anno.data;
+            const updated = safeParse(anno.data, {});
             dispatchEvent('annotationupdated', {
                 annotation: updated,
                 action: 'edit',

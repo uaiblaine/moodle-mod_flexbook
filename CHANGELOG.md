@@ -55,17 +55,20 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- **`duplicate` and `quick_edit` return a declared structure instead of a JSON string.** Both answer
-  with an interaction, and `execute_returns()` described that as one `PARAM_RAW` scalar — so the
-  allowlist `clean_returnvalue()` applies had two entries and inspected nothing inside. They now
-  share a real `external_single_structure` covering every column of `{flexbook_items}` plus
-  `formattedtitle`. **Breaking for any client of these two functions:** `result.data` is an object
-  now, not a string to parse. The three consumers in this plugin were updated; a third-party caller
-  doing `JSON.parse(result.data)` must stop.
+- **`duplicate` returns a declared structure instead of a JSON string.** It answers with an
+  interaction, and `execute_returns()` described that as one `PARAM_RAW` scalar — so the allowlist
+  `clean_returnvalue()` applies had two entries and inspected nothing inside. It now declares a real
+  `external_single_structure` covering every column of `{flexbook_items}` plus `formattedtitle`.
+  **Breaking for any client of this function:** `result.data` is an object now, not a string to
+  parse. The two consumers in this plugin were updated; a third-party caller doing
+  `JSON.parse(result.data)` must stop.
 
-  The other 19 functions are unchanged. They fall into three groups: trivial scalars, rows with a
-  fixed schema, and `get_report_data`, whose payload includes the site's configured identity fields
-  and custom profile fields and therefore cannot be expressed as a fixed allowlist at all.
+  `quick_edit` returns the same interaction and could share the declaration, but it is deliberately
+  left as a JSON string for now: `local_ivform` parses it, and handing that plugin an object throws
+  there rather than degrading. The two convert together. The other 19 functions are unchanged; they
+  fall into trivial scalars, rows with a fixed schema, and `get_report_data`, whose payload includes
+  the site's configured identity fields and custom profile fields and so cannot be expressed as a
+  fixed allowlist at all.
 
 ### Fixed
 

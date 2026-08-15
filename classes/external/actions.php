@@ -432,9 +432,15 @@ class actions extends external_api {
      * @return external_function_parameters
      */
     public static function quick_edit_returns() {
+        /*
+         * Still a JSON string, unlike duplicate() next door, and not for want of trying:
+         * local_ivform's fbmain.js does JSON.parse(response.data) on this one, so declaring the
+         * structure here throws a SyntaxError in that plugin rather than degrading. It converts in
+         * the same release as that repo, using self::item_structure().
+         */
         return new external_single_structure([
             'status' => new external_value(PARAM_TEXT, 'The status of the update'),
-            'data' => self::item_structure(),
+            'data' => new external_value(PARAM_RAW, 'The data of the edited item in JSON format'),
         ]);
     }
 
@@ -471,7 +477,7 @@ class actions extends external_api {
             'other' => ['field' => $field],
         ])->trigger();
 
-        return ['status' => 'success', 'data' => (array) $item];
+        return ['status' => 'success', 'data' => json_encode($item)];
     }
 
     /**
