@@ -566,6 +566,82 @@ final class external_authorisation_test extends \advanced_testcase {
     }
 
     /**
+     * The declared return structure carries the whole interaction, formattedtitle included.
+     *
+     * Worth going through call_external_function() and clean_returnvalue() rather than calling
+     * duplicate() directly: the allowlist only exists at that layer, and a bare call would prove
+     * nothing about it. formattedtitle is the field to watch -- it is not a column of
+     * {flexbook_items}, get_item() adds it, and the editor renders every title from it, so omitting
+     * it from the structure would blank the interaction list without erroring anywhere.
+     *
+     * @return void
+     */
+    public function test_duplicate_returns_the_whole_interaction(): void {
+        $item = $this->create_item($this->own, ['title' => 'Original', 'xp' => 7]);
+        $_POST['sesskey'] = sesskey();
+
+        $raw = \core_external\external_api::call_external_function('mod_flexbook_duplicate', [
+            'contextid' => $this->own->contextid,
+            'id' => $item->id,
+        ]);
+
+        $this->assertFalse($raw['error'], 'The call itself failed, so nothing below is meaningful.');
+        $data = $raw['data']['data'];
+
+        // The point of the change: a structure, not a JSON string to be parsed by the client.
+        $this->assertIsArray($data);
+        $this->assertArrayHasKey('formattedtitle', $data);
+        /*
+         * copy_item() marks the copy, so this also shows formattedtitle tracks the new row's own
+         * title rather than being carried over from the original.
+         */
+        $this->assertSame('Original (Copy)', $data['formattedtitle']);
+
+        // The id convention survives the round trip: cmid is the course module, annotationid the instance.
+        $this->assertSame((int) $this->own->cmid, (int) $data['cmid']);
+        $this->assertSame((int) $this->own->id, (int) $data['annotationid']);
+        $this->assertSame(7.0, (float) $data['xp']);
+
+        // A nullable column comes back rather than being dropped for being null.
+        $this->assertArrayHasKey('text1', $data);
+
+        // The copy is a different row from the original, which is what duplicate means.
+        $this->assertNotSame((int) $item->id, (int) $data['id']);
+    }
+
+    /**
+     * Quick edit still answers with a JSON string, and that is deliberate.
+     *
+     * It returns the same interaction as duplicate() and could share item_structure(), but
+     * local_ivform's fbmain.js does JSON.parse(response.data) on this one: handing it an object
+     * throws a SyntaxError there rather than degrading. This test pins the contract that plugin
+     * depends on, so converting quick_edit without converting local_ivform fails here first.
+     *
+     * @return void
+     */
+    public function test_quick_edit_still_returns_a_json_string(): void {
+        $item = $this->create_item($this->own, ['title' => 'Before']);
+        $_POST['sesskey'] = sesskey();
+
+        $raw = \core_external\external_api::call_external_function('mod_flexbook_quickedit', [
+            'contextid' => $this->own->contextid,
+            'id' => $item->id,
+            'field' => 'title',
+            'value' => 'After',
+            'draftitemid' => 0,
+            'olddraftitemid' => 0,
+        ]);
+
+        $this->assertFalse($raw['error']);
+        $data = $raw['data']['data'];
+
+        $this->assertIsString($data, 'local_ivform JSON.parse()s this; an object throws there.');
+        $decoded = json_decode($data, true);
+        $this->assertSame('After', $decoded['title']);
+        $this->assertSame((int) $item->id, (int) $decoded['id']);
+    }
+
+    /**
      * Every function db/services.php advertises resolves to something core can actually call.
      *
      * A registration naming a method that does not exist installs happily and is published in the

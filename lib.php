@@ -81,7 +81,7 @@ function flexbook_supports($feature) {
  * @return array The subplugins.
  */
 function flexbook_get_subplugins($classname) {
-    $allsubplugins = explode(',', get_config('mod_flexbook', 'enablecontenttypes'));
+    $allsubplugins = \mod_flexbook\local\installed_contenttypes::get_enabled();
     $subpluginclass = [];
     foreach ($allsubplugins as $subplugin) {
         $class = $subplugin . '\\' . $classname;
@@ -564,7 +564,7 @@ function flexbook_cm_info_dynamic(cm_info $cm) {
     }
 
     // Find the content type plugin that owns this type name.
-    $allplugins = explode(',', get_config('mod_flexbook', 'enablecontenttypes'));
+    $allplugins = \mod_flexbook\local\installed_contenttypes::get_enabled();
     foreach ($allplugins as $pluginname) {
         $class = $pluginname . '\\main';
         if (!class_exists($class)) {
@@ -1418,7 +1418,7 @@ function flexbook_default_behavior() {
  * @return array Option value => label.
  */
 function flexbook_get_primary_content_type_options() {
-    $allplugins = explode(',', get_config('mod_flexbook', 'enablecontenttypes'));
+    $allplugins = \mod_flexbook\local\installed_contenttypes::get_enabled();
     $typeoptions = [];
     foreach ($allplugins as $pluginname) {
         $class = $pluginname . '\\main';

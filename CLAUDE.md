@@ -118,6 +118,13 @@ load at all** — see the dependency gotcha below.
   otherwise. Adding an inline-editable field means adding it there too; the
   failure is an exception naming the field, not a silently ignored edit.
 
+- **`mod_flexbook/enablecontenttypes` has exactly one reader:**
+  `installed_contenttypes::get_enabled()`, which falls back to every installed
+  type when the setting is unset or empty. Do not read the config directly —
+  seven callers used to, and because only `settings.php` fell back, an unset
+  setting meant "everything" on that page and "nothing" everywhere else. The
+  one deliberate exception is `installed_contenttypes::get_all()`, which needs
+  to know whether the setting exists in order to render the admin list.
 - **The `fb_items` cache is keyed by the course module id.** Read through
   `util::get_cached_items()` and invalidate through
   `util::invalidate_items_cache()`; the miss is an identity check against
@@ -238,14 +245,6 @@ load at all** — see the dependency gotcha below.
 
 Recorded so nobody rediscovers them; none are fixed yet.
 
-- `util::get_all_activitytypes()` reads `mod_flexbook/enablecontenttypes` and,
-  unlike `settings.php`, does **not** fall back to
-  `installed_contenttypes::get_default_enabled()` when it is unset. A fresh
-  install has the value written by `admin_apply_default_settings()`, so this
-  only bites a site upgraded from before the setting existed — where every
-  interaction then fails to resolve a handler and `embed.php` throws
-  `invalidinteractiontype`. `tests/behat/routes.feature` sets the config rather
-  than depending on it.
 - Rotating mobile tokens issued before 1.2.3 is an operator action nothing in
   the plugin performs. The embed key changed things prospectively only.
 - `mod_interactivevideo`'s own `mobile_module_view()` authorises nothing — no
@@ -261,9 +260,34 @@ Recorded so nobody rediscovers them; none are fixed yet.
   in their own form classes with the shape this plugin's `base_form` just
   stopped using — authorise the submitted `contextid`, write the submitted id.
   Those repos are outside this one; the same fix belongs in each.
-- The 21 web service functions all return their payload as one `PARAM_RAW`
-  scalar, so `execute_returns()` is not the allowlist the fleet standard expects.
-  Declaring real structures means rewriting every AMD consumer of `result.data`.
+- 20 of the 21 web service functions still return their payload as one
+  `PARAM_RAW` scalar, so `execute_returns()` is not the allowlist the fleet
+  standard expects. Only `duplicate` is converted; copy `actions::item_structure()`.
+  **`quick_edit` returns the same interaction and is held back on purpose:**
+  `local_ivform/amd/src/fbmain.js` does `JSON.parse(response.data)` on it, so
+  declaring the structure throws a SyntaxError there rather than degrading. The
+  two convert in the same release as that repo, and a test pins the string
+  contract so converting one without the other fails here first. Before
+  converting any endpoint, grep the companion repos for its name — `duplicate`
+  was safe only because nothing outside this plugin calls it. They divide into
+  three groups,
+  and the third is the reason this is not simply a chore:
+  - **trivial scalars** — `delete`, `delete_progress`, `update_sequence` return
+    an id or a literal string; converting them is nearly free but buys little.
+  - **fixed rows** — `save_progress` and friends return a table row, so the
+    columns come straight from `db/install.xml`. `save_progress` is the hottest
+    endpoint in the plugin, so convert it when there is time to watch it.
+  - **`get_report_data` cannot be expressed today.** Its rows carry the site's
+    configured identity fields and custom profile field shortnames
+    (`classes/util.php:1619`), which vary per install, and a fixed allowlist
+    would silently strip exactly those columns. It needs a different answer, not
+    more typing.
+
+  Whatever you convert, put every computed field in the structure, not just the
+  database columns: `util::get_item()` adds `formattedtitle`, four places in the
+  JS render titles from it, and omitting it from the allowlist blanks them all
+  without erroring anywhere. There is a mutation test for that in
+  `tests/external_authorisation_test.php`.
 
 ## When in doubt
 

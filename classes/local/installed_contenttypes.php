@@ -75,6 +75,31 @@ class installed_contenttypes {
     }
 
     /**
+     * The content types enabled on this site, as component names.
+     *
+     * The one place `mod_flexbook/enablecontenttypes` should be read from. Seven callers used to
+     * read and explode it themselves and only settings.php fell back to the installed list, so an
+     * unset setting meant "everything" on the settings page and "nothing" everywhere else -- a
+     * contradiction rather than an oversight. A fresh install has the value written by
+     * admin_apply_default_settings(); a site older than the setting does not, and there every
+     * interaction failed to resolve a handler and embed.php threw invalidinteractiontype.
+     *
+     * Note this makes an empty setting mean "all installed types", so switching every content type
+     * off is not expressible. That was already true of the settings page, which is where an admin
+     * would look to check; the alternative reading would have left that page lying.
+     *
+     * @return string[] Component names, e.g. ['ivplugin_richtext', 'local_ivquiz'].
+     */
+    public static function get_enabled(): array {
+        $raw = get_config('mod_flexbook', 'enablecontenttypes');
+        if ($raw === false || $raw === '') {
+            $raw = self::get_default_enabled();
+        }
+
+        return array_values(array_filter(array_map('trim', explode(',', (string) $raw))));
+    }
+
+    /**
      * Comma-separated list of all installed components (default when setting is empty).
      *
      * @return string

@@ -53,6 +53,34 @@ All notable changes to this project will be documented in this file.
   `view.php`, `report.php`, `index.php`, `embed.php` and `manage.php`, each asserting an element only
   its own route renders. Nothing had rendered any of those pages before.
 
+### Changed
+
+- **`duplicate` returns a declared structure instead of a JSON string.** It answers with an
+  interaction, and `execute_returns()` described that as one `PARAM_RAW` scalar — so the allowlist
+  `clean_returnvalue()` applies had two entries and inspected nothing inside. It now declares a real
+  `external_single_structure` covering every column of `{flexbook_items}` plus `formattedtitle`.
+  **Breaking for any client of this function:** `result.data` is an object now, not a string to
+  parse. The two consumers in this plugin were updated; a third-party caller doing
+  `JSON.parse(result.data)` must stop.
+
+  `quick_edit` returns the same interaction and could share the declaration, but it is deliberately
+  left as a JSON string for now: `local_ivform` parses it, and handing that plugin an object throws
+  there rather than degrading. The two convert together. The other 19 functions are unchanged; they
+  fall into trivial scalars, rows with a fixed schema, and `get_report_data`, whose payload includes
+  the site's configured identity fields and custom profile fields and so cannot be expressed as a
+  fixed allowlist at all.
+
+### Fixed
+
+- **On a site older than the content-type setting, no interaction could resolve a handler.**
+  `mod_flexbook/enablecontenttypes` was read and split by seven callers, and only the settings page
+  fell back to the installed list when it was unset — so an unset setting meant "every type" on that
+  page and "no types at all" everywhere else, and `embed.php` answered `invalidinteractiontype` for
+  every interaction. A fresh install is unaffected, because `admin_apply_default_settings()` writes
+  the value; a site upgraded from before the setting existed is not. There is now one reader,
+  `installed_contenttypes::get_enabled()`, and it falls back. Note this settles an empty setting as
+  meaning "all installed types", which is what the settings page already showed.
+
 ### Removed
 
 - **A web service that pointed at nothing.** `mod_flexbook_get_draft_itemid` was registered against
