@@ -144,7 +144,10 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
         global $DB;
         $data = (object)$data;
         $oldid = $data->id;
-        $data->cmid = $this->get_new_parentid('flexbook');
+        // cmid is a course_modules.id, not the new instance id, and courseid is a declared foreign
+        // key that was carrying the source site's course id straight into the destination.
+        $data->cmid = $this->task->get_moduleid();
+        $data->courseid = $this->get_courseid();
         $data->userid = $this->get_mappingid('user', $data->userid);
 
         $oldcompletionitems = json_decode($data->completeditems, true);
@@ -184,7 +187,7 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
             }
         }
 
-        $olddetails = json_decode($data->details, true);
+        $olddetails = json_decode((string) $data->details, true);
         if (is_array($olddetails)) {
             if (isset($olddetails['timespent']) && is_array($olddetails['timespent'])) {
                 $newtimespent = [];
@@ -250,7 +253,8 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
 
         $data = (object)$data;
         $oldid = $data->id;
-        $data->cmid = $this->get_new_parentid('flexbook');
+        // As above: a course_modules.id, which is what every reader of this column looks it up by.
+        $data->cmid = $this->task->get_moduleid();
         $data->userid = $this->get_mappingid('user', $data->userid);
         $data->annotationid = $this->get_mappingid('annotationitems', $data->annotationid);
         $oldcompletionid = $data->completionid;
@@ -271,6 +275,12 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
      * @return string The decoded text.
      */
     protected function decode_text($text) {
+        /* Every column this is called on is nullable, and eight of the call sites pass one straight
+           through. Returning the value untouched keeps a NULL a NULL rather than storing an empty
+           string, which casting would have done. */
+        if ($text === null || $text === '') {
+            return $text;
+        }
         // Annotation id.
         $search = '/@@ANNOID#([0-9]+)/';
         $text = preg_replace_callback($search, function ($matches) {

@@ -483,6 +483,16 @@ class util extends \interactivevideo_util {
     const ITEM_FILEAREAS = ['content', 'itext1', 'itext2', 'itext3', 'asset', 'public'];
 
     /**
+     * All log file areas, each stored under the id of the flexbook_log row that owns it.
+     *
+     * Named once because the set is duplicated across every path that removes a learner's data, and
+     * a path that forgets one leaves files on disk with nothing left to find them by.
+     *
+     * @var string[]
+     */
+    const LOG_FILEAREAS = ['attachments', 'text1', 'text2', 'text3'];
+
+    /**
      * Copy an interaction.
      *
      * @param int $id
@@ -1001,10 +1011,9 @@ class util extends \interactivevideo_util {
         // Delete logs files & logs.
         if ($logs) {
             foreach ($logs as $log) {
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'attachments', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text1', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text2', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text3', $log->id);
+                foreach (self::LOG_FILEAREAS as $area) {
+                    $fs->delete_area_files($contextid, 'mod_flexbook', $area, $log->id);
+                }
             }
             $DB->delete_records('flexbook_log', ['annotationid' => $id]);
         }
@@ -1738,7 +1747,7 @@ class util extends \interactivevideo_util {
             if ($logs) {
                 $fs = get_file_storage();
                 foreach ($logs as $log) {
-                    foreach (['attachments', 'text1', 'text2', 'text3'] as $area) {
+                    foreach (self::LOG_FILEAREAS as $area) {
                         $fs->delete_area_files($contextid, 'mod_flexbook', $area, $log->id);
                     }
                 }
@@ -1777,6 +1786,26 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('locktimeout', 'mod_flexbook');
         }
         try {
+            /* The files first, and by the ids of the rows about to go: every one of them is stored
+               under its log row's id, so once the row is deleted nothing can find the file again.
+               Erasing the rows alone left the learner's uploads and editor content on disk with no
+               record pointing at them — the opposite of what the request asked for. */
+            $logids = $DB->get_fieldset_select(
+                'flexbook_log',
+                'id',
+                'cmid = :cmid AND userid = :userid',
+                ['cmid' => $cmid, 'userid' => $userid]
+            );
+            if ($logids) {
+                $contextid = \context_module::instance($cmid)->id;
+                $fs = get_file_storage();
+                foreach ($logids as $logid) {
+                    foreach (self::LOG_FILEAREAS as $area) {
+                        $fs->delete_area_files($contextid, 'mod_flexbook', $area, $logid);
+                    }
+                }
+            }
+
             $DB->delete_records('flexbook_completion', ['cmid' => $cmid, 'userid' => $userid]);
             $DB->delete_records('flexbook_log', ['cmid' => $cmid, 'userid' => $userid]);
         } finally {
@@ -1863,10 +1892,9 @@ class util extends \interactivevideo_util {
         }
         $fs = get_file_storage();
         foreach ($logs as $log) {
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'attachments', $log->id);
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'text1', $log->id);
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'text2', $log->id);
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'text3', $log->id);
+            foreach (self::LOG_FILEAREAS as $area) {
+                $fs->delete_area_files($contextid, 'mod_flexbook', $area, $log->id);
+            }
         }
         $DB->delete_records('flexbook_log', ['userid' => $userid, 'annotationid' => $itemid]);
     }

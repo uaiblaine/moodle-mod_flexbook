@@ -751,28 +751,26 @@ function flexbook_reset_userdata($data) {
     $courseid = $data->courseid;
 
     if ($resetcompletion) { // Reset completion and grade since they are related.
-        $DB->delete_records_select(
-            'flexbook_completion',
-            'cmid IN (SELECT id FROM {flexbook} WHERE course = :courseid)',
-            ['courseid' => $courseid]
-        );
-
-        // Delete flexbook_log.
-        $DB->delete_records_select(
-            'flexbook_log',
-            'cmid IN (SELECT id FROM {flexbook} WHERE course = :courseid)',
-            ['courseid' => $courseid]
-        );
-
-        // Delete flexbook associated files in text1, text2, text3 and attachments areas.
-        $fs = get_file_storage();
-        // Get context ids for all flexbook instances in the course.
+        /* Both tables key on a course_modules.id, so the course's course modules are what selects
+           the rows. The previous predicate matched cmid against {flexbook}.id — an instance id —
+           which deleted nothing on an ordinary site and, wherever some other activity's course
+           module id happened to equal one of these instance ids, deleted that activity's learners
+           instead. The file and grade blocks below always ran, so a reset destroyed the attachments
+           and the grades while keeping the rows that point at them. */
         $coursemoduleids = $DB->get_fieldset_select(
             'course_modules',
             'id',
             'module = :module AND course = :course',
             ['module' => $DB->get_field('modules', 'id', ['name' => 'flexbook']), 'course' => $courseid]
         );
+
+        if ($coursemoduleids) {
+            $DB->delete_records_list('flexbook_completion', 'cmid', $coursemoduleids);
+            $DB->delete_records_list('flexbook_log', 'cmid', $coursemoduleids);
+        }
+
+        // Delete flexbook associated files in text1, text2, text3 and attachments areas.
+        $fs = get_file_storage();
 
         if ($coursemoduleids) {
             [$insql, $inparams] = $DB->get_in_or_equal($coursemoduleids, SQL_PARAMS_NAMED);

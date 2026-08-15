@@ -235,7 +235,7 @@ class provider implements
                 FROM {context} c
                 JOIN {course_modules} cm ON cm.id = c.instanceid
                 JOIN {flexbook} iv ON iv.id = cm.instance
-                JOIN {flexbook_log} ivl ON ivl.cmid = iv.id
+                JOIN {flexbook_log} ivl ON ivl.cmid = cm.id
                 WHERE ivl.userid = :userid AND
                     c.id $insql";
         $params = array_merge($inparams, ['userid' => $userid]);

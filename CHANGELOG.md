@@ -25,6 +25,23 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Course reset removed nothing.** The predicate matched `flexbook_completion.cmid` and
+  `flexbook_log.cmid` — both course module ids — against `{flexbook}.id`, an instance id. Reset
+  reported success and left every learner's progress in place, while the file and grade blocks in
+  the same function ran, so it destroyed the attachments and the grades and kept the rows pointing
+  at them. Where an instance id happened to equal another activity's course module id it deleted
+  that activity's learners instead.
+- **Backup and restore never carried learner progress.** The backup filtered both tables on
+  `backup::VAR_ACTIVITYID` (the instance id) where the column holds a course module id, so no
+  backup, course copy or archive ever contained a completion or log row; the restore wrote the same
+  column back from the new instance id, so even a correct backup would have landed under a key no
+  reader looks up. `flexbook_completion.courseid`, a declared foreign key, was left holding the
+  source site's course id.
+- **The privacy export returned no log rows.** Its join went through the instance id, so a subject
+  access request answered with the learner's completion record and none of their answers.
+- **Privacy erasure left the learner's files on disk.** Every log file area is stored under its log
+  row's id, so deleting the rows first made the files unreachable forever. They are now removed
+  before the rows, from all three erasure paths.
 - **Concurrent writes to a learner's progress no longer lose data.** `save_progress()`,
   `save_log()`, `delete_completion_data()`, `override_completion_xp()`, the progress deletions and
   the privacy erasures all hold a per-(course module, user) lock, and the locked writers write only
