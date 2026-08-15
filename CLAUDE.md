@@ -150,6 +150,21 @@ load at all** — see the dependency gotcha below.
   `view.php` reads the key with `optional_param` on purpose, because the app
   serves cached template HTML that still lacks a key for a while after an
   upgrade.
+- **The app auto-logins the iframe too, but only once every six minutes — which
+  is exactly why the key is load-bearing.** Measured against moodleapp `main`
+  (9237d70, 2026-08-13): `core-iframe`'s `allowAutoLogin` defaults to true
+  (`src/core/components/iframe/iframe.ts:87`) and same-site URLs go through
+  `CoreSite.getAutoLoginUrl()`, but that returns the URL **unchanged** when the
+  site has no `privatetoken`, when the `tool_mobile_get_autologin_key` call
+  fails, and when less than `tool_mobile_autologinmintimebetweenreq` has passed
+  since the last one (`src/core/classes/sites/site.ts:686-739`; the app falls
+  back to 6 minutes and core's own default is 360s). So the **first** activity
+  a learner opens in a six-minute window arrives already logged in — which is
+  what `discard_embed_key()` is for, and it fires routinely, not in theory —
+  and **every one after it inside that window arrives logged out**, where the
+  embed key is the only thing that lets them in. Deleting the credential and
+  relying on the app's auto-login would therefore have broken the embed for
+  most navigations while looking correct on the first click.
 - **`mobile_module_view()` must authorise its own `cmid`.** `tool_mobile` passes
   it straight from the request and validates nothing; core's docblock says the
   callback is responsible. The sibling `mod_interactivevideo` does not do this
