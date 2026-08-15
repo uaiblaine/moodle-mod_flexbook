@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [1.2.3] - 2026-08-15
 
+### Added
+
+- **A data generator, and the first tests that open the pages.** `tests/generator/lib.php` creates
+  activities through `add_moduleinfo()`, so `flexbook_add_instance()` and the grade item it builds
+  are exercised for the first time; interactions are created from a single activity id, with the
+  course module and instance columns derived rather than accepted. Six Behat scenarios open
+  `view.php`, `report.php`, `index.php`, `embed.php` and `manage.php`, each asserting an element only
+  its own route renders. Nothing had rendered any of those pages before.
+
 ### Removed
 
 - **A web service that pointed at nothing.** `mod_flexbook_get_draft_itemid` was registered against

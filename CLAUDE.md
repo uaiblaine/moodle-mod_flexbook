@@ -154,10 +154,26 @@ load at all** — see the dependency gotcha below.
   measured here — a camelCase method name fails only on 5.02, a lowercase
   comment start fails only on 4.05 — so neither end of the range is a superset
   of the other. Run both.
-- **There is no test generator**, so `tests/fixtures/flexbook_fixture.php`
-  hand-inserts the `course_modules` and `{flexbook}` rows. That means
-  `flexbook_add_instance()` is exercised by nothing; a test that needs the
-  grade item, the poster file area or the calendar event has to build them.
+- **Two ways to build an activity, and they are not interchangeable.**
+  `tests/generator/lib.php` goes through `add_moduleinfo()`, so it is the only
+  path that runs `flexbook_add_instance()` and produces the grade item — use it
+  whenever the test cares about anything that function creates.
+  `tests/fixtures/flexbook_fixture.php` still hand-inserts the `course_modules`
+  and `{flexbook}` rows; it is cheaper and stays for tests that only need
+  something to point at. Two traps the generator absorbs, both silent if you
+  build the record yourself: `endscreentext` has to arrive as the editor array
+  with a **non-zero draft itemid**, because `add_instance()` only persists the
+  text inside `if (!empty($moduleinstance->text['itemid']))` and otherwise
+  stores an empty endscreen while reporting success; and a draft area belongs
+  to a user, so the generator borrows the admin account when nothing is logged
+  in, which is the normal state before a test's first `setUser()`.
+- **Behat covers the routes, and only the routes.** `tests/behat/routes.feature`
+  opens each of the five pages and asserts an element unique to that page —
+  never the activity name, which the breadcrumb renders on all of them and
+  which would therefore pass on a page whose body died. Interactions are
+  declared with `the following "mod_flexbook > interactions" exist`, keyed by
+  activity name; `tests/behat/behat_mod_flexbook.php` resolves the page URLs, so
+  `embed.php` is reachable from a feature file that cannot know an item id.
 - **Lock-refusal tests** point `$CFG->lock_factory` at
   `tests/fixtures/unavailable_lock_factory.php`. Keep its `supports_recursion()`
   and `extend_lock()` methods: `core\lock\lock_factory` declares them on 4.01
@@ -181,8 +197,6 @@ Recorded so nobody rediscovers them; none are fixed yet.
 - No `lang/pt_br`; `lang/km` is 34 keys behind `lang/en` — 213 keys against 247,
   counted 2026-08-15. Recount before quoting it; the gap grows with every
   English string added.
-- No Behat coverage, so no test of any kind renders `view.php`, `report.php`,
-  `index.php`, `embed.php` or `manage.php`.
 - The `local_iv*` content types override `get_context_for_dynamic_submission()`
   in their own form classes with the shape this plugin's `base_form` just
   stopped using — authorise the submitted `contextid`, write the submitted id.
