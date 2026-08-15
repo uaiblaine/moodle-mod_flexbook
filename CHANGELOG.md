@@ -10,6 +10,13 @@ All notable changes to this project will be documented in this file.
   column-name position in the update statement, which the database layer interpolates rather than
   binds. It is now an allowlist of the columns the editor actually edits, and the web service
   parameter is `PARAM_ALPHANUMEXT`.
+- **The interaction editor form authorised one activity and wrote to another.** `id`, `contextid`
+  and `annotationid` are hidden fields the client submits; the capability was checked against the
+  submitted context while the update wrote the submitted id, with nothing tying them together — so
+  holding `mod/flexbook:addinstance` in a single course was enough to rewrite any interaction on the
+  site, including its content and XP. The form now resolves its context from the interaction being
+  edited (or, when creating, from the destination instance), and forces the columns that say which
+  activity an interaction belongs to from that course module.
 - **Authorisation is evaluated against the record being touched.** Every web service accepted a
   context id from the caller, checked its capability there, and then acted on an item, completion
   row or instance id that was never tied to that context — so the capability held in one course

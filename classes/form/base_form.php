@@ -24,17 +24,53 @@ namespace mod_flexbook\form;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class base_form extends \core_form\dynamic_form {
+    /** @var \stdClass|null The course module this submission writes to, resolved once. */
+    private $targetcm = null;
+
+    /**
+     * The course module this form writes to, resolved from the record rather than from the request.
+     *
+     * id, contextid, annotationid, cmid and courseid are all hidden fields the client submits. The
+     * capability used to be checked against the submitted contextid while the update wrote the
+     * submitted id, and nothing tied the two together — so holding the capability in one course was
+     * enough to rewrite any interaction on the site: its title, content, XP, type, everything.
+     *
+     * An existing interaction is therefore located by its own id, and its activity comes from
+     * annotationid on that row. A new one is located by the destination instance it is being added
+     * to. Either way the context that gets authorised is the context that gets written.
+     *
+     * @return \stdClass The course module record.
+     * @throws \moodle_exception When the submission names neither an interaction nor an instance.
+     */
+    private function get_target_cm(): \stdClass {
+        if ($this->targetcm !== null) {
+            return $this->targetcm;
+        }
+
+        $itemid = (int) $this->optional_param('id', 0, PARAM_INT);
+        if ($itemid > 0) {
+            [, $cm] = \mod_flexbook\util::resolve_item_context($itemid);
+            $this->targetcm = $cm;
+            return $cm;
+        }
+
+        $instanceid = (int) $this->optional_param('annotationid', 0, PARAM_INT);
+        if ($instanceid > 0) {
+            [$cm] = \mod_flexbook\util::resolve_instance_context($instanceid);
+            $this->targetcm = $cm;
+            return $cm;
+        }
+
+        throw new \moodle_exception('invalidcontext', 'error');
+    }
+
     /**
      * Returns form context
-     *
-     * If context depends on the form data, it is available in $this->_ajaxformdata or
-     * by calling $this->optional_param()
      *
      * @return \context
      */
     protected function get_context_for_dynamic_submission(): \context {
-        $contextid = $this->optional_param('contextid', null, PARAM_INT);
-        return \context::instance_by_id($contextid, MUST_EXIST);
+        return \context_module::instance($this->get_target_cm()->id);
     }
 
     /**
@@ -322,6 +358,16 @@ class base_form extends \core_form\dynamic_form {
         $fromform = $this->get_data();
         $fromform = $this->pre_processing_data($fromform);
         $fromform->advanced = $this->process_advanced_settings($fromform);
+
+        /* The columns that say which activity this interaction belongs to come from the course
+           module that was authorised, not from the submission. Otherwise an edit authorised against
+           one activity could move the interaction into another by changing the hidden fields. */
+        $cm = $this->get_target_cm();
+        $fromform->annotationid = (int) $cm->instance;
+        $fromform->cmid = (int) $cm->id;
+        $fromform->courseid = (int) $cm->course;
+        $fromform->contextid = $this->get_context_for_dynamic_submission()->id;
+
         if ($fromform->id > 0) {
             $fromform->timemodified = time();
             $DB->update_record('flexbook_items', $fromform);
