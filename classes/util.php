@@ -2156,6 +2156,24 @@ class util extends \interactivevideo_util {
         $record->timecreated = time();
         $record->timemodified = time();
 
+        /* Formatted before the write rather than after it, so the guest path below can return the
+           same shape without repeating them. The DML layer ignores properties that are not columns,
+           so carrying them into insert_record()/update_record() changes nothing. */
+        $record->formattedtimecreated = userdate($record->timecreated, get_string('strftimedatetime', 'langconfig'));
+        $record->formattedtimemodified = userdate($record->timemodified, get_string('strftimedatetime', 'langconfig'));
+
+        /* Nothing is persisted for a guest. The account is shared by every visitor, so a row written
+           under it is attributable to nobody and, with $replace set, is overwritten by whoever comes
+           next — on a guest-access course that made this an unauthenticated write into the unbounded
+           text columns, and the one writer here that had no guest branch at all. save_progress and
+           get_progress already keep guests in the session cache. The record comes back without an
+           id, which is exactly what the lock-contended path below returns and what every caller
+           already copes with. */
+        if (isguestuser($userid)) {
+            $record->completionid = 0;
+            return $record;
+        }
+
         /* Serialise against save_progress, which writes a row for this same (user, interaction)
            under this lock, and against a second save_log from another tab. The read and the write
            below are not atomic and there is no unique index to fall back on — flexbook_log holds
@@ -2216,8 +2234,6 @@ class util extends \interactivevideo_util {
                 $lock->release();
             }
         }
-        $record->formattedtimecreated = userdate($record->timecreated, get_string('strftimedatetime', 'langconfig'));
-        $record->formattedtimemodified = userdate($record->timemodified, get_string('strftimedatetime', 'langconfig'));
 
         return $record;
     }

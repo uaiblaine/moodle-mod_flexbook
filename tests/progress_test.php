@@ -644,6 +644,47 @@ final class progress_test extends \advanced_testcase {
     }
 
     /**
+     * A guest writes nothing to the log table.
+     *
+     * The guest account is shared by every visitor, so there is no learner to attribute a row to and
+     * replaceexisting hands the next visitor whatever the last one wrote.
+     *
+     * @return void
+     */
+    public function test_save_log_persists_nothing_for_a_guest(): void {
+        global $DB;
+
+        $item = $this->create_item($this->flexbook);
+
+        // The control: the same call as an enrolled learner does write a row, so the absence below
+        // is the guest branch and not a broken payload.
+        $written = util::save_log(
+            $this->learner->id,
+            $item->id,
+            $this->flexbook->cmid,
+            json_encode(['text1' => 'from a learner']),
+            $this->flexbook->contextid,
+            1
+        );
+        $this->assertNotEmpty($written->id);
+
+        $this->setGuestUser();
+        $guest = util::save_log(
+            $guestid = (int) $GLOBALS['USER']->id,
+            $item->id,
+            $this->flexbook->cmid,
+            json_encode(['text1' => 'from a guest']),
+            $this->flexbook->contextid,
+            1
+        );
+
+        $this->assertFalse(property_exists($guest, 'id'), 'A guest log row was persisted.');
+        $this->assertSame(0, $DB->count_records('flexbook_log', ['userid' => $guestid]));
+        // And the learner's row is untouched, so the guest call did not overwrite it either.
+        $this->assertSame('from a learner', $DB->get_field('flexbook_log', 'text1', ['id' => $written->id]));
+    }
+
+    /**
      * The quick edit path may only write the columns the editor edits.
      *
      * @return void

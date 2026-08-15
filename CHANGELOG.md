@@ -25,6 +25,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Guests could write to the log table.** `save_log()` skipped only the completion row for a guest
+  and inserted the log row regardless, so on a guest-access course it was an unauthenticated write
+  into the unbounded `text*` columns — and because every visitor shares one guest account, the
+  `replaceexisting` flag handed each of them whatever the last one wrote. Nothing is persisted for a
+  guest now; progress for guests already lived in the session cache.
 - **Course reset removed nothing.** The predicate matched `flexbook_completion.cmid` and
   `flexbook_log.cmid` — both course module ids — against `{flexbook}.id`, an instance id. Reset
   reported success and left every learner's progress in place, while the file and grade blocks in
