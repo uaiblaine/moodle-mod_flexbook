@@ -14,10 +14,10 @@ Feature: Every Flexbook page renders
   # it would pass on a page whose body had failed to render entirely.
 
   Background:
-    # embed.php resolves an interaction's handler through util::get_all_activitytypes(), which reads
-    # this setting and -- unlike settings.php -- does not fall back to the installed list when it is
-    # unset. A fresh install has it written by admin_apply_default_settings(), an older site may not,
-    # so the scenario states the precondition instead of inheriting whatever the site was left in.
+    # embed.php resolves an interaction's handler through the enabled content types. Pinning the one
+    # this feature needs keeps the scenarios independent of whatever the site was left configured
+    # with -- the unset case now falls back to every installed type, but "every installed type"
+    # still varies between a CI leg and a long-lived stack.
     Given the following config values are set as admin:
       | enablecontenttypes | ivplugin_richtext | mod_flexbook |
     And the following "courses" exist:

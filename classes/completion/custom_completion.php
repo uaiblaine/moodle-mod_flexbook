@@ -41,7 +41,7 @@ class custom_completion extends activity_custom_completion {
      * @param array|null $completionstate The current state of the core completion criteria.
      */
     public function __construct(\cm_info $cm, int $userid, ?array $completionstate = null) {
-        $allsubplugins = explode(',', get_config('mod_flexbook', 'enablecontenttypes'));
+        $allsubplugins = \mod_flexbook\local\installed_contenttypes::get_enabled();
         $subpluginclass = [];
         foreach ($allsubplugins as $subplugin) {
             $class = $subplugin . '\\fbcompletion';
@@ -139,7 +139,7 @@ class custom_completion extends activity_custom_completion {
      */
     public static function get_defined_custom_rules(): array {
         $rules = ['completionpercentage', 'reachend'];
-        $allsubplugins = explode(',', get_config('mod_flexbook', 'enablecontenttypes'));
+        $allsubplugins = \mod_flexbook\local\installed_contenttypes::get_enabled();
         foreach ($allsubplugins as $subplugin) {
             $class = $subplugin . '\\fbcompletion';
             if (class_exists($class)) {

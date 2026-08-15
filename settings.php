@@ -58,13 +58,10 @@ $ADMIN->add('modsettings', $modfolder);
 
 $gsettings = new admin_settingpage('modsettingflexbook', get_string('generalsettings', 'mod_interactivevideo'));
 
-$enablecontenttypes = get_config('mod_flexbook', 'enablecontenttypes');
-if ($enablecontenttypes === false || $enablecontenttypes === '') {
-    $enablecontenttypes = \mod_flexbook\local\installed_contenttypes::get_default_enabled();
-}
+$enabledcomponents = \mod_flexbook\local\installed_contenttypes::get_enabled();
+$enablecontenttypes = implode(',', $enabledcomponents);
 
 $installedtypes = \mod_flexbook\local\installed_contenttypes::get_all();
-$enabledcomponents = array_filter(array_map('trim', explode(',', (string) $enablecontenttypes)));
 $enabledcount = count($enabledcomponents);
 $totalcount = count($installedtypes);
 $summary = get_string('contenttypesenabledcount', 'mod_interactivevideo', (object) [

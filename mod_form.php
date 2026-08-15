@@ -42,7 +42,7 @@ class mod_flexbook_mod_form extends moodleform_mod {
      * @param \stdClass $course
      */
     public function __construct($current, $section, $cm, $course) {
-        $allsubplugins = explode(',', get_config('mod_flexbook', 'enablecontenttypes'));
+        $allsubplugins = \mod_flexbook\local\installed_contenttypes::get_enabled();
         $subpluginclass = [];
         foreach ($allsubplugins as $subplugin) {
             $class = $subplugin . '\\fbmform';

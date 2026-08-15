@@ -118,6 +118,13 @@ load at all** — see the dependency gotcha below.
   otherwise. Adding an inline-editable field means adding it there too; the
   failure is an exception naming the field, not a silently ignored edit.
 
+- **`mod_flexbook/enablecontenttypes` has exactly one reader:**
+  `installed_contenttypes::get_enabled()`, which falls back to every installed
+  type when the setting is unset or empty. Do not read the config directly —
+  seven callers used to, and because only `settings.php` fell back, an unset
+  setting meant "everything" on that page and "nothing" everywhere else. The
+  one deliberate exception is `installed_contenttypes::get_all()`, which needs
+  to know whether the setting exists in order to render the admin list.
 - **The `fb_items` cache is keyed by the course module id.** Read through
   `util::get_cached_items()` and invalidate through
   `util::invalidate_items_cache()`; the miss is an identity check against
@@ -238,14 +245,6 @@ load at all** — see the dependency gotcha below.
 
 Recorded so nobody rediscovers them; none are fixed yet.
 
-- `util::get_all_activitytypes()` reads `mod_flexbook/enablecontenttypes` and,
-  unlike `settings.php`, does **not** fall back to
-  `installed_contenttypes::get_default_enabled()` when it is unset. A fresh
-  install has the value written by `admin_apply_default_settings()`, so this
-  only bites a site upgraded from before the setting existed — where every
-  interaction then fails to resolve a handler and `embed.php` throws
-  `invalidinteractiontype`. `tests/behat/routes.feature` sets the config rather
-  than depending on it.
 - Rotating mobile tokens issued before 1.2.3 is an operator action nothing in
   the plugin performs. The embed key changed things prospectively only.
 - `mod_interactivevideo`'s own `mobile_module_view()` authorises nothing — no

@@ -436,8 +436,7 @@ class util extends \interactivevideo_util {
      * @return array[] The list of activity types.
      */
     public static function get_all_activitytypes($fromview = false) {
-        $subplugins = get_config('mod_flexbook', 'enablecontenttypes');
-        $subplugins = explode(',', $subplugins);
+        $subplugins = \mod_flexbook\local\installed_contenttypes::get_enabled();
         // If fromview, make sure to include ivplugin_chapter.
         if ($fromview && !in_array('ivplugin_chapter', $subplugins)) {
             $subplugins[] = 'ivplugin_chapter';

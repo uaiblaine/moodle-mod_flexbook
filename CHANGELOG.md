@@ -53,6 +53,17 @@ All notable changes to this project will be documented in this file.
   `view.php`, `report.php`, `index.php`, `embed.php` and `manage.php`, each asserting an element only
   its own route renders. Nothing had rendered any of those pages before.
 
+### Fixed
+
+- **On a site older than the content-type setting, no interaction could resolve a handler.**
+  `mod_flexbook/enablecontenttypes` was read and split by seven callers, and only the settings page
+  fell back to the installed list when it was unset — so an unset setting meant "every type" on that
+  page and "no types at all" everywhere else, and `embed.php` answered `invalidinteractiontype` for
+  every interaction. A fresh install is unaffected, because `admin_apply_default_settings()` writes
+  the value; a site upgraded from before the setting existed is not. There is now one reader,
+  `installed_contenttypes::get_enabled()`, and it falls back. Note this settles an empty setting as
+  meaning "all installed types", which is what the settings page already showed.
+
 ### Removed
 
 - **A web service that pointed at nothing.** `mod_flexbook_get_draft_itemid` was registered against
