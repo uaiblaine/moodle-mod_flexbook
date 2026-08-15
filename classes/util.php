@@ -312,6 +312,43 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Total the XP of the completed interactions, from the per-interaction details.
+     *
+     * report_helper::sum_earned_xp() credits a detail only when it carries an xp key, and details
+     * written before per-interaction XP existed do not. Summing them alone therefore under-counts,
+     * and the obvious guard against that — refusing a recomputed total lower than the stored one —
+     * is worse than the problem: on a mark-done it silently swallows the XP just earned whenever a
+     * legacy detail is present (stored 10 plus a fresh 10 recomputes to 10, and 10 is not less than
+     * 10, so 10 is kept), and it does not apply at all on an un-mark, where the same under-count
+     * writes zero and takes the learner's whole total with it.
+     *
+     * A detail with no xp is credited the interaction's configured worth instead. That is the best
+     * available answer for a completion recorded before the value was stored per interaction, and
+     * unlike a ratchet it is a number that can be explained from the activity's own configuration.
+     * A detail carrying xp = 0 is a real zero and is left alone.
+     *
+     * @param array $details The decoded per-interaction completion details.
+     * @param array $completeditems The ids the learner has completed.
+     * @param array $completionitems Map of item id => configured xp, from get_completion_inputs().
+     * @return float The total earned XP.
+     */
+    protected static function sum_completed_xp(array $details, array $completeditems, array $completionitems) {
+        $completeditems = array_map('strval', $completeditems);
+        $earned = 0;
+        foreach ($details as $detail) {
+            if (empty($detail) || !empty($detail->deleted) || !isset($detail->id)) {
+                continue;
+            }
+            $id = (string) (int) $detail->id;
+            if (!in_array($id, $completeditems, true)) {
+                continue;
+            }
+            $earned += isset($detail->xp) ? (float) $detail->xp : (float) ($completionitems[$id] ?? 0);
+        }
+        return $earned;
+    }
+
+    /**
      * An empty completion record that has not been stored.
      *
      * What a reader hands back when it found no row and may not create one — the contended branch of
@@ -1427,15 +1464,7 @@ class util extends \interactivevideo_util {
             $decodeddetails = array_map(function ($entry) {
                 return json_decode($entry);
             }, $cdetails);
-            $earnedxp = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $storeditems);
-            /* Legacy details predating per-item xp carry none, so a plain recompute would silently
-               zero the XP those interactions were worth. Only accept a recomputed value that does
-               not lose ground against what is stored, unless the learner is giving an item up. */
-            $storedxp = (float) ($record->xp ?? 0);
-            if ($markdone && $earnedxp < $storedxp) {
-                $earnedxp = $storedxp;
-            }
-            $record->xp = $earnedxp;
+            $record->xp = self::sum_completed_xp($decodeddetails, $storeditems, $completionitems);
 
             $record->completionpercentage = self::calculate_completion_percentage(
                 $storeditems,

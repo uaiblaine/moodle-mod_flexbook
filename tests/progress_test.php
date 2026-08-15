@@ -136,6 +136,67 @@ final class progress_test extends \advanced_testcase {
     }
 
     /**
+     * XP earned now is added to what a legacy completion was worth, not swallowed by it.
+     *
+     * Details written before per-interaction XP existed carry no xp key, so the shared sum credits
+     * them nothing. Guarding that by refusing a lower recomputed total looks safe and is not: with
+     * one legacy detail worth 10 and a fresh 10 earned, the recompute yields 10, which is not less
+     * than the stored 10, so the new 10 disappears.
+     *
+     * @return void
+     */
+    public function test_save_progress_credits_a_legacy_completion_and_the_new_one(): void {
+        global $DB;
+
+        $legacy = $this->create_item($this->flexbook, ['xp' => 10]);
+        $fresh = $this->create_item($this->flexbook, ['xp' => 10]);
+
+        // What an older version of the plugin stored: completed, worth 10, with no xp in the detail.
+        $progress = util::get_or_create_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid);
+        $DB->update_record('flexbook_completion', (object) [
+            'id' => $progress->id,
+            'completeditems' => json_encode([(string) $legacy->id]),
+            'completiondetails' => json_encode([json_encode(['id' => $legacy->id, 'percent' => 1])]),
+            'xp' => 10,
+        ]);
+
+        $this->mark_done($fresh, ['xpclaimed' => 10, 'completeditems' => json_encode([(string) $legacy->id])]);
+
+        $stored = $DB->get_record('flexbook_completion', ['id' => $progress->id]);
+        $this->assertEquals(20, $stored->xp, 'The XP just earned was swallowed by the legacy total.');
+    }
+
+    /**
+     * And un-marking one interaction leaves the legacy one's worth behind.
+     *
+     * @return void
+     */
+    public function test_save_progress_keeps_a_legacy_completion_on_undo(): void {
+        global $DB;
+
+        $legacy = $this->create_item($this->flexbook, ['xp' => 10]);
+        $fresh = $this->create_item($this->flexbook, ['xp' => 10]);
+
+        $progress = util::get_or_create_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid);
+        $DB->update_record('flexbook_completion', (object) [
+            'id' => $progress->id,
+            'completeditems' => json_encode([(string) $legacy->id]),
+            'completiondetails' => json_encode([json_encode(['id' => $legacy->id, 'percent' => 1])]),
+            'xp' => 10,
+        ]);
+
+        $this->mark_done($fresh, ['completeditems' => json_encode([(string) $legacy->id])]);
+        // The control: both are counted before the undo.
+        $this->assertEquals(20, $DB->get_field('flexbook_completion', 'xp', ['id' => $progress->id]));
+
+        $this->mark_done($fresh, ['markdone' => false]);
+
+        $stored = $DB->get_record('flexbook_completion', ['id' => $progress->id]);
+        $this->assertEquals(10, $stored->xp, 'Un-marking one interaction wiped the learner\'s whole total.');
+        $this->assertSame([(string) $legacy->id], json_decode($stored->completeditems));
+    }
+
+    /**
      * An id the activity does not own cannot be completed, however plausible it looks.
      *
      * @return void
