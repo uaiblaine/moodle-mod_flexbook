@@ -1337,6 +1337,17 @@ export default class Base {
             args: progressArgs,
         }])[0];
 
+        /* Adopt the completion id the server just settled. The page reads it once at load, and a
+           first read that could not take the learner's lock is answered with a record that has no
+           id yet -- after which every beacon posts completionid 0 and the reading position, the
+           timespent map and the reached-the-end marker are all dropped for the rest of the session.
+           This is the first response that carries the real id. */
+        const savedprogress = safeParse(saveProgress.data, {});
+        if (savedprogress.id && !state.config.completionid) {
+            state.config.completionid = savedprogress.id;
+            this.completionid = Number(savedprogress.id);
+        }
+
         this.annotations = this.annotations.map(x => {
             if (x.id == id) {
                 x.completed = action == 'mark-done';

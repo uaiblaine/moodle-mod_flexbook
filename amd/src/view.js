@@ -1144,6 +1144,10 @@ const init = async config => {
     $(document).on('click', '#deleteprogress', async function(e) {
         e.preventDefault();
         const deleteProgress = () => {
+            if (!state.config.completionid) {
+                // Nothing was ever stored for this learner, so there is nothing to delete.
+                return;
+            }
             Ajax.call([{
                 methodname: 'mod_flexbook_delete_progress',
                 args: {

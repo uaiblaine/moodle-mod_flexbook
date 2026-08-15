@@ -25,6 +25,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A contended first page load lost the reading position for that session.** When the learner's
+  progress row could not be created because their completion lock was held, the page was answered
+  with a record carrying no id, and nothing afterwards recovered one — so every beacon posted
+  `completionid: 0` and the reading position, the timespent map and the reached-the-end marker were
+  all dropped until the next reload. The first save now adopts the id the server settled.
 - **Pasting interactions could pull them out of an activity the caller cannot edit.** The importer
   copies each source interaction's file areas out of the context its record names, and the record
   came from the request — so naming another activity's context brought that activity's files along,
