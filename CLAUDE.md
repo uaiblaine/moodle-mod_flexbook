@@ -178,7 +178,9 @@ Recorded so nobody rediscovers them; none are fixed yet.
   service being enabled, or the user being active — and `view.php` reaches it
   before `require_login()`. Replacing it means redesigning the app embed, not
   just deleting the path.
-- No `lang/pt_br`; `lang/km` is 29 keys behind `lang/en`.
+- No `lang/pt_br`; `lang/km` is 34 keys behind `lang/en` — 213 keys against 247,
+  counted 2026-08-15. Recount before quoting it; the gap grows with every
+  English string added.
 - No Behat coverage, so no test of any kind renders `view.php`, `report.php`,
   `index.php`, `embed.php` or `manage.php`.
 - The `local_iv*` content types override `get_context_for_dynamic_submission()`
