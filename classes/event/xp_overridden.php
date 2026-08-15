@@ -101,10 +101,9 @@ class xp_overridden extends \core\event\base {
      * @return array
      */
     public static function get_other_mapping() {
-        return [
-            'itemid' => \core\event\base::NOT_MAPPED,
-            'oldxp' => \core\event\base::NOT_MAPPED,
-            'newxp' => \core\event\base::NOT_MAPPED,
-        ];
+        /* Only itemid is an id. oldxp and newxp are the values the override replaced and set, and
+           a key listed in this map has its value replaced on restore — declaring them would rewrite
+           both marks to -31337 and destroy the only record of what the grade used to be. */
+        return ['itemid' => ['db' => 'flexbook_items', 'restore' => 'annotationitems']];
     }
 }

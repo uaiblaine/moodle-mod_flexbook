@@ -1879,14 +1879,26 @@ class util extends \interactivevideo_util {
     /**
      * Delete flexbook_log rows (and file areas) for one user/interaction pair.
      *
+     * The activity is part of the key. (userid, annotationid) alone spans the whole site, so a
+     * caller who was authorised against one activity and then named an interaction belonging to
+     * another would delete that learner's rows and files there — which is what happened before the
+     * cmid was threaded through.
+     *
      * @param int $userid
      * @param int $itemid Interaction id
      * @param int $contextid
+     * @param int $cmid The course module the rows must belong to; resolved from the item when 0.
      * @return void
+     * @throws \coding_exception When the activity cannot be established.
      */
-    public static function delete_interaction_logs($userid, $itemid, $contextid) {
+    public static function delete_interaction_logs($userid, $itemid, $contextid, $cmid = 0) {
         global $DB;
-        $logs = $DB->get_records('flexbook_log', ['userid' => $userid, 'annotationid' => $itemid]);
+        if (!$cmid) {
+            [, $cm] = self::resolve_item_context($itemid);
+            $cmid = $cm->id;
+        }
+        $criteria = ['userid' => $userid, 'annotationid' => $itemid, 'cmid' => $cmid];
+        $logs = $DB->get_records('flexbook_log', $criteria);
         if (!$logs) {
             return;
         }
@@ -1896,7 +1908,7 @@ class util extends \interactivevideo_util {
                 $fs->delete_area_files($contextid, 'mod_flexbook', $area, $log->id);
             }
         }
-        $DB->delete_records('flexbook_log', ['userid' => $userid, 'annotationid' => $itemid]);
+        $DB->delete_records('flexbook_log', $criteria);
     }
 
     /**
@@ -1913,9 +1925,13 @@ class util extends \interactivevideo_util {
         global $DB;
         $owner = $DB->get_record('flexbook_completion', ['id' => $id], 'id, cmid, userid');
         if (!$owner) {
-            self::delete_interaction_logs($userid, $itemid, $contextid);
-            return json_encode(['id' => $id, 'itemid' => $itemid]);
+            return json_encode(['error' => 'Completion record not found']);
         }
+        /* Whose data this is, and which activity it belongs to, are read off the record rather than
+           accepted from the caller. The caller was authorised against this record; the userid and
+           itemid beside it in the request were never checked against anything, so passing them
+           through reached other learners in other courses. */
+        $userid = (int) $owner->userid;
 
         /* This is a read-modify-write of a whole completion row, so it has to serialise against
            save_progress; otherwise the write-back silently erases whatever the learner completed
@@ -1965,7 +1981,7 @@ class util extends \interactivevideo_util {
                 $DB->set_field('flexbook_completion', 'details', json_encode($details), ['id' => $id]);
             }
 
-            self::delete_interaction_logs($userid, $itemid, $contextid);
+            self::delete_interaction_logs($userid, $itemid, $contextid, (int) $owner->cmid);
             return json_encode(['id' => $id, 'itemid' => $itemid]);
         } finally {
             $lock->release();
@@ -2276,16 +2292,19 @@ class util extends \interactivevideo_util {
         }
 
         [$insql, $inparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'userid');
-        $where = "userid $insql";
+        /* Always scoped to one activity. The activity used to enter the predicate only alongside a
+           type filter, so a caller naming neither an interaction nor a type read the named users'
+           rows across every Flexbook on the site — from a capability held in one course. */
+        $where = "userid $insql AND cmid = :cmid";
         $params = $inparams;
+        $params['cmid'] = $cmid;
         if ($annotationid != 0) {
             $where .= " AND annotationid = :annotationid";
             $params['annotationid'] = $annotationid;
         }
         if ($type) {
-            $where .= " AND char1 = :type AND cmid = :cmid";
+            $where .= " AND char1 = :type";
             $params['type'] = $type;
-            $params['cmid'] = $cmid;
         }
         $sql = "SELECT * FROM {flexbook_log} WHERE {$where} ORDER BY
         timecreated DESC";

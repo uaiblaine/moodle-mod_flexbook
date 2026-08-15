@@ -103,6 +103,6 @@ class progress_deleted extends \core\event\base {
      * @return array
      */
     public static function get_other_mapping() {
-        return ['itemid' => \core\event\base::NOT_MAPPED];
+        return ['itemid' => ['db' => 'flexbook_items', 'restore' => 'annotationitems']];
     }
 }

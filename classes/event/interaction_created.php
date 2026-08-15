@@ -103,9 +103,8 @@ class interaction_created extends \core\event\base {
      * @return array
      */
     public static function get_other_mapping() {
-        return [
-            'sourceitemid' => \core\event\base::NOT_MAPPED,
-            'type' => \core\event\base::NOT_MAPPED,
-        ];
+        // Only id-bearing keys belong here: a key listed in this map has its value REPLACED on
+        // restore, so declaring the interaction type would store -31337 in place of 'richtext'.
+        return ['sourceitemid' => ['db' => 'flexbook_items', 'restore' => 'annotationitems']];
     }
 }

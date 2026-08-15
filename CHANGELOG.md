@@ -25,6 +25,13 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Clearing one interaction reached other courses.** The caller was authorised against a completion
+  record and then supplied a user id and an interaction id beside it, neither of which was checked
+  against anything; the log deletion keyed on `(userid, annotationid)` alone, which spans every
+  Flexbook on the site. Both are now read off the record, and the deletion is scoped to its activity.
+- **Reading logs was unscoped when no interaction was named.** The activity entered the query only
+  alongside a type filter, so `get_logs` with neither returned the named users' rows across every
+  Flexbook — from a capability held in one course.
 - **Guests could write to the log table.** `save_log()` skipped only the completion row for a guest
   and inserted the log row regardless, so on a guest-access course it was an unauthenticated write
   into the unbounded `text*` columns — and because every visitor shares one guest account, the
@@ -148,16 +155,6 @@ Requires **Interactive Video 1.9** or later.
 
 - Embed preview from edit mode: Ctrl+click navigation targets open the interaction in player mode via `embed.php` inside the standard modal shell.
 - `state.saveInteractionData({ force: true })` for immediate persistence when needed.
-
-### Added
-
-- **Events for the destructive and mark-affecting actions.** None of the 21 web service functions
-  fired one, so after a teacher cleared a learner's progress there was no record of what had been
-  removed or by whom. Five events now cover it: `interaction_created`, `interaction_deleted`,
-  `interaction_updated`, `progress_deleted` and `xp_overridden`. Each carries what the row can no
-  longer say — the type of a deleted interaction, the learner a deleted progress record belonged to,
-  the XP value an override replaced. Course-level interaction defaults are deliberately not covered:
-  recoverable configuration, not learner data.
 
 ### Changed
 

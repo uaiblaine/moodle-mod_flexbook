@@ -95,6 +95,7 @@ class interaction_updated extends \core\event\base {
      * @return array
      */
     public static function get_other_mapping() {
-        return ['field' => \core\event\base::NOT_MAPPED];
+        // The field name is a string, not an id; see interaction_deleted.
+        return [];
     }
 }

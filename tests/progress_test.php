@@ -644,6 +644,103 @@ final class progress_test extends \advanced_testcase {
     }
 
     /**
+     * Clearing one interaction touches only this activity's log rows.
+     *
+     * The caller is authorised against one completion record and then names a userid and an itemid
+     * beside it. Neither used to be checked against anything, and the log delete keyed on
+     * (userid, annotationid) alone — which spans every Flexbook on the site.
+     *
+     * @return void
+     */
+    public function test_delete_completion_data_cannot_reach_another_activity(): void {
+        global $DB;
+
+        $mine = $this->create_item($this->flexbook);
+        $progress = util::get_or_create_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid);
+
+        // A log row of the SAME learner and the SAME interaction id, but in a different activity.
+        $elsewhere = $this->create_flexbook();
+        $foreign = (object) [
+            'userid' => $this->learner->id,
+            'cmid' => $elsewhere->cmid,
+            'annotationid' => $mine->id,
+            'text1' => 'somewhere else',
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ];
+        $foreign->id = $DB->insert_record('flexbook_log', $foreign);
+
+        $here = (object) [
+            'userid' => $this->learner->id,
+            'cmid' => $this->flexbook->cmid,
+            'annotationid' => $mine->id,
+            'completionid' => $progress->id,
+            'text1' => 'here',
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ];
+        $here->id = $DB->insert_record('flexbook_log', $here);
+
+        // A bystander's row in THIS activity, for the same interaction. The call below names the
+        // bystander's user id; the record's own owner must win, or the caller picks their victim.
+        $bystander = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($bystander->id, $this->flexbook->courseid, 'student');
+        $bystanderlog = (object) [
+            'userid' => $bystander->id,
+            'cmid' => $this->flexbook->cmid,
+            'annotationid' => $mine->id,
+            'text1' => 'not mine to delete',
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ];
+        $bystanderlog->id = $DB->insert_record('flexbook_log', $bystanderlog);
+
+        util::delete_completion_data($progress->id, $mine->id, $bystander->id, $this->flexbook->contextid);
+
+        // The control: the record owner's row in this activity did go, so the two survivals below
+        // are the scoping and the ownership, not an inert delete.
+        $this->assertFalse($DB->record_exists('flexbook_log', ['id' => $here->id]));
+        $this->assertTrue($DB->record_exists('flexbook_log', ['id' => $foreign->id]));
+        $this->assertTrue($DB->record_exists('flexbook_log', ['id' => $bystanderlog->id]));
+    }
+
+    /**
+     * Reading logs is scoped to one activity even when no interaction is named.
+     *
+     * @return void
+     */
+    public function test_get_logs_are_scoped_to_the_activity(): void {
+        global $DB;
+
+        $mine = $this->create_item($this->flexbook);
+        $elsewhere = $this->create_flexbook();
+        $theirs = $this->create_item($elsewhere);
+
+        foreach ([[$this->flexbook, $mine, 'here'], [$elsewhere, $theirs, 'somewhere else']] as [$book, $item, $text]) {
+            $DB->insert_record('flexbook_log', (object) [
+                'userid' => $this->learner->id,
+                'cmid' => $book->cmid,
+                'annotationid' => $item->id,
+                'text1' => $text,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+        }
+
+        // No interaction and no type named — the shape that used to span the whole site.
+        $logs = util::get_logs_by_userids(
+            [$this->learner->id],
+            0,
+            $this->flexbook->contextid,
+            '',
+            $this->flexbook->cmid
+        );
+
+        $this->assertCount(1, $logs);
+        $this->assertSame('here', reset($logs)->text1);
+    }
+
+    /**
      * A guest writes nothing to the log table.
      *
      * The guest account is shared by every visitor, so there is no learner to attribute a row to and

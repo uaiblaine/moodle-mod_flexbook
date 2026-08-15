@@ -94,6 +94,8 @@ class interaction_deleted extends \core\event\base {
      * @return array
      */
     public static function get_other_mapping() {
-        return ['type' => \core\event\base::NOT_MAPPED];
+        // The type is a string, not an id, so it is not a mapping — a key listed here has its
+        // value replaced on restore.
+        return [];
     }
 }
