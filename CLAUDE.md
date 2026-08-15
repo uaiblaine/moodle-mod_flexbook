@@ -136,6 +136,26 @@ load at all** — see the dependency gotcha below.
   attaches from the client-side registry — it is not a stored column and must
   never decide a class name or a `contentid`.
 
+- **The app embed authenticates with a one-time key, not a token, and the
+  distinction is the whole point.** `classes/output/mobile.php` mints a
+  `user_private_key` (`EMBED_KEY_SCRIPT`, 60s, bound to `getremoteaddr()` and to
+  the one cmid, deleted on redemption) and `view.php` trades it for a session
+  through `login_with_embed_key()`, which follows
+  `admin/tool/mobile/autologin.php` step for step. Do not "simplify" this back
+  to a web service token: `generate_token_for_current_user()` hands back the
+  account's **existing** long-lived token rather than minting one, so a token is
+  an API credential for the account, not a pass for one page view. Three
+  consequences that read like bugs and are not — administrators are refused,
+  non-HTTPS sites are refused, and disabling web services disables the embed.
+  `view.php` reads the key with `optional_param` on purpose, because the app
+  serves cached template HTML that still lacks a key for a while after an
+  upgrade.
+- **`mobile_module_view()` must authorise its own `cmid`.** `tool_mobile` passes
+  it straight from the request and validates nothing; core's docblock says the
+  callback is responsible. The sibling `mod_interactivevideo` does not do this
+  in its copy — so do not treat that file as the reference for this half, and
+  see the note in Known gaps.
+
 ## Testing notes
 
 - **Tests that load `classes/external/actions.php` must be
@@ -189,11 +209,20 @@ load at all** — see the dependency gotcha below.
 
 Recorded so nobody rediscovers them; none are fixed yet.
 
-- `classes/output/mobile.php:77` mints a browser session from a token in the
-  query string without checking `validuntil`, `iprestriction`, `tokentype`, the
-  service being enabled, or the user being active — and `view.php` reaches it
-  before `require_login()`. Replacing it means redesigning the app embed, not
-  just deleting the path.
+- `util::get_all_activitytypes()` reads `mod_flexbook/enablecontenttypes` and,
+  unlike `settings.php`, does **not** fall back to
+  `installed_contenttypes::get_default_enabled()` when it is unset. A fresh
+  install has the value written by `admin_apply_default_settings()`, so this
+  only bites a site upgraded from before the setting existed — where every
+  interaction then fails to resolve a handler and `embed.php` throws
+  `invalidinteractiontype`. `tests/behat/routes.feature` sets the config rather
+  than depending on it.
+- Rotating mobile tokens issued before 1.2.3 is an operator action nothing in
+  the plugin performs. The embed key changed things prospectively only.
+- `mod_interactivevideo`'s own `mobile_module_view()` authorises nothing — no
+  login, no capability — even though it already has the embed key. That is the
+  half this plugin fixed and that one has not. Different repo, so it needs its
+  own branch, test and version bump.
 - `lang/km` is 34 keys behind `lang/en` — 213 keys against 247, counted
   2026-08-15. Recount before quoting it; the gap grows with every English
   string added. Deliberately left alone: nobody here reads Khmer, so a machine
