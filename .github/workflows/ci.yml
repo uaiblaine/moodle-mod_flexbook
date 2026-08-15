@@ -7,41 +7,25 @@ on:
   pull_request:
   workflow_dispatch:
 
-# mod_flexbook's classes extend interactivevideo_util and classes/util.php requires its locallib.php
-# at include time, so the dependency has to be installed or nothing under classes/ can load.
-#
-# uaiblaine/moodle-mod_interactivevideo is private, so the shared workflow's own
-# `plugin-dependencies` input cannot be used: it clones unauthenticated and fails. The clone is done
-# here instead, from the pre-install-script hook, with a read-only token the repository provides as
-# the secret IV_DEPENDENCY_TOKEN and the shared workflow forwards as GENERIC_PASSWORD_1.
-#
-# That environment variable reaches the runtime-test and verify jobs but NOT the static-checks job,
-# which the shared workflow does not give the generic secrets to. The script therefore skips itself
-# when the token is absent: the static gates (phplint, phpcs, phpdoc, validate, savepoints, mustache,
-# grunt) read the plugin's own files and do not autoload its classes, so they do not need it.
-#
-# The token is referenced as a shell variable, never as ${{ }}: a secret interpolated into a
-# reusable workflow's input is not masked in the called workflow's logs.
 jobs:
   # One reusable-workflow call per supported Moodle branch (version.php
   # $plugin->supported) — update these jobs when the supported range changes,
   # in the same commit as the version.php change. The highest branch runs the
   # full PHP x DB matrix; older branches run one DB only. PHPUnit and Behat
   # run on every runtime leg.
+  #
+  # mod_flexbook's classes extend interactivevideo_util and its classes/util.php
+  # requires mod_interactivevideo/locallib.php at include time, so the dependency has
+  # to be cross-installed on every leg. It is needed by the static-checks job too, not
+  # only the runtime ones: the install step builds the admin settings tree, which loads
+  # this plugin's settings.php, which autoloads util and fails on the missing include.
   ci-502:
     name: Moodle 5.02
     uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
     with:
       moodle-core-branch: MOODLE_502_STABLE
-      pre-install-script: |
-        if [ -n "${GENERIC_PASSWORD_1}" ]; then
-          moodle-plugin-ci add-plugin --branch main \
-            --clone "https://x-access-token:${GENERIC_PASSWORD_1}@github.com/uaiblaine/moodle-mod_interactivevideo.git"
-        else
-          echo "No dependency token in this job; skipping mod_interactivevideo."
-        fi
-    secrets:
-      GENERIC_PASSWORD_1: ${{ secrets.IV_DEPENDENCY_TOKEN }}
+      plugin-dependencies: |
+        uaiblaine/moodle-mod_interactivevideo,main
 
   ci-501:
     name: Moodle 5.01
@@ -49,15 +33,8 @@ jobs:
     with:
       moodle-core-branch: MOODLE_501_STABLE
       one-db-only: true
-      pre-install-script: |
-        if [ -n "${GENERIC_PASSWORD_1}" ]; then
-          moodle-plugin-ci add-plugin --branch main \
-            --clone "https://x-access-token:${GENERIC_PASSWORD_1}@github.com/uaiblaine/moodle-mod_interactivevideo.git"
-        else
-          echo "No dependency token in this job; skipping mod_interactivevideo."
-        fi
-    secrets:
-      GENERIC_PASSWORD_1: ${{ secrets.IV_DEPENDENCY_TOKEN }}
+      plugin-dependencies: |
+        uaiblaine/moodle-mod_interactivevideo,main
 
   ci-500:
     name: Moodle 5.00
@@ -65,15 +42,8 @@ jobs:
     with:
       moodle-core-branch: MOODLE_500_STABLE
       one-db-only: true
-      pre-install-script: |
-        if [ -n "${GENERIC_PASSWORD_1}" ]; then
-          moodle-plugin-ci add-plugin --branch main \
-            --clone "https://x-access-token:${GENERIC_PASSWORD_1}@github.com/uaiblaine/moodle-mod_interactivevideo.git"
-        else
-          echo "No dependency token in this job; skipping mod_interactivevideo."
-        fi
-    secrets:
-      GENERIC_PASSWORD_1: ${{ secrets.IV_DEPENDENCY_TOKEN }}
+      plugin-dependencies: |
+        uaiblaine/moodle-mod_interactivevideo,main
 
   ci-405:
     name: Moodle 4.05
@@ -81,12 +51,5 @@ jobs:
     with:
       moodle-core-branch: MOODLE_405_STABLE
       one-db-only: true
-      pre-install-script: |
-        if [ -n "${GENERIC_PASSWORD_1}" ]; then
-          moodle-plugin-ci add-plugin --branch main \
-            --clone "https://x-access-token:${GENERIC_PASSWORD_1}@github.com/uaiblaine/moodle-mod_interactivevideo.git"
-        else
-          echo "No dependency token in this job; skipping mod_interactivevideo."
-        fi
-    secrets:
-      GENERIC_PASSWORD_1: ${{ secrets.IV_DEPENDENCY_TOKEN }}
+      plugin-dependencies: |
+        uaiblaine/moodle-mod_interactivevideo,main
