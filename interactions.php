@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * TODO describe file interactions
+ * Interaction editor page for a Flexbook activity
  *
  * @package    mod_flexbook
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
