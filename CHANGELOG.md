@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.3] - 2026-08-15
+
+### Removed
+
+- **A web service that pointed at nothing.** `mod_flexbook_get_draft_itemid` was registered against
+  a `get_draft_itemid()` method that has never existed on `mod_flexbook\external\actions`, and
+  nothing in the plugin ever called it. Registered functions are advertised to every client that
+  reads the site's service list, so the entry promised a call that could only ever fail. It is gone;
+  the upgrade that ships with this version deregisters it.
+
 ## [1.2.2] - 2026-08-14
 
 ### Security

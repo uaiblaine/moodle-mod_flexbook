@@ -178,8 +178,6 @@ Recorded so nobody rediscovers them; none are fixed yet.
   service being enabled, or the user being active — and `view.php` reaches it
   before `require_login()`. Replacing it means redesigning the app embed, not
   just deleting the path.
-- `db/services.php` registers `mod_flexbook_get_draft_itemid` against a method
-  that does not exist.
 - No `lang/pt_br`; `lang/km` is 29 keys behind `lang/en`.
 - No Behat coverage, so no test of any kind renders `view.php`, `report.php`,
   `index.php`, `embed.php` or `manage.php`.
