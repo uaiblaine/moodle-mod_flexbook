@@ -49,6 +49,16 @@ All notable changes to this project will be documented in this file.
 - **ESLint warnings** in `interactions.js`, `type/base.js`, `utils.js` and `view.js`, which had been
   failing the `grunt` CI gate on every branch.
 
+### Removed
+
+- **Fabric.js.** The vendored copy under `amd/src` was never loaded: nothing required
+  `mod_flexbook/fabric`, and the only mention of it in the plugin was a CSS class name used as a
+  defensive swipe-exclusion selector. It also declared version 7.3.1 while shipping 5.3.0. Removing
+  it takes about 930 KB out of the release zip and clears the last `grunt` warning, since any file
+  declared in `thirdpartylibs.xml` and living under `amd/src` is added to `.eslintignore` and then
+  linted anyway. Sites with their own code loading `mod_flexbook/fabric` should bundle Fabric.js
+  themselves.
+
 ## [1.2] - 2026-08-02
 
 Requires **Interactive Video 1.9.3** or later.
