@@ -63,7 +63,29 @@ if ($iframe) {
      */
     $embedkey = optional_param('key', '', PARAM_ALPHANUMEXT);
     if (!isloggedin() && $embedkey !== '') {
-        \mod_flexbook\output\mobile::login_with_embed_key($embedkey, $cm->id);
+        try {
+            \mod_flexbook\output\mobile::login_with_embed_key($embedkey, $cm->id);
+        } catch (moodle_exception $e) {
+            /*
+             * A key that will not redeem is not a reason to answer a learner with an exception
+             * page. The app caches the HTML a key was minted into and reloads it, so the second
+             * visit presents a key the first visit already spent -- by design, since the key is
+             * single use. Falling through to require_login() does the right thing in both places
+             * it can land: a web view holding a session renders the page, and one without gets the
+             * login page, which a learner can act on.
+             *
+             * Every other refusal arrives here too -- expired, wrong address, an administrator,
+             * plain http, web services switched off -- and for a learner the answer is the same in
+             * all of them.
+             *
+             * Deliberately silent rather than debugging(). That call means "a developer made a
+             * mistake", and both PHPUnit and Behat fail a test that triggers one; a spent key on a
+             * second visit is ordinary operation and would turn every such visit into a failed
+             * test. The refusals worth shouting about are configuration, and an admin sees those
+             * on the site itself rather than through a learner's page load.
+             */
+            unset($e);
+        }
     } else {
         // Spend it anyway. An unspent key stays replayable from the access log for its full minute.
         \mod_flexbook\output\mobile::discard_embed_key($embedkey);

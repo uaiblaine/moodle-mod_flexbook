@@ -39,6 +39,7 @@ class behat_mod_flexbook extends behat_base {
      * | Index    | Course shortname   | The activity list for a course (index.php)       |
      * | Manage   | Course shortname   | The course-level defaults page (manage.php)      |
      * | Embed    | Activity name > interaction title | One interaction on its own (embed.php) |
+     * | Iframe   | Activity name > embed key | The app embed route (view.php?iframe=1&key=) |
      *
      * @param string $type The page type from the step.
      * @param string $identifier The activity name, course shortname, or activity > interaction pair.
@@ -67,6 +68,20 @@ class behat_mod_flexbook extends behat_base {
             case 'manage':
                 return new moodle_url('/mod/flexbook/manage.php', [
                     'courseid' => $this->get_course_id($identifier),
+                ]);
+
+            case 'iframe':
+                /*
+                 * The app embed route, reachable with whatever key the feature file wants to try.
+                 * The identifier is "Activity name > key" so a scenario can present one the server
+                 * will refuse, which is the case worth testing: the page must not answer with an
+                 * exception.
+                 */
+                [$activity, $key] = array_map('trim', explode('>', $identifier, 2) + [1 => '']);
+                return new moodle_url('/mod/flexbook/view.php', [
+                    'id' => $this->get_cm_by_activity_name('flexbook', $activity)->id,
+                    'iframe' => 1,
+                    'key' => $key,
                 ]);
 
             case 'embed':
