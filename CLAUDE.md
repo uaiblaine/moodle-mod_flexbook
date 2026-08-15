@@ -183,11 +183,10 @@ Recorded so nobody rediscovers them; none are fixed yet.
 - No `lang/pt_br`; `lang/km` is 29 keys behind `lang/en`.
 - No Behat coverage, so no test of any kind renders `view.php`, `report.php`,
   `index.php`, `embed.php` or `manage.php`.
-- `classes/form/base_form.php` authorises `mod/flexbook:addinstance` against the
-  submitted `contextid` and then writes the submitted item id. Two reviewers
-  raised it and two verifiers refuted it — the dynamic-form machinery may already
-  bind them — but it has not been settled either way, and the sibling plugin
-  fixed a hole of exactly this shape.
+- The `local_iv*` content types override `get_context_for_dynamic_submission()`
+  in their own form classes with the shape this plugin's `base_form` just
+  stopped using — authorise the submitted `contextid`, write the submitted id.
+  Those repos are outside this one; the same fix belongs in each.
 - The 21 web service functions all return their payload as one `PARAM_RAW`
   scalar, so `execute_returns()` is not the allowlist the fleet standard expects.
   Declaring real structures means rewriting every AMD consumer of `result.data`.
