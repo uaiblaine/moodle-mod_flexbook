@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **A Brazilian Portuguese language pack.** `lang/pt_br` carries all 247 keys of `lang/en`, in the
+  same order, and is kept in lockstep with it. Terminology follows the official Moodle pt_br pack
+  rather than a literal reading, so the words match the rest of the site a teacher is looking at.
 - **A data generator, and the first tests that open the pages.** `tests/generator/lib.php` creates
   activities through `add_moduleinfo()`, so `flexbook_add_instance()` and the grade item it builds
   are exercised for the first time; interactions are created from a single activity id, with the

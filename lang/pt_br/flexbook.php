@@ -1,0 +1,274 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Brazilian Portuguese language pack for Flexbook
+ *
+ * @package    mod_flexbook
+ * @category   string
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+defined('MOODLE_INTERNAL') || die();
+
+$string['actions'] = 'Ações';
+$string['addinteractiontitle'] = 'Adicionar {$a->name}';
+$string['additionalsettings'] = 'Configurações adicionais';
+$string['afteractivitycompletion'] = 'Após a conclusão da atividade';
+$string['anerroroccured'] = 'Ocorreu um erro. Tente novamente.';
+$string['annotationnotfound'] = 'Anotação não encontrada';
+$string['appearanceandbehaviorsettings'] = 'Configurações de aparência e comportamento';
+$string['appearancesettings'] = 'Configurações de aparência';
+$string['applytoall'] = 'Aplicar a todos os arquivos da fila atual';
+$string['aspectratio'] = 'Proporção da tela';
+$string['backto'] = 'Voltar para';
+$string['beforeactivitycompletion'] = 'Antes da conclusão da atividade';
+$string['behaviorsettings'] = 'Configurações de comportamento';
+$string['bulkclone'] = 'Duplicar em lote';
+$string['bulkcloned'] = '{$a} item(ns) duplicado(s) com sucesso.';
+$string['bulkdeleteconfirm'] = 'Tem certeza de que deseja excluir {$a} item(ns) selecionado(s)? Esta ação não pode ser desfeita.';
+$string['bulkdeleted'] = '{$a} item(ns) excluído(s) com sucesso.';
+$string['cachedef_fb_items'] = 'Definição de cache para os itens do Flexbook';
+$string['cachedef_fb_progress'] = 'Definição de cache para o progresso do Flexbook';
+$string['cachedef_fb_settings'] = 'Definição de cache para as configurações do Flexbook';
+$string['chaptertoggle'] = 'Alternar capítulos';
+$string['character'] = 'Personagem';
+$string['clickability_desc'] = 'Se habilitado, a interação pode ser clicada no painel de capítulos para iniciá-la.';
+$string['clicktheinteractiontopreview'] = 'Clique na interação para ver a prévia';
+$string['clone'] = 'Duplicar';
+$string['completiondetail:nonexistent'] = 'Condição desconhecida: {$a}';
+$string['completiondetail:percentage'] = 'Concluir {$a}% das interações';
+$string['completiondetail:reachend'] = 'Chegar ao fim';
+$string['completiondetailof'] = '{$a->name} ({$a->current} / {$a->total})';
+$string['completiondetailposition'] = '({$a->current} / {$a->total})';
+$string['completionpercentage'] = 'Porcentagem de conclusão de interações';
+$string['completionpercentagehelp'] = 'Porcentagem mínima de interações que devem ser concluídas para marcar a atividade como concluída.';
+$string['completionreachend'] = 'Requer chegar ao fim';
+$string['confirmdeletedefault'] = 'Tem certeza de que deseja excluir o padrão salvo para "{$a}"?';
+$string['controlbar'] = 'Barra de controles';
+$string['controlsaftercompletion'] = 'Controles após a conclusão';
+$string['controlsbeforecompletion'] = 'Controles antes da conclusão';
+$string['copy'] = 'Copiar';
+$string['copynothingselected'] = 'Selecione uma ou mais interações para copiar.';
+$string['copysuccess'] = '{$a} interação(ões) copiada(s). Abra outro Flexbook e cole.';
+$string['courseindex'] = 'Índice do curso';
+$string['currentanno'] = 'Anotação atual';
+$string['darkmode'] = 'Modo escuro';
+$string['defaultdeleted'] = 'O padrão foi excluído com sucesso.';
+$string['defaultflexbookicon'] = 'Padrão (ícone do Flexbook)';
+$string['delete'] = 'Excluir';
+$string['deletecompletion'] = 'Excluir dados de conclusão';
+$string['deletecompletiondesc'] = 'Tem certeza de que deseja excluir seu progresso? Esta ação excluirá todas as tentativas atuais e os arquivos associados.';
+$string['displayasstartscreen'] = 'Exibir como tela inicial';
+$string['displaydescriptiononactivityheader'] = 'Exibir descrição no cabeçalho da atividade';
+$string['distractionfreemode'] = 'Modo sem distrações';
+$string['draftsaved'] = 'Mudanças salvas com sucesso.';
+$string['duo'] = 'Coruja';
+$string['editinteractiontitle'] = 'Editar {$a->name}';
+$string['embedinteraction'] = 'Interação incorporada';
+$string['endscreen'] = 'Tela final';
+$string['endscreentext'] = 'Texto da tela final';
+$string['errorcreatinginteraction'] = 'O arquivo foi enviado com sucesso, mas não foi possível criar a interação.';
+$string['erroruploading'] = 'Erro no envio do arquivo: {$a}';
+$string['erroruploadingdetail'] = 'Não foi possível enviar {$a->file}: {$a->reason}';
+$string['erroruploadnorepository'] = 'O repositório de envio não está disponível neste contexto.';
+$string['event_interaction_created'] = 'Interação criada';
+$string['event_interaction_deleted'] = 'Interação excluída';
+$string['event_interaction_updated'] = 'Interação atualizada';
+$string['event_progress_deleted'] = 'Progresso excluído';
+$string['event_xp_overridden'] = 'Pontos de experiência sobrepostos';
+$string['export'] = 'Exportar';
+$string['exportnothingselected'] = 'Selecione uma ou mais interações para exportar.';
+$string['firstpage'] = 'Primeira página';
+$string['flexbook:addinstance'] = 'Adicionar novo Flexbook';
+$string['flexbook:edit'] = 'Editar Flexbook';
+$string['flexbook:editreport'] = 'Editar relatório do Flexbook';
+$string['flexbook:manage'] = 'Gerenciar Flexbook';
+$string['flexbook:view'] = 'Ver Flexbook';
+$string['flexbook:viewreport'] = 'Ver relatório do Flexbook';
+$string['fullreport'] = 'Relatório completo';
+$string['fullscreen'] = 'Tela cheia';
+$string['headerbottom'] = 'Cabeçalho inferior';
+$string['headerbottom_desc'] = 'Se habilitado, o cabeçalho da janela da interação será posicionado na parte inferior.';
+$string['hideinstructionsoncomplete'] = 'Ocultar na conclusão';
+$string['hideinstructionsoncomplete_desc'] = 'Se habilitado, as instruções não serão mostradas se a interação já tiver sido concluída.';
+$string['hidetitle'] = 'Ocultar título';
+$string['hidetitle_desc'] = 'Se habilitado, o título da interação será ocultado do conteúdo da interação. Esta opção é aplicável a interações sem acompanhamento de conclusão ou com acompanhamento de conclusão não manual.';
+$string['importsuccess'] = '{$a} interação(ões) importada(s) com sucesso.';
+$string['insertafter'] = 'Inserir após';
+$string['insertbefore'] = 'Inserir antes';
+$string['instructions'] = 'Instruções';
+$string['instructions_help'] = 'Mensagem de orientação que os estudantes podem abrir pelo botão de instruções no cabeçalho da interação. Use o botão de alternância para mostrar ou ocultar o painel de instruções durante a interação.';
+$string['interactioncounter'] = 'Contador de interações';
+$string['interactiondefaults'] = 'Padrões de interação';
+$string['interactionnavigation'] = 'Navegação entre interações';
+$string['interactions'] = 'Interações';
+$string['interactionscreated'] = '{$a} interação(ões) criada(s) com sucesso.';
+$string['interactiontitle'] = 'Título da interação';
+$string['invaliddefaults'] = 'Dados de padrões inválidos.';
+$string['invalidinteraction'] = 'Interação não encontrada';
+$string['invalidinteractiontype'] = 'Tipo de interação inválido: {$a}';
+$string['invalidpack'] = 'O arquivo enviado não é um pacote do Flexbook válido.';
+$string['invalidsequence'] = 'Sequência inválida: um ou mais IDs não pertencem a este Flexbook.';
+$string['invalidtoken'] = 'Token inválido';
+$string['invaliduploadcontent'] = 'O conteúdo do arquivo enviado é inválido.';
+$string['invaliduploadfiletype'] = 'O tipo do arquivo enviado não é permitido: {$a}';
+$string['invaliduploadmimetype'] = 'O conteúdo do arquivo enviado não corresponde ao tipo de arquivo esperado: {$a}';
+$string['invalidxpvalue'] = 'Insira um valor de XP entre 0 e o máximo da interação.';
+$string['jumpsection'] = 'Ir para';
+$string['jumpto'] = 'Ir para';
+$string['jumptofail'] = 'Ir para, em caso de nota de reprovação';
+$string['jumptopass'] = 'Ir para, em caso de nota de aprovação';
+$string['kidtheme'] = 'Tema infantil';
+$string['lastviewed'] = 'Última visualização';
+$string['limitedwidth'] = 'Largura limitada';
+$string['locked_desc'] = 'Se "Impedir avanço" estiver habilitado, esta interação deverá ser concluída antes que os usuários possam acessar as interações seguintes. Nesse caso, eles ainda poderão acessar as interações anteriores. Se "Bloqueado até a conclusão" estiver habilitado, a navegação ficará bloqueada até que esta interação seja concluída.';
+$string['lockedtillcomplete'] = 'Bloqueado até a conclusão';
+$string['locktimeout'] = 'Não foi possível salvar seu progresso porque outra atualização desta atividade ainda está em andamento. Tente novamente em instantes.';
+$string['managetitle'] = 'Gerenciar Flexbook';
+$string['mascot_correct_1'] = 'Correto!';
+$string['mascot_correct_2'] = 'Exatamente!';
+$string['mascot_correct_3'] = 'Isso mesmo!';
+$string['mascot_correct_4'] = 'Você acertou!';
+$string['mascot_dismiss'] = 'Dispensar personagem';
+$string['mascot_end_1'] = '🏁 Você terminou!';
+$string['mascot_end_2'] = '🥳 Oba!';
+$string['mascot_end_3'] = 'Perfeito!';
+$string['mascot_end_4'] = 'Lendário!';
+$string['mascot_happy_1'] = '👏 Ótimo trabalho!';
+$string['mascot_happy_2'] = '🎉 Incrível!';
+$string['mascot_happy_3'] = '👍 Muito bem!';
+$string['mascot_happy_4'] = '🌟 Continue assim!';
+$string['mascot_hello'] = '👋 Olá, {$a}!';
+$string['mascot_incorrect_1'] = 'Não é bem isso...';
+$string['mascot_incorrect_2'] = 'Tente novamente!';
+$string['mascot_incorrect_3'] = 'Quase!';
+$string['mascot_incorrect_4'] = 'Não desista!';
+$string['mascot_oops'] = 'Ops...';
+$string['mascot_welcomeback'] = '👋 Bem-vindo(a) de volta, {$a}!';
+$string['mascot_yay_1'] = 'Eba!';
+$string['mascot_yay_2'] = 'Vamos lá!';
+$string['mascot_yay_3'] = 'Você consegue!';
+$string['mascot_yay_4'] = 'Sou seu amigo emo!';
+$string['minimumcompletionpercentage'] = 'Porcentagem mínima de conclusão';
+$string['modulename'] = 'Flexbook';
+$string['modulenameplural'] = 'Flexbooks';
+$string['monkey'] = 'Macaco';
+$string['navigation'] = 'Navegação';
+$string['next'] = 'Próximo';
+$string['nextanno'] = 'Próximo';
+$string['nextinteraction'] = 'Próximo';
+$string['nodefaultssaved'] = 'Nenhum padrão de interação foi salvo para este curso.';
+$string['nointeractionsfound'] = 'Não há conteúdo nesta atividade.';
+$string['nopermissiontoview'] = 'Você não tem permissão para ver este conteúdo.';
+$string['nopreview'] = 'Nenhuma prévia disponível para este tipo de conteúdo.';
+$string['notstarted'] = 'Não iniciado';
+$string['openchapterpanel'] = 'Abrir painel de capítulos por padrão';
+$string['overridexperror'] = 'Não foi possível salvar o XP sobreposto. Tente novamente.';
+$string['overridexpsaved'] = 'XP atualizado.';
+$string['overwrite'] = 'Sobrescrever';
+$string['panda'] = 'Panda';
+$string['parrot'] = 'Papagaio';
+$string['paste'] = 'Colar';
+$string['pastefailed'] = 'Não foi possível colar. Tente usar Ctrl+V.';
+$string['playbackspeed'] = 'Velocidade de reprodução';
+$string['pluginadministration'] = 'Administração do Flexbook';
+$string['pluginname'] = 'Flexbook';
+$string['posterimage'] = 'Imagem de capa';
+$string['preventskip'] = 'Impedir avanço';
+$string['preventskip_help'] = 'Se habilitado, os usuários deverão concluir esta interação antes de avançar para a próxima. Esta opção só é aplicável se o acompanhamento de conclusão estiver habilitado.';
+$string['previous'] = 'Anterior';
+$string['previousanno'] = 'Anterior';
+$string['previousinteraction'] = 'Anterior';
+$string['previouslyviewed'] = 'Visualizada anteriormente';
+$string['primarycontenttype'] = 'Tipo de conteúdo principal';
+$string['primarycontenttype_help'] = 'Selecione o tipo de conteúdo principal para este Flexbook. Isso controla o ícone da atividade mostrado na listagem do curso. Escolha "Padrão" para usar o ícone padrão do Flexbook.';
+$string['privacy:metadata:attachments'] = 'O ID de item do anexo.';
+$string['privacy:metadata:char1'] = 'Dados armazenados como Char1.';
+$string['privacy:metadata:char2'] = 'Dados armazenados como Char2.';
+$string['privacy:metadata:char3'] = 'Dados armazenados como Char3.';
+$string['privacy:metadata:char4'] = 'Dados armazenados como Char4.';
+$string['privacy:metadata:char5'] = 'Dados armazenados como Char5.';
+$string['privacy:metadata:char6'] = 'Dados armazenados como Char6.';
+$string['privacy:metadata:completeditems'] = 'Uma lista de itens concluídos.';
+$string['privacy:metadata:completiondetails'] = 'Os detalhes de conclusão de um usuário.';
+$string['privacy:metadata:completionid'] = 'O ID da conclusão.';
+$string['privacy:metadata:completionpercentage'] = 'A porcentagem de conclusão de um usuário.';
+$string['privacy:metadata:details'] = 'Os detalhes por interação.';
+$string['privacy:metadata:flexbook_completion'] = 'O status de conclusão de um usuário para a atividade Flexbook.';
+$string['privacy:metadata:flexbook_log'] = 'O log de um usuário para a atividade Flexbook.';
+$string['privacy:metadata:interactionname'] = 'O nome da interação.';
+$string['privacy:metadata:intg1'] = 'Dados armazenados como Intg1.';
+$string['privacy:metadata:intg2'] = 'Dados armazenados como Intg2.';
+$string['privacy:metadata:intg3'] = 'Dados armazenados como Intg3.';
+$string['privacy:metadata:intg4'] = 'Dados armazenados como Intg4.';
+$string['privacy:metadata:intg5'] = 'Dados armazenados como Intg5.';
+$string['privacy:metadata:intg6'] = 'Dados armazenados como Intg6.';
+$string['privacy:metadata:lastviewed'] = 'A última interação visualizada.';
+$string['privacy:metadata:text1'] = 'Dados armazenados como Text1.';
+$string['privacy:metadata:text2'] = 'Dados armazenados como Text2.';
+$string['privacy:metadata:text3'] = 'Dados armazenados como Text3.';
+$string['privacy:metadata:timecompleted'] = 'A hora em que um usuário concluiu a atividade.';
+$string['privacy:metadata:timecreated'] = 'A hora em que o status de conclusão/log foi criado.';
+$string['privacy:metadata:timeended'] = 'A hora em que o usuário chegou ao fim do Flexbook.';
+$string['privacy:metadata:timemodified'] = 'A hora em que o status de conclusão/log foi modificado.';
+$string['privacy:metadata:userid'] = 'O ID de um usuário.';
+$string['privacy:metadata:xp'] = 'Os pontos de experiência obtidos pelo usuário.';
+$string['proceed'] = 'Continuar';
+$string['processingfile'] = 'Processando arquivo: {$a}';
+$string['progressdeleted'] = 'Progresso excluído com sucesso';
+$string['random'] = 'Aleatório';
+$string['reachedend'] = 'Chegou ao fim';
+$string['removal'] = 'Remoção';
+$string['removal_desc'] = 'Se habilitado, a interação será removida da lista após a conclusão.';
+$string['report'] = 'Relatório';
+$string['reportsettings'] = 'Configurações do relatório';
+$string['rerun'] = 'Reexecutar';
+$string['rerun_desc'] = 'Se habilitado, o conteúdo da interação será redefinido quando ela for iniciada novamente. Caso contrário, o conteúdo será mantido.';
+$string['resume'] = 'Retomar';
+$string['savedasdefaults'] = 'Os padrões foram atualizados com sucesso.';
+$string['selectinteractiontypefor'] = 'Selecione um tipo de interação para "{$a}"';
+$string['selecttype'] = 'Selecionar tipo';
+$string['setasdefault'] = 'Definir como padrão para este curso';
+$string['setdefaultnothingselected'] = 'Selecione uma ou mais interações para definir como padrão.';
+$string['settings'] = 'Configurações';
+$string['share'] = 'Compartilhar';
+$string['showindexindf'] = 'Mostrar índice no modo sem distrações';
+$string['showprogressbar'] = 'Mostrar barra de progresso';
+$string['start'] = 'Iniciar';
+$string['studentscompleted'] = 'Estudantes que concluíram';
+$string['studentsended'] = 'Estudantes que chegaram ao fim';
+$string['studentsstarted'] = 'Estudantes que iniciaram';
+$string['subplugintype_fbplugin'] = 'Interação do Flexbook';
+$string['subplugintype_fbplugin_plural'] = 'Interações do Flexbook';
+$string['timecompleted'] = 'Concluído em';
+$string['timestarted'] = 'Iniciado em';
+$string['totalannos'] = 'Total de anotações';
+$string['totaltimespent'] = 'Tempo total gasto';
+$string['type'] = 'Tipo';
+$string['unset'] = 'Não definido';
+$string['unsupportedfiletype'] = 'Tipo de arquivo não suportado: {$a}';
+$string['uploadfiletoolarge'] = 'O arquivo enviado é muito grande. O tamanho máximo permitido é {$a}.';
+$string['uploading'] = 'Enviando arquivo: {$a}...';
+$string['view'] = 'Ver';
+$string['views'] = 'Visualizações';
+$string['visibilityonnav'] = 'Visibilidade no painel de capítulos';
+$string['visibilityonnav_desc'] = 'Se habilitado, a interação será mostrada no painel de capítulos.';
+$string['walle'] = 'Robô';
+$string['xp'] = 'XP';
+$string['xpcounter'] = 'Contador de XP';
+$string['youmustcompletethisinteractionfirst'] = 'Você deve concluir esta interação primeiro.';

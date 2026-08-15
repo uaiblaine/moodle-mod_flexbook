@@ -194,9 +194,11 @@ Recorded so nobody rediscovers them; none are fixed yet.
   service being enabled, or the user being active — and `view.php` reaches it
   before `require_login()`. Replacing it means redesigning the app embed, not
   just deleting the path.
-- No `lang/pt_br`; `lang/km` is 34 keys behind `lang/en` — 213 keys against 247,
-  counted 2026-08-15. Recount before quoting it; the gap grows with every
-  English string added.
+- `lang/km` is 34 keys behind `lang/en` — 213 keys against 247, counted
+  2026-08-15. Recount before quoting it; the gap grows with every English
+  string added. Deliberately left alone: nobody here reads Khmer, so a machine
+  translation could not be reviewed, and Moodle falls back to English per
+  missing key. `lang/pt_br` is complete and kept in lockstep with `lang/en`.
 - The `local_iv*` content types override `get_context_for_dynamic_submission()`
   in their own form classes with the shape this plugin's `base_form` just
   stopped using — authorise the submitted `contextid`, write the submitted id.
