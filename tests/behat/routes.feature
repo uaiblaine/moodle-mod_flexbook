@@ -14,7 +14,13 @@ Feature: Every Flexbook page renders
   # it would pass on a page whose body had failed to render entirely.
 
   Background:
-    Given the following "courses" exist:
+    # embed.php resolves an interaction's handler through util::get_all_activitytypes(), which reads
+    # this setting and -- unlike settings.php -- does not fall back to the installed list when it is
+    # unset. A fresh install has it written by admin_apply_default_settings(), an older site may not,
+    # so the scenario states the precondition instead of inheriting whatever the site was left in.
+    Given the following config values are set as admin:
+      | enablecontenttypes | ivplugin_richtext | mod_flexbook |
+    And the following "courses" exist:
       | fullname | shortname | category |
       | Course 1 | C1        | 0        |
     And the following "users" exist:
