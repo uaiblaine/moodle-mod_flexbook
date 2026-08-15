@@ -42,7 +42,7 @@ const addNotification = (msg, type = "info") => {
     });
 };
 
-// localStorage key for cross-activity interaction copy/paste.
+// Key held in localStorage for cross-activity interaction copy/paste.
 const CLIPBOARD_KEY = 'copiedFlexbookItems';
 
 const init = async(

@@ -193,7 +193,7 @@ const init = async config => {
     let isSaving = false;
     const saveInteractionData = (reachend = false, force = false) => {
         if (isSaving && !reachend && !force) {
-            return;
+            return Promise.resolve(null);
         }
         pauseInteractionTimer(); // Flush without resetting trackingAnnotationId.
         const lastviewed = state.currentanno ? state.currentanno.id : 0;
@@ -220,17 +220,20 @@ const init = async config => {
                 }
                 return data;
             }).catch(e => window.console.error(e));
-        } else {
-            isSaving = true;
-            const url = `${M.cfg.wwwroot}/lib/ajax/service.php?sesskey=${M.cfg.sesskey}`;
-            const body = JSON.stringify([{index: 0, methodname: 'mod_flexbook_save_interaction_data', args}]);
-            navigator.sendBeacon(url, new Blob([body], {type: 'application/json'}));
-
-            // Allow subsequent saves after a short delay (e.g. if the user stays on page).
-            setTimeout(() => {
-                isSaving = false;
-            }, 1000);
         }
+
+        isSaving = true;
+        const url = `${M.cfg.wwwroot}/lib/ajax/service.php?sesskey=${M.cfg.sesskey}`;
+        const body = JSON.stringify([{index: 0, methodname: 'mod_flexbook_save_interaction_data', args}]);
+        navigator.sendBeacon(url, new Blob([body], {type: 'application/json'}));
+
+        // Allow subsequent saves after a short delay (e.g. if the user stays on page).
+        setTimeout(() => {
+            isSaving = false;
+        }, 1000);
+
+        // The beacon is fire-and-forget, but every path here returns a promise so callers can chain.
+        return Promise.resolve(null);
     };
 
     state.saveInteractionData = ({reachend = false, force = false} = {}) => {

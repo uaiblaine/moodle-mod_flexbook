@@ -46,6 +46,8 @@ All notable changes to this project will be documented in this file.
   course module id happened to equal the instance id.
 - **Progress data for guests and preview mode** is returned in the same shape as for a learner, so
   `view.php` no longer destructures an associative array into nulls.
+- **ESLint warnings** in `interactions.js`, `type/base.js`, `utils.js` and `view.js`, which had been
+  failing the `grunt` CI gate on every branch.
 
 ## [1.2] - 2026-08-02
 

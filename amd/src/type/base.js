@@ -818,7 +818,9 @@ export default class Base {
     async launchModalInteraction(annotation, log) {
         const targetRenderer = annotation?.type ? state.ctRenderer?.[annotation.type] : null;
         if (targetRenderer && targetRenderer !== this && typeof targetRenderer.launchModalInteraction === 'function') {
-            return targetRenderer.launchModalInteraction(annotation, log);
+            // Awaited rather than returned: this method resolves with nothing, on every path.
+            await targetRenderer.launchModalInteraction(annotation, log);
+            return;
         }
 
         let self = this;
