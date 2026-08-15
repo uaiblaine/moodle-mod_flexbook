@@ -101,6 +101,16 @@ load at all** — see the dependency gotcha below.
   `has_capability(..., context::instance_by_id($contextid))` reopens a hole
   where the capability held in one course reaches every course.
 
+- **XP is recomputed, and must not be ratcheted.** `save_progress()` totals the completed
+  interactions through `util::sum_completed_xp()`, which credits a detail's own `xp` when it has one
+  and the interaction's configured worth when it does not. The obvious-looking guard — refusing a
+  recomputed total lower than the stored one — is a trap that shipped once already: with any detail
+  predating per-interaction XP present it silently swallows the XP just earned on a mark-done
+  (stored 10 plus a fresh 10 recomputes to 10, which is not lower, so 10 is kept), and it does not
+  apply at all on an un-mark, where the same under-count writes zero. Both directions must recompute
+  under the same rule. `report_helper::sum_earned_xp()` is the shared helper that under-counts; do
+  not call it from the save path.
+
 - **`util::quick_edit()` writes a column name into the statement.**
   `$DB->set_field()` interpolates the column rather than binding it, so the
   field is checked against `util::ITEM_QUICK_EDIT_COLUMNS` — an allowlist, so a
@@ -168,16 +178,19 @@ Recorded so nobody rediscovers them; none are fixed yet.
   service being enabled, or the user being active — and `view.php` reaches it
   before `require_login()`. Replacing it means redesigning the app embed, not
   just deleting the path.
-- No guest rejection anywhere in `classes/external/actions.php`;
-  `util::save_log()` has no guest branch, so on a guest-access course it is an
-  unauthenticated write into the `text*` columns, shared by every visitor.
-- None of the 21 web service functions fires an event, so after
-  `delete_progress` there is no record of what was removed or by whom.
 - `db/services.php` registers `mod_flexbook_get_draft_itemid` against a method
   that does not exist.
 - No `lang/pt_br`; `lang/km` is 29 keys behind `lang/en`.
 - No Behat coverage, so no test of any kind renders `view.php`, `report.php`,
   `index.php`, `embed.php` or `manage.php`.
+- `classes/form/base_form.php` authorises `mod/flexbook:addinstance` against the
+  submitted `contextid` and then writes the submitted item id. Two reviewers
+  raised it and two verifiers refuted it — the dynamic-form machinery may already
+  bind them — but it has not been settled either way, and the sibling plugin
+  fixed a hole of exactly this shape.
+- The 21 web service functions all return their payload as one `PARAM_RAW`
+  scalar, so `execute_returns()` is not the allowlist the fleet standard expects.
+  Declaring real structures means rewriting every AMD consumer of `result.data`.
 
 ## When in doubt
 
