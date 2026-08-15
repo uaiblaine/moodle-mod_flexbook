@@ -400,6 +400,154 @@ final class external_authorisation_test extends \advanced_testcase {
     }
 
     /**
+     * Pasting interactions cannot pull them out of an activity the caller may not edit.
+     *
+     * The importer copies each source interaction's file areas out of the context its record names,
+     * so a payload naming the victim's context used to bring the victim's files along.
+     *
+     * @return void
+     */
+    public function test_import_items_refuses_a_source_the_caller_cannot_edit(): void {
+        global $DB;
+
+        $victimitem = $this->create_item($this->victim, ['title' => 'Not yours', 'content' => 'secret']);
+        $before = $DB->count_records('flexbook_items', ['cmid' => $this->own->cmid]);
+
+        $payload = json_encode([[
+            'id' => $victimitem->id,
+            'contextid' => $this->victim->contextid,
+            'annotationid' => $this->victim->id,
+            'title' => 'Not yours',
+            'type' => 'richtext',
+        ]]);
+
+        try {
+            actions::import_items(
+                $this->own->contextid,
+                $this->victim->courseid,
+                $this->own->courseid,
+                $this->victim->cmid,
+                $this->own->id,
+                $this->own->cmid,
+                $payload
+            );
+            $this->fail('Importing from an activity the caller cannot edit should have been refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame($before, $DB->count_records('flexbook_items', ['cmid' => $this->own->cmid]));
+        }
+    }
+
+    /**
+     * The control: a source they may edit still imports, so the refusal above is the source check.
+     *
+     * @return void
+     */
+    public function test_import_items_accepts_a_source_the_caller_can_edit(): void {
+        global $DB;
+
+        $source = $this->create_flexbook([], $this->getDataGenerator()->create_course());
+        $this->getDataGenerator()->enrol_user($this->teacher->id, $source->courseid, 'editingteacher');
+        $sourceitem = $this->create_item($source, ['title' => 'Mine to copy']);
+
+        actions::import_items(
+            $this->own->contextid,
+            $source->courseid,
+            $this->own->courseid,
+            $source->cmid,
+            $this->own->id,
+            $this->own->cmid,
+            json_encode([['id' => $sourceitem->id]])
+        );
+
+        $copied = $DB->get_records('flexbook_items', ['cmid' => $this->own->cmid]);
+        $this->assertCount(1, $copied);
+        $this->assertSame('Mine to copy', reset($copied)->title);
+    }
+
+    /**
+     * The stored contextid on a row is data, not an authorisation source.
+     *
+     * A row carries a contextid written when it was created or imported, so it can name a context
+     * the row does not belong to. The copy resolves the source context from the row's annotationid
+     * instead, which is the only column tying an interaction to an activity.
+     *
+     * @return void
+     */
+    public function test_import_items_ignores_the_stored_contextid(): void {
+        global $DB;
+
+        $source = $this->create_flexbook([], $this->getDataGenerator()->create_course());
+        $this->getDataGenerator()->enrol_user($this->teacher->id, $source->courseid, 'editingteacher');
+        $sourceitem = $this->create_item($source, ['title' => 'Mine to copy']);
+
+        // The row lies about where it lives, naming the victim's context.
+        $DB->set_field('flexbook_items', 'contextid', $this->victim->contextid, ['id' => $sourceitem->id]);
+
+        $fs = get_file_storage();
+        $seed = [
+            'component' => 'mod_flexbook',
+            'filearea' => 'content',
+            'itemid' => $sourceitem->id,
+            'filepath' => '/',
+            'filename' => 'secret.txt',
+        ];
+        $fs->create_file_from_string(['contextid' => $this->victim->contextid] + $seed, 'not yours');
+
+        actions::import_items(
+            $this->own->contextid,
+            $source->courseid,
+            $this->own->courseid,
+            $source->cmid,
+            $this->own->id,
+            $this->own->cmid,
+            json_encode([['id' => $sourceitem->id, 'contextid' => $this->victim->contextid]])
+        );
+
+        $copied = $DB->get_records('flexbook_items', ['cmid' => $this->own->cmid]);
+        $this->assertCount(1, $copied);
+        $new = reset($copied);
+        // The control: the interaction itself did arrive, so an empty file area below is the
+        // resolved source context and not an import that did nothing.
+        $this->assertSame('Mine to copy', $new->title);
+        $this->assertCount(
+            0,
+            $fs->get_area_files($this->own->contextid, 'mod_flexbook', 'content', $new->id, 'id', false),
+            'A file was copied out of the context the payload named.'
+        );
+    }
+
+    /**
+     * Reading logs without naming an interaction stays inside the activity.
+     *
+     * @return void
+     */
+    public function test_get_logs_without_an_interaction_stays_in_the_activity(): void {
+        global $DB;
+
+        $item = $this->create_item($this->own);
+        $learner = $this->enrolled_learner();
+
+        foreach ([[$this->own, 'here'], [$this->victim, 'somewhere else']] as [$book, $text]) {
+            $DB->insert_record('flexbook_log', (object) [
+                'userid' => $learner->id,
+                'cmid' => $book->cmid,
+                'annotationid' => $item->id,
+                'text1' => $text,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+        }
+
+        $this->setUser($this->teacher);
+        // Neither an interaction nor a type named — the shape that used to span the site.
+        $result = actions::get_logs($this->own->contextid, (string) $learner->id, 0, '', $this->own->cmid);
+        $logs = json_decode($result['data']);
+
+        $this->assertCount(1, $logs);
+        $this->assertSame('here', $logs[0]->text1);
+    }
+
+    /**
      * Course defaults are written for the course the caller was authorised in.
      *
      * @return void

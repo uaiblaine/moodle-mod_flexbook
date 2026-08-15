@@ -1996,7 +1996,24 @@ class util extends \interactivevideo_util {
                 return json_encode($decoded);
             }, $completiondetails);
             $completion->completiondetails = json_encode(array_values($completiondetails));
-            self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails']);
+
+            /* The XP follows what is left. Without this the row keeps the cleared interaction's
+               value and the gradebook keeps the grade derived from it, until the learner happens to
+               save again. */
+            $decodeddetails = array_map(
+                function ($entry) {
+                    return json_decode($entry);
+                },
+                array_values($completiondetails)
+            );
+            $inputs = self::get_completion_inputs((int) $owner->cmid);
+            $completion->xp = self::sum_completed_xp(
+                $decodeddetails,
+                json_decode($completion->completeditems) ?: [],
+                $inputs['items']
+            );
+
+            self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails', 'xp']);
 
             /* Remove the per-item timespent and views. details is one of the columns
                save_interaction_data writes without the lock, so it is written on its own rather than
@@ -2011,10 +2028,53 @@ class util extends \interactivevideo_util {
             }
 
             self::delete_interaction_logs($userid, $itemid, $contextid, (int) $owner->cmid);
-            return json_encode(['id' => $id, 'itemid' => $itemid]);
+            $earned = (float) $completion->xp;
+            $totalmax = array_sum($inputs['items']);
         } finally {
             $lock->release();
         }
+
+        // Outside the lock, for the reason save_progress keeps it there: derived from committed
+        // state, idempotent, and slow on a large course.
+        self::push_grade_from_xp((int) $owner->cmid, $userid, $earned, $totalmax);
+
+        return json_encode(['id' => $id, 'itemid' => $itemid]);
+    }
+
+    /**
+     * Push a learner's earned XP to the gradebook as a grade.
+     *
+     * The grade item is resolved from the activity rather than accepted from a caller, and nothing
+     * happens when the activity is not graded.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The learner.
+     * @param float $earned The earned XP.
+     * @param float $totalmax The XP the activity's gradable interactions are worth in total.
+     * @return void
+     */
+    protected static function push_grade_from_xp($cmid, $userid, $earned, $totalmax) {
+        global $CFG;
+        require_once($CFG->libdir . '/gradelib.php');
+
+        $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, IGNORE_MISSING);
+        if (!$cm) {
+            return;
+        }
+        $gradeitem = \grade_item::fetch([
+            'iteminstance' => $cm->instance,
+            'itemtype' => 'mod',
+            'itemmodule' => 'flexbook',
+            'courseid' => $cm->course,
+        ]);
+        if (!$gradeitem) {
+            return;
+        }
+        $grade = \mod_interactivevideo\report_helper::calculate_grade($earned, $totalmax, (float) $gradeitem->grademax);
+        $gradeobj = new \stdClass();
+        $gradeobj->userid = $userid;
+        $gradeobj->rawgrade = ($grade === null || $grade <= 0) ? null : $grade;
+        grade_update('mod/flexbook', $cm->course, 'mod', 'flexbook', $cm->instance, 0, $gradeobj);
     }
 
     /**

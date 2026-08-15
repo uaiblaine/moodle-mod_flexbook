@@ -86,7 +86,7 @@ class interaction_updated extends \core\event\base {
      * @return array
      */
     public static function get_objectid_mapping() {
-        return ['db' => 'flexbook_items', 'restore' => \core\event\base::NOT_MAPPED];
+        return ['db' => 'flexbook_items', 'restore' => 'annotationitems'];
     }
 
     /**

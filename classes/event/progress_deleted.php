@@ -94,7 +94,7 @@ class progress_deleted extends \core\event\base {
      * @return array
      */
     public static function get_objectid_mapping() {
-        return ['db' => 'flexbook_completion', 'restore' => \core\event\base::NOT_MAPPED];
+        return ['db' => 'flexbook_completion', 'restore' => 'completiondata'];
     }
 
     /**

@@ -140,6 +140,40 @@ final class fragment_getcontent_test extends \advanced_testcase {
     }
 
     /**
+     * An enrolled learner without view access is refused too, not only an outsider.
+     *
+     * Which guard does the refusing is core's business rather than this callback's: taking
+     * mod/flexbook:view away makes the course module not uservisible, so require_login() throws
+     * before require_capability() is reached. The capability line stays as defence in depth — it is
+     * what would refuse if core ever stopped feeding the capability into uservisible — but no test
+     * can pin it while core refuses first, and pretending otherwise would be the kind of assertion
+     * that certifies nothing.
+     *
+     * @return void
+     */
+    public function test_refuses_a_learner_whose_view_capability_is_prohibited(): void {
+        $learner = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($learner->id, $this->flexbook->courseid, 'student');
+
+        $context = \context_module::instance($this->flexbook->cmid);
+        $studentrole = $this->getDataGenerator()->create_role();
+        role_assign($studentrole, $learner->id, $context->id);
+        assign_capability('mod/flexbook:view', CAP_PROHIBIT, $studentrole, $context->id, true);
+        accesslib_clear_all_caches_for_unit_testing();
+
+        $this->setUser($learner);
+        // The preconditions: really enrolled, and really without the capability.
+        $this->assertTrue(is_enrolled($context, $learner->id));
+        $this->assertFalse(has_capability('mod/flexbook:view', $context));
+
+        $this->expectException(\moodle_exception::class);
+        flexbook_output_fragment_getcontent([
+            'id' => $this->item->id,
+            'contextid' => $this->flexbook->contextid,
+        ]);
+    }
+
+    /**
      * An interaction id that names nothing is refused rather than half-answered.
      *
      * @return void
@@ -147,7 +181,13 @@ final class fragment_getcontent_test extends \advanced_testcase {
     public function test_refuses_a_request_without_an_interaction_id(): void {
         $this->setAdminUser();
 
-        $this->expectException(\moodle_exception::class);
-        flexbook_output_fragment_getcontent(['contextid' => $this->flexbook->contextid]);
+        try {
+            flexbook_output_fragment_getcontent(['contextid' => $this->flexbook->contextid]);
+            $this->fail('A request naming no interaction should have been refused.');
+        } catch (\moodle_exception $e) {
+            /* Named, because MUST_EXIST further down raises a moodle_exception too: asserting only
+               the class leaves the guard removable without the test noticing. */
+            $this->assertSame('invalidaccess', $e->errorcode);
+        }
     }
 }

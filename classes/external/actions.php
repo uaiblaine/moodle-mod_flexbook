@@ -1271,6 +1271,7 @@ class actions extends external_api {
      * @return array The result of the import.
      */
     public static function import_items($contextid, $fromcourse, $tocourse, $fromcm, $tocm, $module, $items, $afterid = 0) {
+        global $DB;
         self::validate_parameters(self::import_items_parameters(), [
             'contextid' => $contextid,
             'fromcourse' => $fromcourse,
@@ -1286,12 +1287,50 @@ class actions extends external_api {
         [$cm, $context] = util::resolve_instance_context($tocm);
         self::require_in_context($context, 'mod/flexbook:edit');
 
+        /* Only the ids are taken from the payload. The importer copies each source interaction's
+           file areas out of the context the record names, so a payload naming another activity's
+           context pulled that activity's files into this one — and every other column was inserted
+           as the caller wrote it. The rows are re-read here, the source context is resolved from
+           each row's own annotationid rather than from the request, and the caller has to be able
+           to edit that source: copying between activities is the feature, copying out of one you
+           cannot open is not. */
         $decoded = json_decode($items, true);
-        if (!is_array($decoded)) {
-            $decoded = [];
+        $ids = [];
+        foreach (is_array($decoded) ? $decoded : [] as $item) {
+            $item = (array) $item;
+            if (!empty($item['id'])) {
+                $ids[] = (int) $item['id'];
+            }
+        }
+        if (empty($ids)) {
+            throw new \moodle_exception('selectinteraction', 'mod_interactivevideo');
+        }
+        [$insql, $inparams] = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED);
+        $records = $DB->get_records_select('flexbook_items', "id $insql", $inparams);
+
+        $sourcecontexts = [];
+        foreach ($records as $record) {
+            $instanceid = (int) $record->annotationid;
+            if (!isset($sourcecontexts[$instanceid])) {
+                [, $sourcecontext] = util::resolve_instance_context($instanceid);
+                /* require_capability rather than require_in_context: the destination is the context
+                   this request belongs to, and entering the source's course mid-request would move
+                   $PAGE and $COURSE for everything after it. Authorisation is all that is wanted. */
+                require_capability('mod/flexbook:edit', $sourcecontext);
+                $sourcecontexts[$instanceid] = $sourcecontext->id;
+            }
+            $record->contextid = $sourcecontexts[$instanceid];
         }
 
-        $copied = util::import_items($fromcourse, $cm->course, $cm->id, $fromcm, $tocm, $decoded, $context->id, $afterid);
+        // Keep the order the caller pasted in; ids that name nothing are dropped.
+        $ordered = [];
+        foreach ($ids as $id) {
+            if (isset($records[$id])) {
+                $ordered[] = $records[$id];
+            }
+        }
+
+        $copied = util::import_items($fromcourse, $cm->course, $cm->id, $fromcm, $tocm, $ordered, $context->id, $afterid);
 
         return ['status' => 'success', 'data' => json_encode($copied)];
     }

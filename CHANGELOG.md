@@ -25,6 +25,15 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Pasting interactions could pull them out of an activity the caller cannot edit.** The importer
+  copies each source interaction's file areas out of the context its record names, and the record
+  came from the request — so naming another activity's context brought that activity's files along,
+  and every other column was inserted as the caller wrote it. Only the ids are taken from the
+  payload now; the rows are re-read, the source context is resolved from each row's own
+  `annotationid`, and `mod/flexbook:edit` is required there.
+- **Clearing one interaction left the XP and the grade behind.** The row kept the cleared
+  interaction's value and the gradebook kept the grade derived from it until the learner happened to
+  save again.
 - **Clearing one interaction reached other courses.** The caller was authorised against a completion
   record and then supplied a user id and an interaction id beside it, neither of which was checked
   against anything; the log deletion keyed on `(userid, annotationid)` alone, which spans every

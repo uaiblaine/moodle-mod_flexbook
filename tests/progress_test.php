@@ -523,6 +523,29 @@ final class progress_test extends \advanced_testcase {
     }
 
     /**
+     * Clearing one interaction brings the row's XP down with it.
+     *
+     * @return void
+     */
+    public function test_delete_completion_data_recomputes_the_xp(): void {
+        global $DB;
+
+        $first = $this->create_item($this->flexbook, ['xp' => 10]);
+        $second = $this->create_item($this->flexbook, ['xp' => 10]);
+        $this->mark_done($first);
+        $this->mark_done($second, ['completeditems' => json_encode([(string) $first->id])]);
+        $record = $DB->get_record('flexbook_completion', ['cmid' => $this->flexbook->cmid]);
+        // The precondition: both are counted before anything is cleared.
+        $this->assertEquals(20, $record->xp);
+
+        util::delete_completion_data($record->id, $first->id, $this->learner->id, $this->flexbook->contextid);
+
+        $stored = $DB->get_record('flexbook_completion', ['id' => $record->id]);
+        $this->assertEquals(10, $stored->xp, 'The cleared interaction kept its XP on the row.');
+        $this->assertSame([(string) $second->id], json_decode($stored->completeditems));
+    }
+
+    /**
      * Clearing one interaction is a read-modify-write, so it refuses without the lock too.
      *
      * @return void
