@@ -2056,35 +2056,40 @@ class util extends \interactivevideo_util {
 
             $found = false;
             $updateditemdetail = null;
-            $rawdetails = array_map(function ($entry) use ($itemid, $itemmax, $newxp, $reportview, &$found, &$updateditemdetail) {
-                $decoded = json_decode($entry);
-                if ($decoded && isset($decoded->id) && $decoded->id == $itemid && empty($decoded->deleted)) {
-                    $decoded->xp = $newxp;
-                    $decoded->percent = $itemmax > 0 ? ($newxp / $itemmax) : 0;
-                    $decoded->xpOverridden = true;
-                    if (isset($decoded->reportView)) {
-                        if ($reportview !== null && $reportview !== '') {
-                            $clean = clean_param($reportview, PARAM_RAW);
-                            if ($clean !== '' && strlen($clean) <= 4096) {
-                                $decoded->reportView = $clean;
+            $olditemxp = 0;
+            $rawdetails = array_map(
+                function ($entry) use ($itemid, $itemmax, $newxp, $reportview, &$found, &$updateditemdetail, &$olditemxp) {
+                    $decoded = json_decode($entry);
+                    if ($decoded && isset($decoded->id) && $decoded->id == $itemid && empty($decoded->deleted)) {
+                        $olditemxp = isset($decoded->xp) ? (float) $decoded->xp : 0;
+                        $decoded->xp = $newxp;
+                        $decoded->percent = $itemmax > 0 ? ($newxp / $itemmax) : 0;
+                        $decoded->xpOverridden = true;
+                        if (isset($decoded->reportView)) {
+                            if ($reportview !== null && $reportview !== '') {
+                                $clean = clean_param($reportview, PARAM_RAW);
+                                if ($clean !== '' && strlen($clean) <= 4096) {
+                                    $decoded->reportView = $clean;
+                                } else {
+                                    $decoded->reportView = \mod_interactivevideo\report_helper::patch_report_view_xp(
+                                        $decoded->reportView,
+                                        $newxp
+                                    );
+                                }
                             } else {
                                 $decoded->reportView = \mod_interactivevideo\report_helper::patch_report_view_xp(
                                     $decoded->reportView,
                                     $newxp
                                 );
                             }
-                        } else {
-                            $decoded->reportView = \mod_interactivevideo\report_helper::patch_report_view_xp(
-                                $decoded->reportView,
-                                $newxp
-                            );
                         }
+                        $found = true;
+                        $updateditemdetail = $decoded;
                     }
-                    $found = true;
-                    $updateditemdetail = $decoded;
-                }
-                return json_encode($decoded);
-            }, $rawdetails);
+                    return json_encode($decoded);
+                },
+                $rawdetails
+            );
 
             if (!$found) {
                 return json_encode(['error' => 'Interaction completion not found']);
@@ -2098,6 +2103,20 @@ class util extends \interactivevideo_util {
             $record->xp = $earned;
 
             self::write_owned_completion_fields($record, ['completiondetails', 'xp']);
+
+            /* Triggered here rather than from the web service because the value being replaced only
+               exists inside this function, and "what was it before" is the first question anyone
+               asks about a changed mark. */
+            \mod_flexbook\event\xp_overridden::create([
+                'objectid' => (int) $record->id,
+                'context' => $context,
+                'relateduserid' => (int) $userid,
+                'other' => [
+                    'itemid' => (int) $itemid,
+                    'oldxp' => $olditemxp,
+                    'newxp' => $newxp,
+                ],
+            ])->trigger();
         } finally {
             $lock->release();
         }

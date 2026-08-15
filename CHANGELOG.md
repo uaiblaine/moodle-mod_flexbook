@@ -71,6 +71,16 @@ All notable changes to this project will be documented in this file.
 - **ESLint warnings** in `interactions.js`, `type/base.js`, `utils.js` and `view.js`, which had been
   failing the `grunt` CI gate on every branch.
 
+### Added
+
+- **Events for the destructive and mark-affecting actions.** None of the 21 web service functions
+  fired one, so after a teacher cleared a learner's progress there was no record of what had been
+  removed or by whom. Five events now cover it: `interaction_created`, `interaction_deleted`,
+  `interaction_updated`, `progress_deleted` and `xp_overridden`. Each carries what the row can no
+  longer say — the type of a deleted interaction, the learner a deleted progress record belonged to,
+  the XP value an override replaced. Course-level interaction defaults are deliberately not covered:
+  recoverable configuration, not learner data.
+
 ### Changed
 
 - **Supported Moodle versions are now 4.5 (LTS) to 5.2**, down from a declared floor of 4.0. The old
@@ -138,6 +148,16 @@ Requires **Interactive Video 1.9** or later.
 
 - Embed preview from edit mode: Ctrl+click navigation targets open the interaction in player mode via `embed.php` inside the standard modal shell.
 - `state.saveInteractionData({ force: true })` for immediate persistence when needed.
+
+### Added
+
+- **Events for the destructive and mark-affecting actions.** None of the 21 web service functions
+  fired one, so after a teacher cleared a learner's progress there was no record of what had been
+  removed or by whom. Five events now cover it: `interaction_created`, `interaction_deleted`,
+  `interaction_updated`, `progress_deleted` and `xp_overridden`. Each carries what the row can no
+  longer say — the type of a deleted interaction, the learner a deleted progress record belonged to,
+  the XP value an override replaced. Course-level interaction defaults are deliberately not covered:
+  recoverable configuration, not learner data.
 
 ### Changed
 

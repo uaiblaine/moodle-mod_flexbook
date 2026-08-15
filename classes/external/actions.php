@@ -199,6 +199,12 @@ class actions extends external_api {
 
         $item = util::copy_item($id, $context->id);
 
+        \mod_flexbook\event\interaction_created::create([
+            'objectid' => $item->id,
+            'context' => $context,
+            'other' => ['sourceitemid' => (int) $id, 'type' => $item->type],
+        ])->trigger();
+
         return ['status' => 'success', 'data' => json_encode($item)];
     }
 
@@ -224,13 +230,23 @@ class actions extends external_api {
      * @return array The result of the deletion.
      */
     public static function delete($contextid, $id, $cmid) {
+        global $DB;
         self::validate_parameters(self::delete_parameters(), ['contextid' => $contextid, 'id' => $id, 'cmid' => $cmid]);
 
         [, $cm, $context] = util::resolve_item_context($id);
         self::require_in_context($context, 'mod/flexbook:edit');
 
+        // Read before the delete: afterwards there is nothing left to say what it was.
+        $type = (string) $DB->get_field('flexbook_items', 'type', ['id' => $id]);
+
         // The course module and context come from the item, not from the request that named it.
         util::delete_item($id, $cm->id, $context->id);
+
+        \mod_flexbook\event\interaction_deleted::create([
+            'objectid' => $id,
+            'context' => $context,
+            'other' => ['type' => $type],
+        ])->trigger();
 
         return ['status' => 'success', 'data' => $id];
     }
@@ -389,6 +405,12 @@ class actions extends external_api {
         self::require_in_context($context, 'mod/flexbook:edit');
 
         $item = util::quick_edit($id, $field, $value, $context->id, $draftitemid, $olddraftitemid);
+
+        \mod_flexbook\event\interaction_updated::create([
+            'objectid' => (int) $id,
+            'context' => $context,
+            'other' => ['field' => $field],
+        ])->trigger();
 
         return ['status' => 'success', 'data' => json_encode($item)];
     }
@@ -738,10 +760,21 @@ class actions extends external_api {
             }
         }
 
+        // Read the owners before the rows go: afterwards there is nothing left to attribute to.
+        $owners = $DB->get_records_list('flexbook_completion', 'id', $ids, '', 'id, userid');
+
         if (count($ids) == 1) {
             util::delete_progress_by_id($context->id, $ids[0], $cm->course, $cm->id);
         } else {
             util::delete_progress_by_ids($context->id, $ids, $cm->course, $cm->id);
+        }
+
+        foreach ($owners as $owner) {
+            \mod_flexbook\event\progress_deleted::create([
+                'objectid' => (int) $owner->id,
+                'context' => $context,
+                'relateduserid' => (int) $owner->userid,
+            ])->trigger();
         }
 
         return ['status' => 'success', 'data' => 'deleted'];
@@ -818,6 +851,13 @@ class actions extends external_api {
             return ['status' => 'error', 'data' => $result];
         }
 
+        \mod_flexbook\event\progress_deleted::create([
+            'objectid' => (int) $id,
+            'context' => $context,
+            'relateduserid' => (int) $record->userid,
+            'other' => ['itemid' => (int) $itemid],
+        ])->trigger();
+
         return ['status' => 'success', 'data' => $result];
     }
 
@@ -847,7 +887,7 @@ class actions extends external_api {
             'userid' => $userid,
         ]);
 
-        [, , $context] = util::resolve_completion_context($id);
+        [$record, , $context] = util::resolve_completion_context($id);
         self::require_in_context($context, 'mod/flexbook:editreport');
 
         $result = util::delete_completion_data($id, $itemid, $userid, $context->id);
@@ -855,6 +895,13 @@ class actions extends external_api {
         if (isset($resdecode->error)) {
             return ['status' => 'error', 'data' => $result];
         }
+
+        \mod_flexbook\event\progress_deleted::create([
+            'objectid' => (int) $id,
+            'context' => $context,
+            'relateduserid' => (int) $record->userid,
+            'other' => ['itemid' => (int) $itemid],
+        ])->trigger();
 
         return ['status' => 'success', 'data' => $result];
     }
@@ -1170,6 +1217,12 @@ class actions extends external_api {
         ];
 
         $item = util::create_instance($type, $data);
+
+        \mod_flexbook\event\interaction_created::create([
+            'objectid' => $item->id,
+            'context' => $context,
+            'other' => ['type' => $type],
+        ])->trigger();
 
         return [
             'status' => 'success',
