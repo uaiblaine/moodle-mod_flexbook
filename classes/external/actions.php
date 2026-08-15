@@ -175,12 +175,71 @@ class actions extends external_api {
     }
 
     /**
-     * Duplicate parameters
+     * The shape of one interaction, as util::get_item() builds it.
      *
-     * @return external_function_parameters
+     * Every column of {flexbook_items} plus formattedtitle, which is not a column: get_item() adds
+     * it with format_string() and the editor renders titles from it. Leaving it out of this list
+     * would not have failed anywhere -- clean_returnvalue() drops undeclared keys in silence -- it
+     * would simply have blanked every title in the interaction list. That is the whole reason the
+     * fleet standard treats execute_returns() as an allowlist rather than documentation.
+     *
+     * Nullability follows db/install.xml. Anything that can hold markup or a JSON blob is PARAM_RAW
+     * by necessity; iframeurl is PARAM_URL because it is a URL and returning one as PARAM_RAW is
+     * how a redirect ends up somewhere it should not.
+     *
+     * @return external_single_structure
+     */
+    private static function item_structure() {
+        $int = function ($desc, $null = false) {
+            return new external_value(PARAM_INT, $desc, VALUE_REQUIRED, null, $null ? NULL_ALLOWED : NULL_NOT_ALLOWED);
+        };
+        $raw = function ($desc, $null = false) {
+            return new external_value(PARAM_RAW, $desc, VALUE_REQUIRED, null, $null ? NULL_ALLOWED : NULL_NOT_ALLOWED);
+        };
+
+        return new external_single_structure([
+            'id' => $int('Interaction id'),
+            'timecreated' => $int('Created time'),
+            'timemodified' => $int('Modified time'),
+            'courseid' => $int('Course id'),
+            'cmid' => $int('Course module id, not the instance id'),
+            'annotationid' => $int('The {flexbook} instance id this interaction belongs to'),
+            'timestamp' => new external_value(PARAM_FLOAT, 'Position in the sequence'),
+            'title' => $raw('Title as stored'),
+            'formattedtitle' => $raw('Title through format_string(), which the editor renders'),
+            'iframeurl' => new external_value(PARAM_URL, 'Embedded URL', VALUE_REQUIRED, null, NULL_ALLOWED),
+            'content' => $raw('Interaction content', true),
+            'xp' => new external_value(PARAM_FLOAT, 'Experience points this interaction is worth'),
+            'displayoptions' => new external_value(PARAM_TEXT, 'How the interaction is presented'),
+            'type' => new external_value(PARAM_TEXT, 'Content type name'),
+            'contentid' => $int('Content id owned by the content type', true),
+            'hascompletion' => $int('Whether the interaction counts towards completion'),
+            'completiontracking' => new external_value(PARAM_TEXT, 'Completion tracking mode'),
+            'advanced' => $raw('Content-type specific settings, JSON', true),
+            'intg1' => $int('Content-type specific integer', true),
+            'intg2' => $int('Content-type specific integer', true),
+            'intg3' => $int('Content-type specific integer', true),
+            'char1' => $raw('Content-type specific string', true),
+            'char2' => $raw('Content-type specific string', true),
+            'char3' => $raw('Content-type specific string', true),
+            'text1' => $raw('Content-type specific text', true),
+            'text2' => $raw('Content-type specific text', true),
+            'text3' => $raw('Content-type specific text', true),
+            'contextid' => $int('Context the interaction belongs to', true),
+            'requiremintime' => $int('Minimum seconds before completion is allowed', true),
+        ]);
+    }
+
+    /**
+     * Duplicate returns
+     *
+     * @return external_single_structure
      */
     public static function duplicate_returns() {
-        return self::default_returns();
+        return new external_single_structure([
+            'status' => new external_value(PARAM_TEXT, 'The status of the duplication'),
+            'data' => self::item_structure(),
+        ]);
     }
 
     /**
@@ -205,7 +264,7 @@ class actions extends external_api {
             'other' => ['sourceitemid' => (int) $id, 'type' => $item->type],
         ])->trigger();
 
-        return ['status' => 'success', 'data' => json_encode($item)];
+        return ['status' => 'success', 'data' => (array) $item];
     }
 
     /**
@@ -375,7 +434,7 @@ class actions extends external_api {
     public static function quick_edit_returns() {
         return new external_single_structure([
             'status' => new external_value(PARAM_TEXT, 'The status of the update'),
-            'data' => new external_value(PARAM_RAW, 'The data of the edited item in JSON format'),
+            'data' => self::item_structure(),
         ]);
     }
 
@@ -412,7 +471,7 @@ class actions extends external_api {
             'other' => ['field' => $field],
         ])->trigger();
 
-        return ['status' => 'success', 'data' => json_encode($item)];
+        return ['status' => 'success', 'data' => (array) $item];
     }
 
     /**

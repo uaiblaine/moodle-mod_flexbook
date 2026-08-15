@@ -53,6 +53,20 @@ All notable changes to this project will be documented in this file.
   `view.php`, `report.php`, `index.php`, `embed.php` and `manage.php`, each asserting an element only
   its own route renders. Nothing had rendered any of those pages before.
 
+### Changed
+
+- **`duplicate` and `quick_edit` return a declared structure instead of a JSON string.** Both answer
+  with an interaction, and `execute_returns()` described that as one `PARAM_RAW` scalar — so the
+  allowlist `clean_returnvalue()` applies had two entries and inspected nothing inside. They now
+  share a real `external_single_structure` covering every column of `{flexbook_items}` plus
+  `formattedtitle`. **Breaking for any client of these two functions:** `result.data` is an object
+  now, not a string to parse. The three consumers in this plugin were updated; a third-party caller
+  doing `JSON.parse(result.data)` must stop.
+
+  The other 19 functions are unchanged. They fall into three groups: trivial scalars, rows with a
+  fixed schema, and `get_report_data`, whose payload includes the site's configured identity fields
+  and custom profile fields and therefore cannot be expressed as a fixed allowlist at all.
+
 ### Fixed
 
 - **On a site older than the content-type setting, no interaction could resolve a handler.**

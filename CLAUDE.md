@@ -260,9 +260,27 @@ Recorded so nobody rediscovers them; none are fixed yet.
   in their own form classes with the shape this plugin's `base_form` just
   stopped using — authorise the submitted `contextid`, write the submitted id.
   Those repos are outside this one; the same fix belongs in each.
-- The 21 web service functions all return their payload as one `PARAM_RAW`
-  scalar, so `execute_returns()` is not the allowlist the fleet standard expects.
-  Declaring real structures means rewriting every AMD consumer of `result.data`.
+- 19 of the 21 web service functions still return their payload as one
+  `PARAM_RAW` scalar, so `execute_returns()` is not the allowlist the fleet
+  standard expects. `duplicate` and `quick_edit` were converted first and share
+  `actions::item_structure()`; copy that shape. They divide into three groups,
+  and the third is the reason this is not simply a chore:
+  - **trivial scalars** — `delete`, `delete_progress`, `update_sequence` return
+    an id or a literal string; converting them is nearly free but buys little.
+  - **fixed rows** — `save_progress` and friends return a table row, so the
+    columns come straight from `db/install.xml`. `save_progress` is the hottest
+    endpoint in the plugin, so convert it when there is time to watch it.
+  - **`get_report_data` cannot be expressed today.** Its rows carry the site's
+    configured identity fields and custom profile field shortnames
+    (`classes/util.php:1619`), which vary per install, and a fixed allowlist
+    would silently strip exactly those columns. It needs a different answer, not
+    more typing.
+
+  Whatever you convert, put every computed field in the structure, not just the
+  database columns: `util::get_item()` adds `formattedtitle`, four places in the
+  JS render titles from it, and omitting it from the allowlist blanks them all
+  without erroring anywhere. There is a mutation test for that in
+  `tests/external_authorisation_test.php`.
 
 ## When in doubt
 

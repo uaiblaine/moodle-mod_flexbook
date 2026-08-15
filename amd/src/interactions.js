@@ -974,7 +974,7 @@ const init = async(
                     draftitemid: 0
                 }
             }])[0];
-            const updated = safeParse(anno.data, {});
+            const updated = anno.data;
             dispatchEvent('annotationupdated', {
                 annotation: updated,
                 action: 'edit',
@@ -1274,7 +1274,7 @@ const init = async(
             }])[0]));
 
             const newItems = results.filter(r => r.status === 'success').map(r => {
-                const item = safeParse(r.data, {});
+                const item = r.data;
                 item.prop = JSON.stringify(contentTypes.find(x => x.name === item.type));
                 item.editMode = true;
                 return item;

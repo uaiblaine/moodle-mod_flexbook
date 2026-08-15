@@ -463,7 +463,7 @@ export default class Base {
             this.addNotification(await getString('anerroroccured', 'mod_flexbook'), 'danger');
             return;
         }
-        const newAnnotation = safeParse(result.data, {});
+        const newAnnotation = result.data;
         dispatchEvent('annotationupdated', {
             annotation: newAnnotation,
             action: 'clone'
