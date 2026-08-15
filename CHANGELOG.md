@@ -30,6 +30,13 @@ All notable changes to this project will be documented in this file.
   - **Turning off web services or the mobile service now disables the embed.** It used to keep
     working regardless.
 
+  **A key the server will not redeem no longer produces an error page.** The app caches the HTML a
+  key was minted into and reloads it, so a second visit presents a key the first visit already
+  spent — which is the key working as intended, not a fault. That used to answer the learner with
+  an "Invalid key" exception; it now falls through to `require_login()`, which renders the page for
+  a web view holding a session and shows the login page for one without. Found by driving the real
+  Moodle App, not by reading the code.
+
   **Operators upgrading from an earlier version should rotate mobile tokens.** The change is
   prospective. Purging the mobile service's rows from `{external_tokens}` is what retires
   credentials issued before it; that forces users to sign in to the app again.

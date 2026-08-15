@@ -60,6 +60,16 @@ Feature: Every Flexbook page renders
     Given I am on the "C1" "mod_flexbook > Manage" page logged in as "teacher1"
     Then I should see "Interaction defaults"
 
+  Scenario: An embed key the server refuses does not answer with an error page
+    # Found by driving the real Moodle App: it caches the HTML a key was minted into and reloads
+    # it, so the second visit presents a key the first visit already spent. That used to raise
+    # "Invalid key" as a exception page. Any refusal must instead fall through to require_login(),
+    # which a learner can act on -- this scenario reaches the route logged out, so what it proves
+    # is the fall-through, whichever check did the refusing.
+    Given I am on the "Test flexbook > notarealkeyatall" "mod_flexbook > Iframe" page
+    Then I should not see "Invalid key"
+    And I should see "Log in"
+
   Scenario: An interaction renders on its own
     Given I am on the "Test flexbook > First page" "mod_flexbook > Embed" page logged in as "student1"
     Then "#fb-embed-fullscreen" "css_element" should exist
