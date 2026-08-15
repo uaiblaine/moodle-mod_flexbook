@@ -149,7 +149,8 @@ final class backup_restore_test extends \advanced_testcase {
         $restored = reset($restored);
         $this->assertEquals(42, $restored->xp);
         $this->assertEquals($learner->id, $restored->userid);
-        // courseid is a declared foreign key, and the restore used to leave the source course in it.
+        // The courseid column is a declared foreign key, and the restore used to leave the
+        // source site's course id in it.
         $this->assertEquals($newcourseid, $restored->courseid);
 
         $logs = $DB->get_records('flexbook_log', ['cmid' => $newcm->id]);

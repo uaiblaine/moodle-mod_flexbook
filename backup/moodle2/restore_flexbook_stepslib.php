@@ -144,8 +144,8 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
         global $DB;
         $data = (object)$data;
         $oldid = $data->id;
-        // cmid is a course_modules.id, not the new instance id, and courseid is a declared foreign
-        // key that was carrying the source site's course id straight into the destination.
+        // The cmid column holds a course_modules.id, not the new instance id, and courseid is a
+        // declared foreign key that was carrying the source site's course id into the destination.
         $data->cmid = $this->task->get_moduleid();
         $data->courseid = $this->get_courseid();
         $data->userid = $this->get_mappingid('user', $data->userid);
@@ -253,7 +253,7 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
 
         $data = (object)$data;
         $oldid = $data->id;
-        // As above: a course_modules.id, which is what every reader of this column looks it up by.
+        // As above: a course_modules.id, which is what every reader of this column looks up by.
         $data->cmid = $this->task->get_moduleid();
         $data->userid = $this->get_mappingid('user', $data->userid);
         $data->annotationid = $this->get_mappingid('annotationitems', $data->annotationid);
