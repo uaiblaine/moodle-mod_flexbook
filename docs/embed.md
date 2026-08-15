@@ -35,10 +35,10 @@ Example:
 /mod/flexbook/embed.php?id=42&dm=1&kid=1&forcetheme=boost
 ```
 
-### Authentication (phase 1)
+### Authentication
 
 - Logged-in user with `mod/flexbook:view` on the parent activity.
-- Helper: `flexbook_validate_embed_access($itemid, $token = null)` in `lib.php`.
+- Helper: `flexbook_validate_embed_access($itemid)` in `lib.php`.
 - Also: `flexbook_build_embed_options()`, `flexbook_apply_embed_page_display()`.
 
 ### Access behaviour
@@ -117,13 +117,19 @@ npx grunt amd --root=mod/flexbook
 
 Use this section when picking up the next iteration.
 
-### 1. Token-based / external auth
+### 1. External auth — mint a credential, never reuse one
 
-- Extend `flexbook_validate_embed_access()` to accept a `$token` when the user is not logged in.
-- Reuse pattern from `classes/output/mobile.php` (`login_after_validate_token()`).
-- Goal: embed interactions outside the course context or on external platforms (subject to `X-Frame-Options` / CSP).
+Embedding outside the course context (or on an external platform, subject to `X-Frame-Options` /
+CSP) would need a way in for a caller who is not logged in.
 
-Stub today: passing `$token` while logged out throws `invalidtoken`.
+This section used to say to reuse a web service token for that. **Do not.** A web service token is
+the account's long-lived API credential, not a page pass — core hands back an existing one rather
+than minting a fresh one — so it is the wrong thing to put anywhere a URL can be read.
+
+A credential that travels in a URL has to be minted for the purpose and be short-lived, single-use,
+and bound to both the requester and the one thing it grants. `classes/output/mobile.php`'s
+`create_embed_key()` / `login_with_embed_key()` is the worked example in this plugin, and core's
+`admin/tool/mobile/autologin.php` is what it is modelled on. Follow that, including its refusals.
 
 ### 2. Full parent ↔ embed postMessage protocol
 

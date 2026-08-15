@@ -1571,15 +1571,15 @@ function flexbook_apply_embed_page_display(array $embedoptions, ?string $forceth
 /**
  * Validate access to a standalone embedded interaction.
  *
- * Phase 1: require login and mod/flexbook:view on the parent activity.
- * Phase 2: optional $token for off-course / external iframe access (not implemented yet).
+ * Requires login and mod/flexbook:view on the parent activity. There is deliberately no way to
+ * reach this while logged out: a credential accepted here would have to travel in a URL, and
+ * docs/embed.md sets out what such a credential would have to look like before one is added.
  *
  * @param int $itemid flexbook_items.id (interaction id, not cmid).
- * @param string|null $token Optional mobile/external token (phase 2).
  * @return array{item: stdClass, cm: cm_info, course: stdClass, moduleinstance: stdClass, context: context_module}
  * @throws moodle_exception
  */
-function flexbook_validate_embed_access(int $itemid, ?string $token = null): array {
+function flexbook_validate_embed_access(int $itemid): array {
     global $DB;
 
     $item = $DB->get_record('flexbook_items', ['id' => $itemid]);
@@ -1591,12 +1591,6 @@ function flexbook_validate_embed_access(int $itemid, ?string $token = null): arr
     $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
     $moduleinstance = $DB->get_record('flexbook', ['id' => $cm->instance], '*', MUST_EXIST);
     $context = context_module::instance($cm->id);
-
-    // Phase 2: token-based login when not logged in.
-    if ($token !== null && !isloggedin()) {
-        // Reserved for external embed access via flexbook_validate_embed_token().
-        throw new moodle_exception('invalidtoken', 'mod_flexbook');
-    }
 
     require_login($course, true, $cm);
 

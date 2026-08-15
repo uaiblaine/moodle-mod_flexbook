@@ -16,11 +16,7 @@
 
 namespace mod_flexbook\output;
 
-defined('MOODLE_INTERNAL') || die();
-require_once($CFG->dirroot . '/lib/externallib.php');
-
 use context_module;
-use moodle_url;
 
 /**
  * Class mobile
@@ -31,18 +27,39 @@ use moodle_url;
  */
 class mobile {
     /**
+     * Seconds an embed key stays valid. The same window tool_mobile allows its autologin key.
+     */
+    public const EMBED_KEY_TTL = 60;
+
+    /**
+     * The user_private_key script embed keys are issued under.
+     */
+    public const EMBED_KEY_SCRIPT = 'mod_flexbook/embed';
+
+    /**
      * Returns the flexbook course view for the mobile app.
      *
      * @param mixed $args
-     * @return void
+     * @return array The templates to render in the app.
      */
     public static function mobile_module_view($args) {
-        global $OUTPUT;
+        global $DB, $OUTPUT;
         $args = (object)$args;
+
+        /*
+         * tool_mobile hands this callback a cmid straight from the request and validates none of it;
+         * core's own docblock makes the callback responsible. Authorise before doing anything else,
+         * and in particular before minting the key below.
+         */
+        $cm = get_coursemodule_from_id('flexbook', $args->cmid, 0, false, MUST_EXIST);
+        $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
+        require_login($course, false, $cm, false, true);
+        require_capability('mod/flexbook:view', context_module::instance($cm->id));
+
         $data = [
             'lang' => $args->applang,
             'cmid' => $args->cmid,
-            'token' => self::create_token(),
+            'key' => self::create_embed_key($args->cmid),
         ];
 
         return [
@@ -56,48 +73,99 @@ class mobile {
     }
 
     /**
-     * Create token
+     * Mint a one-time key the app can trade for a web session on this activity.
      *
-     * @return string
+     * The app renders the activity in a web view that carries no Moodle session, so something in the
+     * URL has to establish one. That used to be a web service token, which is the wrong credential
+     * for the job: it is the account's long-lived API credential rather than a pass for one page,
+     * and core hands back an existing one rather than minting a fresh one for the call.
+     *
+     * A user_private_key is what core itself uses here, in tool_mobile's autologin. It is single
+     * use, expires in a minute, and is bound to both the requesting address and this one course
+     * module -- so the worst a leaked URL is worth is this activity, for the rest of that minute,
+     * from that address.
+     *
+     * @param int $cmid The course module the key is good for.
+     * @return string The key value.
      */
-    public static function create_token() {
-        global $DB;
-        $service = $DB->get_record('external_services', ['shortname' => MOODLE_OFFICIAL_MOBILE_SERVICE], '*', MUST_EXIST);
-        $token = external_generate_token_for_current_user($service);
-        return $token->token;
+    public static function create_embed_key($cmid) {
+        global $USER;
+
+        // One live key per user: minting a second must not leave the first usable.
+        delete_user_key(self::EMBED_KEY_SCRIPT, $USER->id);
+
+        return create_user_key(
+            self::EMBED_KEY_SCRIPT,
+            $USER->id,
+            $cmid,
+            getremoteaddr(),
+            time() + self::EMBED_KEY_TTL
+        );
     }
 
     /**
-     * Login after validate token
+     * Establish a session from an embed key, or fail.
      *
-     * @param string $token
-     * @param int $cmid
-     * @return bool
+     * Mirrors admin/tool/mobile/autologin.php, which is core's own answer to this problem: validate
+     * the key, consume it, then prove the user is still allowed to log in at all. Keep all three
+     * steps and their order -- proving the account is still active matters as much as the key being
+     * good, because a key outlives nothing but a minute while an account can be suspended.
+     *
+     * Administrators are refused, exactly as tool_mobile refuses them: complete_user_login() opens a
+     * session for the whole site rather than for this activity, so an admin key is worth the site.
+     *
+     * @param string $key The key from the request.
+     * @param int $cmid The course module being viewed.
+     * @return void
+     * @throws \moodle_exception When the key is unusable or the user may not log in this way.
      */
-    public static function login_after_validate_token($token, $cmid) {
-        global $DB;
-        $modulecontext = context_module::instance($cmid);
-        if (
-            $user = $DB->get_record_sql("
-                SELECT u.*
-                FROM {user} u
-                JOIN {external_tokens} t ON t.userid = u.id
-                JOIN {external_services} s ON s.id = t.externalserviceid
-                WHERE
-                    t.token = :token
-          AND s.shortname = :shortname", [
-                'contextid' => $modulecontext->id,
-                'shortname' => MOODLE_OFFICIAL_MOBILE_SERVICE,
-                'token' => $token,
-            ])
-        ) {
-            // Check if the user is logged in; if not, try login.
-            if (!isloggedin()) {
-                complete_user_login($user);
-            }
-            return true;
-        } else {
-            return false;
+    public static function login_with_embed_key($key, $cmid) {
+        global $CFG;
+
+        if (empty($CFG->enablewebservices) || empty($CFG->enablemobilewebservice)) {
+            throw new \moodle_exception('enablewsdescription', 'webservice');
         }
+        // A credential in a query string is readable by anything between the app and the site.
+        if (!is_https()) {
+            throw new \moodle_exception('httpsrequired', 'tool_mobile');
+        }
+
+        // Bound to this course module, so a key minted for one activity cannot open another.
+        $key = validate_user_key($key, self::EMBED_KEY_SCRIPT, $cmid);
+        delete_user_key(self::EMBED_KEY_SCRIPT, $key->userid);
+
+        if (is_siteadmin($key->userid) || has_capability('moodle/site:config', \context_system::instance(), $key->userid)) {
+            throw new \moodle_exception('autologinnotallowedtoadmins', 'tool_mobile');
+        }
+
+        $user = \core_user::get_user($key->userid, '*', MUST_EXIST);
+        \core_user::require_active_user($user, true, true);
+
+        if (!$user = get_complete_user_data('id', $user->id)) {
+            throw new \moodle_exception('cannotfinduser', '', '', $key->userid);
+        }
+
+        complete_user_login($user);
+        \core\session\manager::apply_concurrent_login_limit($user->id, session_id());
+    }
+
+    /**
+     * Consume an embed key that arrived on a request which already carries a session.
+     *
+     * Core's autologin.php burns the key before it considers whether a session exists, and so must
+     * this. If the app's web view authenticated on its own, the key would otherwise sit unspent in
+     * the access log for the rest of its minute, replayable by anyone able to read that log.
+     *
+     * @param string $key The key from the request; an empty string when none was sent.
+     * @return void
+     */
+    public static function discard_embed_key($key) {
+        global $USER;
+
+        if ($key === '' || !isloggedin() || isguestuser()) {
+            return;
+        }
+
+        delete_user_key(self::EMBED_KEY_SCRIPT, $USER->id);
     }
 }
