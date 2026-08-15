@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * TODO describe file report
+ * Learner progress report for a Flexbook activity
  *
  * @package    mod_flexbook
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>

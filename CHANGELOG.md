@@ -2,6 +2,138 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.2] - 2026-08-14
+
+### Security
+
+- **Quick edit could name any column.** The inline editor's field name was passed straight to a
+  column-name position in the update statement, which the database layer interpolates rather than
+  binds. It is now an allowlist of the columns the editor actually edits, and the web service
+  parameter is `PARAM_ALPHANUMEXT`.
+- **The interaction editor form authorised one activity and wrote to another.** `id`, `contextid`
+  and `annotationid` are hidden fields the client submits; the capability was checked against the
+  submitted context while the update wrote the submitted id, with nothing tying them together — so
+  holding `mod/flexbook:addinstance` in a single course was enough to rewrite any interaction on the
+  site, including its content and XP. The form now resolves its context from the interaction being
+  edited (or, when creating, from the destination instance), and forces the columns that say which
+  activity an interaction belongs to from that course module.
+- **Authorisation is evaluated against the record being touched.** Every web service accepted a
+  context id from the caller, checked its capability there, and then acted on an item, completion
+  row or instance id that was never tied to that context — so the capability held in one course
+  reached every course. Each function now resolves the course module from the object it is about
+  (`resolve_item_context()`, `resolve_cm_context()`, `resolve_instance_context()`,
+  `resolve_completion_context()`) and checks there. Writes naming a user id also check
+  `require_user_access()`, which `save_progress` and `save_log` never did.
+- **The `getcontent` fragment instantiated a class named by the caller.** It read a handler class
+  out of the posted `prop` blob — a decoration the editor's JavaScript attaches — with no capability
+  check at all. It now reads only the interaction id, loads the row, authorises against that
+  activity, takes the handler from the row's own type, and rebuilds the handler arguments from the
+  row.
+
+### Fixed
+
+- **A contended first page load lost the reading position for that session.** When the learner's
+  progress row could not be created because their completion lock was held, the page was answered
+  with a record carrying no id, and nothing afterwards recovered one — so every beacon posted
+  `completionid: 0` and the reading position, the timespent map and the reached-the-end marker were
+  all dropped until the next reload. The first save now adopts the id the server settled.
+- **Pasting interactions could pull them out of an activity the caller cannot edit.** The importer
+  copies each source interaction's file areas out of the context its record names, and the record
+  came from the request — so naming another activity's context brought that activity's files along,
+  and every other column was inserted as the caller wrote it. Only the ids are taken from the
+  payload now; the rows are re-read, the source context is resolved from each row's own
+  `annotationid`, and `mod/flexbook:edit` is required there.
+- **Clearing one interaction left the XP and the grade behind.** The row kept the cleared
+  interaction's value and the gradebook kept the grade derived from it until the learner happened to
+  save again.
+- **Clearing one interaction reached other courses.** The caller was authorised against a completion
+  record and then supplied a user id and an interaction id beside it, neither of which was checked
+  against anything; the log deletion keyed on `(userid, annotationid)` alone, which spans every
+  Flexbook on the site. Both are now read off the record, and the deletion is scoped to its activity.
+- **Reading logs was unscoped when no interaction was named.** The activity entered the query only
+  alongside a type filter, so `get_logs` with neither returned the named users' rows across every
+  Flexbook — from a capability held in one course.
+- **Guests could write to the log table.** `save_log()` skipped only the completion row for a guest
+  and inserted the log row regardless, so on a guest-access course it was an unauthenticated write
+  into the unbounded `text*` columns — and because every visitor shares one guest account, the
+  `replaceexisting` flag handed each of them whatever the last one wrote. Nothing is persisted for a
+  guest now; progress for guests already lived in the session cache.
+- **Course reset removed nothing.** The predicate matched `flexbook_completion.cmid` and
+  `flexbook_log.cmid` — both course module ids — against `{flexbook}.id`, an instance id. Reset
+  reported success and left every learner's progress in place, while the file and grade blocks in
+  the same function ran, so it destroyed the attachments and the grades and kept the rows pointing
+  at them. Where an instance id happened to equal another activity's course module id it deleted
+  that activity's learners instead.
+- **Backup and restore never carried learner progress.** The backup filtered both tables on
+  `backup::VAR_ACTIVITYID` (the instance id) where the column holds a course module id, so no
+  backup, course copy or archive ever contained a completion or log row; the restore wrote the same
+  column back from the new instance id, so even a correct backup would have landed under a key no
+  reader looks up. `flexbook_completion.courseid`, a declared foreign key, was left holding the
+  source site's course id.
+- **The privacy export returned no log rows.** Its join went through the instance id, so a subject
+  access request answered with the learner's completion record and none of their answers.
+- **Privacy erasure left the learner's files on disk.** Every log file area is stored under its log
+  row's id, so deleting the rows first made the files unreachable forever. They are now removed
+  before the rows, from all three erasure paths.
+- **Concurrent writes to a learner's progress no longer lose data.** `save_progress()`,
+  `save_log()`, `delete_completion_data()`, `override_completion_xp()`, the progress deletions and
+  the privacy erasures all hold a per-(course module, user) lock, and the locked writers write only
+  the columns they computed so they cannot reinstate the reading position or the reached-the-end
+  marker that `save_interaction_data()` writes without the lock.
+- **Duplicate completion rows.** The first read of a learner's progress inserted its row without
+  serialising, so two first-time requests could mint two rows; the create is now under the lock, and
+  a contended read serves an unsaved record rather than inserting one.
+- **Stored XP, percentage and grade are computed server-side.** They were taken from the request,
+  along with the grade item and course; the interaction being toggled is now checked to be a
+  gradable interaction of the activity being written to, its XP is clamped to what it is configured
+  to be worth, and the completed list is merged per item instead of being replaced by the client's
+  snapshot.
+- **Interaction cache key.** `view.php` looked the interaction list up by the flexbook instance id
+  while every other reader uses the course module id, so one activity could be served another's
+  interactions. An empty interaction list is also cached now, instead of re-querying on every load.
+- **Instance deletion used the instance id for course-module-keyed rows.** Deleting a Flexbook left
+  its own completion and log rows behind and could delete those of an unrelated activity whose
+  course module id happened to equal the instance id.
+- **Progress data for guests and preview mode** is returned in the same shape as for a learner, so
+  `view.php` no longer destructures an associative array into nulls.
+- **ESLint warnings** in `interactions.js`, `type/base.js`, `utils.js` and `view.js`, which had been
+  failing the `grunt` CI gate on every branch.
+
+### Added
+
+- **Events for the destructive and mark-affecting actions.** None of the 21 web service functions
+  fired one, so after a teacher cleared a learner's progress there was no record of what had been
+  removed or by whom. Five events now cover it: `interaction_created`, `interaction_deleted`,
+  `interaction_updated`, `progress_deleted` and `xp_overridden`. Each carries what the row can no
+  longer say — the type of a deleted interaction, the learner a deleted progress record belonged to,
+  the XP value an override replaced. Course-level interaction defaults are deliberately not covered:
+  recoverable configuration, not learner data.
+
+### Changed
+
+- **Supported Moodle versions are now 4.5 (LTS) to 5.2**, down from a declared floor of 4.0. The old
+  floor was not achievable: `mod_flexbook\util::copy_item()` must repeat the `mixed` return type its
+  parent `interactivevideo_util::copy_item()` declares, and on PHP 7.4 — which Moodle 4.0 and 4.1
+  both permit — `mixed` is not a reserved type, so it resolves to a class named `mod_flexbook\mixed`
+  and PHP fatals while comparing the two signatures. Every class in the plugin is unreachable on
+  such a site. Measured with `moodle-plugin-ci` on `MOODLE_401_STABLE` with PHP 7.4.
+- **CI now runs the shared moodle-an-hochschulen workflow**, one job per supported branch (4.5, 5.0,
+  5.1, 5.2), with `mod_interactivevideo` cross-installed on every leg. The workflow it replaces
+  never ran the development-leftover checker and never passed `--max-warnings 0` to `grunt`, so both
+  gates were reporting green without having run.
+- **Release automation.** Tagging `v*` now builds and publishes the plugin, and `.gitattributes`
+  keeps `.github/`, `docs/` and the lint configuration out of the install zip.
+
+### Removed
+
+- **Fabric.js.** The vendored copy under `amd/src` was never loaded: nothing required
+  `mod_flexbook/fabric`, and the only mention of it in the plugin was a CSS class name used as a
+  defensive swipe-exclusion selector. It also declared version 7.3.1 while shipping 5.3.0. Removing
+  it takes about 930 KB out of the release zip and clears the last `grunt` warning, since any file
+  declared in `thirdpartylibs.xml` and living under `amd/src` is added to `.eslintignore` and then
+  linted anyway. Sites with their own code loading `mod_flexbook/fabric` should bundle Fabric.js
+  themselves.
+
 ## [1.2] - 2026-08-02
 
 Requires **Interactive Video 1.9.3** or later.

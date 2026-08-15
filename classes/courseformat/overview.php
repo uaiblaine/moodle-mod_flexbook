@@ -50,22 +50,11 @@ class overview extends \core_courseformat\activityoverviewbase {
         \cm_info $cm,
         \core\output\renderer_helper $rendererhelper
     ) {
-        global $DB;
         parent::__construct($cm);
         $this->rendererhelper = $rendererhelper;
         $this->allstudents = count_enrolled_users($cm->context);
 
-        $cache = \cache::make('mod_flexbook', 'fb_items');
-        $items = $cache->get($cm->id);
-        if (!$items) {
-            $items = $DB->get_records(
-                'flexbook_items',
-                ['cmid' => $cm->id]
-            );
-            $items = array_values($items);
-            $cache->set($cm->id, $items);
-        }
-        $this->items = $items ?: [];
+        $this->items = \mod_flexbook\util::get_cached_items($cm->id);
     }
 
     #[\Override]

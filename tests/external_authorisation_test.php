@@ -1,0 +1,567 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_flexbook;
+
+use mod_flexbook\external\actions;
+use mod_flexbook\tests\fixtures\flexbook_fixture;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
+
+/**
+ * Tests that every web service write is authorised against the record it lands on.
+ *
+ * The shape each of these reproduces is the same: the caller holds the capability in one activity
+ * and names a record belonging to another. The attacker is deliberately enrolled in the victim's
+ * course as a student, so require_login() is satisfied there and the capability check is the only
+ * thing that can refuse — otherwise the test would pass for the wrong reason.
+ *
+ * The isolation is not optional. mod_flexbook\external\actions is written against the unqualified
+ * external_* class names, which exist only once lib/externallib.php has been included, and from
+ * Moodle 4.6 that file refuses to be included by a test running in the shared process. The plugin
+ * supports branches both before and after core\external existed, so the unqualified names have to
+ * stay; the tests that touch the class pay for it here rather than the production code paying for
+ * it everywhere.
+ *
+ * @package    mod_flexbook
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @runTestsInSeparateProcesses
+ * @covers     \mod_flexbook\external\actions
+ */
+final class external_authorisation_test extends \advanced_testcase {
+    use flexbook_fixture;
+
+    /** @var \stdClass The activity the caller may edit. */
+    private $own;
+
+    /** @var \stdClass The activity in another course, which they may not edit. */
+    private $victim;
+
+    /** @var \stdClass The interaction belonging to the victim activity. */
+    private $victimitem;
+
+    /** @var \stdClass A teacher holding edit on $own and only student access on $victim. */
+    private $teacher;
+
+    /**
+     * Two courses, one activity in each, and a teacher with editing rights in only one of them.
+     *
+     * @return void
+     */
+    protected function setUp(): void {
+        parent::setUp();
+        $this->resetAfterTest();
+
+        $this->own = $this->create_flexbook();
+        $this->victim = $this->create_flexbook();
+        $this->victimitem = $this->create_item($this->victim, ['title' => 'Untouched']);
+
+        $this->teacher = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($this->teacher->id, $this->own->courseid, 'editingteacher');
+        $this->getDataGenerator()->enrol_user($this->teacher->id, $this->victim->courseid, 'student');
+        $this->setUser($this->teacher);
+    }
+
+    /**
+     * Enrol a fresh learner on the caller's own activity.
+     *
+     * @return \stdClass The user record.
+     */
+    private function enrolled_learner(): \stdClass {
+        $user = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($user->id, $this->own->courseid, 'student');
+        return $user;
+    }
+
+    /**
+     * Post a progress save through the web service.
+     *
+     * @param \stdClass $item The interaction being marked done.
+     * @param int $uid The user id the request claims the progress belongs to.
+     * @return array The web service result.
+     */
+    private function post_progress(\stdClass $item, $uid): array {
+        return actions::save_progress(
+            $this->own->contextid,
+            $item->id,
+            true,
+            $uid,
+            100,
+            0,
+            0,
+            1,
+            10,
+            '[]',
+            $this->completion_details($item->id),
+            '',
+            'richtext',
+            $this->own->cmid,
+            0,
+            0,
+            $this->own->courseid
+        );
+    }
+
+    /**
+     * The capability the caller holds in their own course must not reach another course's item.
+     *
+     * @return void
+     */
+    public function test_quick_edit_refuses_an_item_in_another_course(): void {
+        global $DB;
+
+        // The control: the same call against their own activity works, so a refusal below is the
+        // authorisation and not a broken fixture.
+        $ownitem = $this->create_item($this->own, ['title' => 'Before']);
+        actions::quick_edit($this->own->contextid, $ownitem->id, 'title', 'After');
+        $this->assertSame('After', $DB->get_field('flexbook_items', 'title', ['id' => $ownitem->id]));
+
+        try {
+            actions::quick_edit($this->own->contextid, $this->victimitem->id, 'title', 'Owned');
+            $this->fail('Editing an interaction of another course should have been refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame(
+                'Untouched',
+                $DB->get_field('flexbook_items', 'title', ['id' => $this->victimitem->id])
+            );
+        }
+    }
+
+    /**
+     * The field name no longer carries anything that could be a statement fragment.
+     *
+     * The refusal has to come from the parameter declaration rather than from the allowlist behind
+     * it. Both raise invalid_parameter_exception, so a test that only names the exception type
+     * passes just as well with the parameter left as PARAM_TEXT — which is what an earlier draft of
+     * this test did. The allowlist's own message is what tells the two apart.
+     *
+     * @return void
+     */
+    public function test_quick_edit_parameter_rejects_statement_punctuation(): void {
+        $item = $this->create_item($this->own);
+
+        try {
+            actions::quick_edit($this->own->contextid, $item->id, "title'; DROP TABLE x; --", 'x');
+            $this->fail('A field name carrying statement punctuation should have been refused.');
+        } catch (\invalid_parameter_exception $e) {
+            $this->assertStringNotContainsString(
+                'Not a writable interaction field',
+                $e->getMessage() . ' ' . (string) $e->debuginfo,
+                'The field name reached the allowlist, so the parameter type is still permissive.'
+            );
+        }
+    }
+
+    /**
+     * The same for the item duplication and deletion endpoints.
+     *
+     * @return void
+     */
+    public function test_duplicate_and_delete_refuse_an_item_in_another_course(): void {
+        global $DB;
+
+        $before = $DB->count_records('flexbook_items', ['cmid' => $this->victim->cmid]);
+
+        try {
+            actions::duplicate($this->own->contextid, $this->victimitem->id);
+            $this->fail('Duplicating an interaction of another course should have been refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame($before, $DB->count_records('flexbook_items', ['cmid' => $this->victim->cmid]));
+        }
+
+        try {
+            actions::delete($this->own->contextid, $this->victimitem->id, $this->victim->cmid);
+            $this->fail('Deleting an interaction of another course should have been refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertTrue($DB->record_exists('flexbook_items', ['id' => $this->victimitem->id]));
+        }
+    }
+
+    /**
+     * The navigation order of another course's activity is not the caller's to rewrite.
+     *
+     * @return void
+     */
+    public function test_update_sequence_refuses_another_courses_instance(): void {
+        global $DB;
+
+        // The control: their own instance takes the write.
+        $ownitem = $this->create_item($this->own);
+        actions::update_sequence($this->own->contextid, $this->own->id, (string) $ownitem->id);
+        $this->assertSame(
+            (string) $ownitem->id,
+            (string) $DB->get_field('flexbook', 'sequence', ['id' => $this->own->id])
+        );
+
+        try {
+            actions::update_sequence($this->own->contextid, $this->victim->id, (string) $this->victimitem->id);
+            $this->fail('Rewriting the sequence of another course should have been refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('', (string) $DB->get_field('flexbook', 'sequence', ['id' => $this->victim->id]));
+        }
+    }
+
+    /**
+     * A learner may not post progress under somebody else's user id.
+     *
+     * @return void
+     */
+    public function test_save_progress_refuses_another_users_id(): void {
+        global $DB;
+
+        $item = $this->create_item($this->own);
+        $learner = $this->enrolled_learner();
+        $other = $this->enrolled_learner();
+        $this->setUser($learner);
+
+        // The control: saving their own progress works, so the refusal below is about the user id.
+        $this->post_progress($item, $learner->id);
+        $this->assertTrue($DB->record_exists('flexbook_completion', [
+            'cmid' => $this->own->cmid,
+            'userid' => $learner->id,
+        ]));
+
+        try {
+            $this->post_progress($item, $other->id);
+            $this->fail('Saving progress for another learner should have been refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertFalse($DB->record_exists('flexbook_completion', ['userid' => $other->id]));
+        }
+    }
+
+    /**
+     * Nor may they write a log row against somebody else's name.
+     *
+     * @return void
+     */
+    public function test_save_log_refuses_another_users_id(): void {
+        global $DB;
+
+        $item = $this->create_item($this->own);
+        $learner = $this->enrolled_learner();
+        $other = $this->enrolled_learner();
+        $this->setUser($learner);
+
+        // The control: their own log row is written.
+        actions::save_log(
+            $this->own->contextid,
+            $learner->id,
+            $item->id,
+            $this->own->cmid,
+            json_encode(['text1' => 'mine'])
+        );
+        $this->assertTrue($DB->record_exists('flexbook_log', [
+            'userid' => $learner->id,
+            'annotationid' => $item->id,
+        ]));
+
+        try {
+            actions::save_log(
+                $this->own->contextid,
+                $other->id,
+                $item->id,
+                $this->own->cmid,
+                json_encode(['text1' => 'theirs'])
+            );
+            $this->fail('Writing a log row for another learner should have been refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertFalse($DB->record_exists('flexbook_log', ['userid' => $other->id]));
+        }
+    }
+
+    /**
+     * Deleting "your own" completion must check whose the record actually is.
+     *
+     * @return void
+     */
+    public function test_delete_own_completion_data_refuses_another_users_record(): void {
+        global $DB;
+
+        $item = $this->create_item($this->own);
+        $learner = $this->enrolled_learner();
+        $other = $this->enrolled_learner();
+
+        $othersrecord = util::get_or_create_progress($this->own->cmid, $other->id, $this->own->courseid);
+        $DB->set_field(
+            'flexbook_completion',
+            'completeditems',
+            json_encode([(string) $item->id]),
+            ['id' => $othersrecord->id]
+        );
+
+        $this->setUser($learner);
+        try {
+            actions::delete_own_completion_data($this->own->contextid, $othersrecord->id, $item->id, $learner->id);
+            $this->fail('Deleting another learner\'s completion should have been refused.');
+        } catch (\moodle_exception $e) {
+            $stored = $DB->get_field('flexbook_completion', 'completeditems', ['id' => $othersrecord->id]);
+            $this->assertSame([(string) $item->id], json_decode($stored));
+        }
+    }
+
+    /**
+     * The lightweight interaction beacon writes to a named completion row, so it must own it.
+     *
+     * @return void
+     */
+    public function test_save_interaction_data_refuses_another_users_record(): void {
+        global $DB;
+
+        $learner = $this->enrolled_learner();
+        $other = $this->enrolled_learner();
+
+        $othersrecord = util::get_or_create_progress($this->own->cmid, $other->id, $this->own->courseid);
+
+        $this->setUser($learner);
+        $ownrecord = util::get_or_create_progress($this->own->cmid, $learner->id, $this->own->courseid);
+
+        // The control: their own row takes the write.
+        actions::save_interaction_data($this->own->contextid, $ownrecord->id, '{"views":{}}', 0, false);
+        $this->assertSame('{"views":{}}', $DB->get_field('flexbook_completion', 'details', ['id' => $ownrecord->id]));
+
+        try {
+            actions::save_interaction_data($this->own->contextid, $othersrecord->id, '{"views":{"1":9}}', 0, true);
+            $this->fail('Writing another learner\'s interaction data should have been refused.');
+        } catch (\moodle_exception $e) {
+            $after = $DB->get_record('flexbook_completion', ['id' => $othersrecord->id]);
+            $this->assertNull($after->details);
+            $this->assertEmpty($after->timeended);
+        }
+    }
+
+    /**
+     * Reading another learner's answers is a report action, wherever the caller says they are.
+     *
+     * @return void
+     */
+    public function test_get_logs_refuses_another_users_rows(): void {
+        $item = $this->create_item($this->own);
+        $learner = $this->enrolled_learner();
+        $other = $this->enrolled_learner();
+
+        $this->setUser($learner);
+        actions::save_log(
+            $this->own->contextid,
+            $learner->id,
+            $item->id,
+            $this->own->cmid,
+            json_encode(['text1' => 'mine'])
+        );
+
+        // The control: their own rows come back.
+        $result = actions::get_logs($this->own->contextid, (string) $learner->id, $item->id, '', $this->own->cmid);
+        $this->assertCount(1, json_decode($result['data']));
+
+        $this->expectException(\moodle_exception::class);
+        actions::get_logs($this->own->contextid, (string) $other->id, $item->id, '', $this->own->cmid);
+    }
+
+    /**
+     * A completion row of another activity is not deletable through this activity's capability.
+     *
+     * @return void
+     */
+    public function test_delete_progress_refuses_a_record_of_another_activity(): void {
+        global $DB;
+
+        $victimlearner = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($victimlearner->id, $this->victim->courseid, 'student');
+        $foreign = util::get_or_create_progress($this->victim->cmid, $victimlearner->id, $this->victim->courseid);
+
+        $this->setUser($this->teacher);
+        try {
+            actions::delete_progress(
+                $this->own->contextid,
+                $this->own->cmid,
+                (string) $foreign->id,
+                $this->own->courseid
+            );
+            $this->fail('Deleting a completion row of another activity should have been refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertTrue($DB->record_exists('flexbook_completion', ['id' => $foreign->id]));
+        }
+    }
+
+    /**
+     * Pasting interactions cannot pull them out of an activity the caller may not edit.
+     *
+     * The importer copies each source interaction's file areas out of the context its record names,
+     * so a payload naming the victim's context used to bring the victim's files along.
+     *
+     * @return void
+     */
+    public function test_import_items_refuses_a_source_the_caller_cannot_edit(): void {
+        global $DB;
+
+        $victimitem = $this->create_item($this->victim, ['title' => 'Not yours', 'content' => 'secret']);
+        $before = $DB->count_records('flexbook_items', ['cmid' => $this->own->cmid]);
+
+        $payload = json_encode([[
+            'id' => $victimitem->id,
+            'contextid' => $this->victim->contextid,
+            'annotationid' => $this->victim->id,
+            'title' => 'Not yours',
+            'type' => 'richtext',
+        ]]);
+
+        try {
+            actions::import_items(
+                $this->own->contextid,
+                $this->victim->courseid,
+                $this->own->courseid,
+                $this->victim->cmid,
+                $this->own->id,
+                $this->own->cmid,
+                $payload
+            );
+            $this->fail('Importing from an activity the caller cannot edit should have been refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame($before, $DB->count_records('flexbook_items', ['cmid' => $this->own->cmid]));
+        }
+    }
+
+    /**
+     * The control: a source they may edit still imports, so the refusal above is the source check.
+     *
+     * @return void
+     */
+    public function test_import_items_accepts_a_source_the_caller_can_edit(): void {
+        global $DB;
+
+        $source = $this->create_flexbook([], $this->getDataGenerator()->create_course());
+        $this->getDataGenerator()->enrol_user($this->teacher->id, $source->courseid, 'editingteacher');
+        $sourceitem = $this->create_item($source, ['title' => 'Mine to copy']);
+
+        actions::import_items(
+            $this->own->contextid,
+            $source->courseid,
+            $this->own->courseid,
+            $source->cmid,
+            $this->own->id,
+            $this->own->cmid,
+            json_encode([['id' => $sourceitem->id]])
+        );
+
+        $copied = $DB->get_records('flexbook_items', ['cmid' => $this->own->cmid]);
+        $this->assertCount(1, $copied);
+        $this->assertSame('Mine to copy', reset($copied)->title);
+    }
+
+    /**
+     * The stored contextid on a row is data, not an authorisation source.
+     *
+     * A row carries a contextid written when it was created or imported, so it can name a context
+     * the row does not belong to. The copy resolves the source context from the row's annotationid
+     * instead, which is the only column tying an interaction to an activity.
+     *
+     * @return void
+     */
+    public function test_import_items_ignores_the_stored_contextid(): void {
+        global $DB;
+
+        $source = $this->create_flexbook([], $this->getDataGenerator()->create_course());
+        $this->getDataGenerator()->enrol_user($this->teacher->id, $source->courseid, 'editingteacher');
+        $sourceitem = $this->create_item($source, ['title' => 'Mine to copy']);
+
+        // The row lies about where it lives, naming the victim's context.
+        $DB->set_field('flexbook_items', 'contextid', $this->victim->contextid, ['id' => $sourceitem->id]);
+
+        $fs = get_file_storage();
+        $seed = [
+            'component' => 'mod_flexbook',
+            'filearea' => 'content',
+            'itemid' => $sourceitem->id,
+            'filepath' => '/',
+            'filename' => 'secret.txt',
+        ];
+        $fs->create_file_from_string(['contextid' => $this->victim->contextid] + $seed, 'not yours');
+
+        actions::import_items(
+            $this->own->contextid,
+            $source->courseid,
+            $this->own->courseid,
+            $source->cmid,
+            $this->own->id,
+            $this->own->cmid,
+            json_encode([['id' => $sourceitem->id, 'contextid' => $this->victim->contextid]])
+        );
+
+        $copied = $DB->get_records('flexbook_items', ['cmid' => $this->own->cmid]);
+        $this->assertCount(1, $copied);
+        $new = reset($copied);
+        // The control: the interaction itself did arrive, so an empty file area below is the
+        // resolved source context and not an import that did nothing.
+        $this->assertSame('Mine to copy', $new->title);
+        $this->assertCount(
+            0,
+            $fs->get_area_files($this->own->contextid, 'mod_flexbook', 'content', $new->id, 'id', false),
+            'A file was copied out of the context the payload named.'
+        );
+    }
+
+    /**
+     * Reading logs without naming an interaction stays inside the activity.
+     *
+     * @return void
+     */
+    public function test_get_logs_without_an_interaction_stays_in_the_activity(): void {
+        global $DB;
+
+        $item = $this->create_item($this->own);
+        $learner = $this->enrolled_learner();
+
+        foreach ([[$this->own, 'here'], [$this->victim, 'somewhere else']] as [$book, $text]) {
+            $DB->insert_record('flexbook_log', (object) [
+                'userid' => $learner->id,
+                'cmid' => $book->cmid,
+                'annotationid' => $item->id,
+                'text1' => $text,
+                'timecreated' => time(),
+                'timemodified' => time(),
+            ]);
+        }
+
+        $this->setUser($this->teacher);
+        // Neither an interaction nor a type named — the shape that used to span the site.
+        $result = actions::get_logs($this->own->contextid, (string) $learner->id, 0, '', $this->own->cmid);
+        $logs = json_decode($result['data']);
+
+        $this->assertCount(1, $logs);
+        $this->assertSame('here', $logs[0]->text1);
+    }
+
+    /**
+     * Course defaults are written for the course the caller was authorised in.
+     *
+     * @return void
+     */
+    public function test_save_defaults_ignores_the_course_id_in_the_request(): void {
+        global $DB;
+
+        actions::save_defaults(
+            $this->own->contextid,
+            $this->victim->courseid,
+            json_encode([['type' => 'richtext', 'xp' => 3, 'courseid' => $this->victim->courseid]])
+        );
+
+        $this->assertFalse($DB->record_exists('flexbook_defaults', ['courseid' => $this->victim->courseid]));
+        $this->assertTrue($DB->record_exists('flexbook_defaults', ['courseid' => $this->own->courseid]));
+    }
+}

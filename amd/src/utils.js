@@ -39,7 +39,9 @@ export const FORMAT_HTML = 1;
  * @param {number} itemid Item id for pluginfile URLs.
  * @returns {Promise<string>}
  */
-export const formatContent = async (text, contextid = null, format = FORMAT_HTML, itemid = 0) => {
+export const formatContent = async(text, contextid = null, format = FORMAT_HTML, itemid = 0) => {
+    /* Wrapped by hand rather than awaited: loadFragment resolves a jQuery Deferred with two values,
+       and awaiting it would drop the second one, which is the template JavaScript. */
     return new Promise((resolve, reject) => {
         Fragment.loadFragment('mod_flexbook', 'format_text', contextid || M.cfg.contextid, {
             text: text,
@@ -50,6 +52,8 @@ export const formatContent = async (text, contextid = null, format = FORMAT_HTML
                 Templates.runTemplateJS(js);
             }
             resolve(html);
+            // The outer promise is settled above; this is what promise/always-return asks for.
+            return html;
         }).fail(reject);
     });
 };

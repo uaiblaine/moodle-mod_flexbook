@@ -235,7 +235,7 @@ class provider implements
                 FROM {context} c
                 JOIN {course_modules} cm ON cm.id = c.instanceid
                 JOIN {flexbook} iv ON iv.id = cm.instance
-                JOIN {flexbook_log} ivl ON ivl.cmid = iv.id
+                JOIN {flexbook_log} ivl ON ivl.cmid = cm.id
                 WHERE ivl.userid = :userid AND
                     c.id $insql";
         $params = array_merge($inparams, ['userid' => $userid]);
@@ -291,28 +291,24 @@ class provider implements
     public static function delete_data_for_all_users_in_context(\context $context) {
         global $DB;
 
-        $params = [
-            'contextid' => $context->id,
-        ];
-
-        $sql = "SELECT ivc.id
-                FROM {flexbook_completion} ivc
-                JOIN {course_modules} cm ON cm.id = ivc.cmid
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE c.id = :contextid";
-        $completionids = $DB->get_fieldset_sql($sql, $params);
-        if (!empty($completionids)) {
-            $DB->delete_records_list('flexbook_completion', 'id', $completionids);
+        if (!is_a($context, \context_module::class)) {
+            return;
         }
 
-        $sql = "SELECT ivl.id
-                FROM {flexbook_log} ivl
-                JOIN {course_modules} cm ON cm.id = ivl.cmid
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE c.id = :contextid";
-        $logids = $DB->get_fieldset_sql($sql, $params);
-        if (!empty($logids)) {
-            $DB->delete_records_list('flexbook_log', 'id', $logids);
+        /* One lock per learner, taken by the shared helper. The lock is per (course module, user),
+           so a whole activity's worth cannot be held at once; what it buys is that a learner whose
+           save is in flight cannot commit their log row after the erasure and leave personal data
+           behind for the next reader to find. */
+        $sql = "SELECT DISTINCT userid
+                  FROM {flexbook_completion}
+                 WHERE cmid = :cmid
+                 UNION
+                SELECT DISTINCT userid
+                  FROM {flexbook_log}
+                 WHERE cmid = :logcmid";
+        $userids = $DB->get_fieldset_sql($sql, ['cmid' => $context->instanceid, 'logcmid' => $context->instanceid]);
+        foreach ($userids as $userid) {
+            \mod_flexbook\util::delete_user_data_for_cm($context->instanceid, $userid);
         }
     }
 
@@ -323,35 +319,15 @@ class provider implements
      * @return void
      */
     public static function delete_data_for_users(approved_userlist $userlist) {
-        global $DB;
-
         $context = $userlist->get_context();
         if (!is_a($context, \context_module::class)) {
             return;
         }
 
-        $userids = $userlist->get_userids();
-        [$insql, $inparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
-
-        $sql = "SELECT ivc.id
-                FROM {flexbook_completion} ivc
-                JOIN {course_modules} cm ON cm.id = ivc.cmid
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE ivc.userid $insql AND c.id = :contextid";
-        $params = array_merge($inparams, ['contextid' => $context->id]);
-        $completionids = $DB->get_fieldset_sql($sql, $params);
-        if (!empty($completionids)) {
-            $DB->delete_records_list('flexbook_completion', 'id', $completionids);
-        }
-
-        $sql = "SELECT ivl.id
-                FROM {flexbook_log} ivl
-                JOIN {course_modules} cm ON cm.id = ivl.cmid
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE ivl.userid $insql AND c.id = :contextid";
-        $logids = $DB->get_fieldset_sql($sql, $params);
-        if (!empty($logids)) {
-            $DB->delete_records_list('flexbook_log', 'id', $logids);
+        // Under each learner's own completion lock, so a save already in flight cannot write their
+        // data back after the erasure meant to remove it.
+        foreach ($userlist->get_userids() as $userid) {
+            \mod_flexbook\util::delete_user_data_for_cm($context->instanceid, $userid);
         }
     }
 
@@ -362,44 +338,15 @@ class provider implements
      * @return void
      */
     public static function delete_data_for_user(approved_contextlist $contextlist) {
-        global $DB;
-
-        // Remove contexts different from COURSE_MODULE.
-        $contextids = array_reduce($contextlist->get_contexts(), function ($carry, $context) {
-            if ($context->contextlevel == CONTEXT_MODULE) {
-                $carry[] = $context->id;
-            }
-            return $carry;
-        }, []);
-
-        if (empty($contextids)) {
-            return;
-        }
         $userid = $contextlist->get_user()->id;
-        // Prepare SQL to gather all completed IDs.
-        [$insql, $inparams] = $DB->get_in_or_equal($contextids, SQL_PARAMS_NAMED);
-        // Delete completion data.
-        $sql = "SELECT ivc.id
-                FROM {flexbook_completion} ivc
-                JOIN {course_modules} cm ON cm.id = ivc.cmid
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE ivc.userid = :userid AND c.id $insql";
-        $params = array_merge($inparams, ['userid' => $userid]);
-        $completionids = $DB->get_fieldset_sql($sql, $params);
-        if (!empty($completionids)) {
-            $DB->delete_records_list('flexbook_completion', 'id', $completionids);
-        }
 
-        // Delete log data.
-        $sql = "SELECT ivl.id
-                FROM {flexbook_log} ivl
-                JOIN {course_modules} cm ON cm.id = ivl.cmid
-                JOIN {context} c ON c.instanceid = cm.id
-                WHERE ivl.userid = :userid AND c.id $insql";
-        $params = array_merge($inparams, ['userid' => $userid]);
-        $logids = $DB->get_fieldset_sql($sql, $params);
-        if (!empty($logids)) {
-            $DB->delete_records_list('flexbook_log', 'id', $logids);
+        // Under the learner's own completion lock in each activity, for the reason given on
+        // \mod_flexbook\util::delete_user_data_for_cm().
+        foreach ($contextlist->get_contexts() as $context) {
+            if ($context->contextlevel != CONTEXT_MODULE) {
+                continue;
+            }
+            \mod_flexbook\util::delete_user_data_for_cm($context->instanceid, $userid);
         }
     }
 }

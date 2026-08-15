@@ -28,6 +28,408 @@ require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
  */
 class util extends \interactivevideo_util {
     /**
+     * Seconds to wait for the per-(course module, user) completion lock before giving up.
+     *
+     * The constants and helpers this class adds are named so they cannot collide with
+     * \interactivevideo_util's own. That parent declares constants of nearly these names, and
+     * helpers whose positional parameters mean different things here — its completion rows are keyed
+     * by instance id where these are keyed by course module id. A shadowing name would compile and
+     * then quietly mean the other thing.
+     */
+    public const COMPLETION_LOCK_WAIT = 10;
+
+    /**
+     * Seconds to wait for the completion lock before giving up on a draft log write.
+     *
+     * Shorter than the completion timeout on purpose. save_log() carries per-user draft state on the
+     * learner's hot path, where a long wait pins a worker for something that can be given up. Its
+     * degraded path writes nothing rather than risk a duplicate row, and the next save picks it up.
+     */
+    public const LOG_LOCK_WAIT = 2;
+
+    /**
+     * The completion columns that are written without the completion lock.
+     *
+     * save_interaction_data() sets these three, one column each, and deliberately does not take the
+     * lock: the browser sends it through navigator.sendBeacon on every tab switch, page hide and
+     * unload, so locking it would put a serialisation point — and a ten second wait — on a
+     * fire-and-forget request nobody reads the answer to.
+     *
+     * That is only sound while every locked writer confines itself to the columns it computed. A
+     * writer that puts a whole record back also puts back the values these columns held when it read
+     * the row, which undoes whatever landed in between: the learner's last read page regresses, and
+     * a timeended that has already satisfied the reachend rule returns to zero, which revokes the
+     * activity completion it granted. Pass the columns you own to write_owned_completion_fields()
+     * rather than the record.
+     */
+    public const COMPLETION_UNLOCKED_COLUMNS = [
+        'details',
+        'lastviewed',
+        'timeended',
+    ];
+
+    /**
+     * The only columns of flexbook_items that quick_edit() may write.
+     *
+     * An allowlist rather than a list of forbidden columns, so that a column added by a later
+     * upgrade is unwritable until someone decides otherwise. The reverse shape would make every new
+     * column editable from this endpoint the day it is created, and nothing about adding a column
+     * would prompt anyone to revisit this.
+     *
+     * title and xp are what the editor edits inline (templates/editor/annotationlistitem.mustache);
+     * they are the only values any caller in the tree sends. content is here because quick_edit()
+     * has a branch that saves its draft area files, so the column is designed for even though no
+     * current caller reaches it. timestamp is deliberately absent: in this plugin it is not a
+     * position but the flag that pins an interaction outside the navigation sequence, and nothing
+     * edits it inline.
+     *
+     * Adding an inline-editable field means adding it here too. That is deliberate: the failure is
+     * an exception naming the field, not a silently ignored edit.
+     */
+    public const ITEM_QUICK_EDIT_COLUMNS = [
+        'title',
+        'xp',
+        'content',
+    ];
+
+    /**
+     * Acquire the per-(course module, user) completion lock.
+     *
+     * Every writer of a flexbook_completion row must hold this lock, otherwise the read-modify-write
+     * blocks serialised here can still interleave and lose data.
+     *
+     * Note the id: flexbook_completion.cmid is a course_modules.id, not an instance id, so that is
+     * what identifies the row and therefore what keys the lock.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The user id.
+     * @param int $timeout Seconds to wait for the lock.
+     * @return \core\lock\lock|false The lock, or false when it could not be acquired.
+     */
+    public static function get_completion_lock($cmid, $userid, $timeout = self::COMPLETION_LOCK_WAIT) {
+        $lockfactory = \core\lock\lock_config::get_lock_factory('mod_flexbook_completion');
+        return $lockfactory->get_lock("completion_{$cmid}_{$userid}", $timeout);
+    }
+
+    /**
+     * Write back only the completion columns the caller is responsible for.
+     *
+     * update_record() writes every property the object carries, so handing it a record that was read
+     * before another write reinstates every column as it stood at the read — including the columns
+     * whose writers never take this lock. Naming the columns keeps a writer inside what it computed.
+     *
+     * @param \stdClass $record The completion record, carrying at least id and the named columns.
+     * @param array $fields The columns this writer computed.
+     * @return void
+     * @throws \coding_exception When asked to write a column belonging to an unlocked writer.
+     */
+    public static function write_owned_completion_fields($record, array $fields) {
+        global $DB;
+        $update = new \stdClass();
+        $update->id = $record->id;
+        foreach ($fields as $field) {
+            if (in_array($field, self::COMPLETION_UNLOCKED_COLUMNS, true)) {
+                /* Reaching here means a writer holding the lock believes it owns a column whose
+                   writers do not take the lock at all. One of the two has to change; silently
+                   writing the value would be the version of that decision nobody notices. */
+                throw new \coding_exception(
+                    'flexbook_completion.' . $field . ' is written without the completion lock; '
+                        . 'write it directly, or move its writers under the lock first'
+                );
+            }
+            $update->$field = $record->$field;
+        }
+        $DB->update_record('flexbook_completion', $update);
+    }
+
+    /**
+     * Resolve the course module and module context that own a flexbook instance.
+     *
+     * Authorisation must always be evaluated against the activity actually being touched. A context
+     * id taken from the request is chosen by the caller and says nothing about the object, so
+     * checking a capability against it lets anyone holding that capability anywhere act on any
+     * activity.
+     *
+     * @param int $instanceid The flexbook instance id (flexbook.id, items.annotationid).
+     * @return array The course module record and its module context.
+     */
+    public static function resolve_instance_context($instanceid) {
+        $cm = get_coursemodule_from_instance('flexbook', $instanceid, 0, false, MUST_EXIST);
+        return [$cm, \context_module::instance($cm->id)];
+    }
+
+    /**
+     * Resolve the course module and module context for a course module id.
+     *
+     * The sibling of resolve_instance_context() for the many sites where the request carries a
+     * course_modules.id — which in this plugin is what items.cmid, completion.cmid and log.cmid all
+     * hold. Naming the module type is half the guard: without it any course module is accepted.
+     *
+     * @param int $cmid The course_modules.id of a flexbook activity.
+     * @return array The course module record and its module context.
+     */
+    public static function resolve_cm_context($cmid) {
+        $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, MUST_EXIST);
+        return [$cm, \context_module::instance($cm->id)];
+    }
+
+    /**
+     * Resolve the interaction, course module and module context for an interaction item id.
+     *
+     * The item's annotationid is the only trustworthy link back to an activity: cmid and contextid
+     * on that table are written from import payloads, so they are data, not an authorisation source.
+     *
+     * @param int $itemid The flexbook_items record id.
+     * @return array The item record, the course module record and its module context.
+     */
+    public static function resolve_item_context($itemid) {
+        global $DB;
+        $item = $DB->get_record('flexbook_items', ['id' => $itemid], 'id, annotationid, cmid', MUST_EXIST);
+        [$cm, $context] = self::resolve_instance_context($item->annotationid);
+        return [$item, $cm, $context];
+    }
+
+    /**
+     * Resolve the completion record, course module and module context for a completion record id.
+     *
+     * @param int $recordid The flexbook_completion record id.
+     * @return array The completion record, the course module record and its module context.
+     */
+    public static function resolve_completion_context($recordid) {
+        global $DB;
+        $record = $DB->get_record('flexbook_completion', ['id' => $recordid], 'id, cmid, userid', MUST_EXIST);
+        [$cm, $context] = self::resolve_cm_context($record->cmid);
+        return [$record, $cm, $context];
+    }
+
+    /**
+     * Require that the caller may act on another user's data in this activity.
+     *
+     * Acting on your own data is always allowed. Anything else needs the plugin's own report
+     * capability, and fails loudly: silently substituting the caller's own id would send a write
+     * meant for one learner to another learner's record.
+     *
+     * @param int $userid The user whose data is being touched.
+     * @param \context $context The module context of the activity.
+     * @param string $capability The capability required to act on somebody else's data.
+     * @return void
+     */
+    public static function require_user_access($userid, $context, $capability = 'mod/flexbook:viewreport') {
+        global $USER;
+        if ((int) $userid === (int) $USER->id) {
+            return;
+        }
+        require_capability($capability, $context);
+    }
+
+    /**
+     * Drop the cached interaction list of one activity.
+     *
+     * Every server-side write to flexbook_items has to call this. The key is the course module id,
+     * because that is what flexbook_items.cmid holds and what every reader looks the list up by.
+     *
+     * The content types are the reason this is public: several of them write the items table from
+     * their own forms without passing through base_form, so they cannot be covered from inside this
+     * plugin and have to be able to call it.
+     *
+     * @param int $cmid The course module id (items.cmid).
+     * @return void
+     */
+    public static function invalidate_items_cache($cmid) {
+        \cache::make('mod_flexbook', 'fb_items')->delete($cmid);
+    }
+
+    /**
+     * The interactions of one activity, from cache when it is warm.
+     *
+     * The miss is tested with an identity check rather than for emptiness. An activity whose
+     * interactions have all been deleted caches an empty array, and treating that as a miss meant
+     * querying and re-writing the cache on every request for it — on the player, on the editor, and
+     * on every report.
+     *
+     * @param int $cmid The course module id (items.cmid).
+     * @return array The interaction rows, in insertion order.
+     */
+    public static function get_cached_items($cmid) {
+        global $DB;
+        $cache = \cache::make('mod_flexbook', 'fb_items');
+        $items = $cache->get($cmid);
+        if ($items === false) {
+            $items = array_values($DB->get_records('flexbook_items', ['cmid' => $cmid]));
+            $cache->set($cmid, $items);
+        }
+        return (array) $items;
+    }
+
+    /**
+     * The interactions that count towards completion, and the percentage the activity requires.
+     *
+     * Mirrors \mod_flexbook\completion\custom_completion::get_state(): only interactions flagged
+     * hascompletion count. Keeping one implementation means the stored completionpercentage cannot
+     * contradict the activity completion state core awards.
+     *
+     * @param int $cmid The course module id.
+     * @return array Keys: items (map of item id => configured xp) and threshold (required percent).
+     */
+    public static function get_completion_inputs($cmid) {
+        global $DB;
+        $map = [];
+        foreach (self::get_cached_items($cmid) as $item) {
+            $item = (array) $item;
+            if ((int) ($item['hascompletion'] ?? 0) !== 1) {
+                continue;
+            }
+            $map[(string) $item['id']] = (float) $item['xp'];
+        }
+        $threshold = 0;
+        $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, IGNORE_MISSING);
+        if ($cm) {
+            $threshold = (int) $DB->get_field('flexbook', 'completionpercentage', ['id' => $cm->instance]);
+        }
+        return ['items' => $map, 'threshold' => $threshold];
+    }
+
+    /**
+     * Calculate the completion percentage from the server-authoritative completed items.
+     *
+     * @param array $completeditems The completed item ids.
+     * @param array $completionitems Map of item id => xp, as returned by get_completion_inputs().
+     * @param int $current The currently stored percentage, preserved when nothing can be computed.
+     * @return int The completion percentage, 0-100.
+     */
+    public static function calculate_completion_percentage($completeditems, $completionitems, $current = 0) {
+        $total = count($completionitems);
+        if ($total === 0) {
+            // No gradable interactions to measure against: keep whatever was stored rather than
+            // inventing a value from client input.
+            return (int) $current;
+        }
+        $counted = array_intersect(array_map('strval', $completeditems), array_keys($completionitems));
+        if (empty($counted)) {
+            return 0;
+        }
+        return min(100, (int) round(count($counted) / $total * 100));
+    }
+
+    /**
+     * Total the XP of the completed interactions, from the per-interaction details.
+     *
+     * report_helper::sum_earned_xp() credits a detail only when it carries an xp key, and details
+     * written before per-interaction XP existed do not. Summing them alone therefore under-counts,
+     * and the obvious guard against that — refusing a recomputed total lower than the stored one —
+     * is worse than the problem: on a mark-done it silently swallows the XP just earned whenever a
+     * legacy detail is present (stored 10 plus a fresh 10 recomputes to 10, and 10 is not less than
+     * 10, so 10 is kept), and it does not apply at all on an un-mark, where the same under-count
+     * writes zero and takes the learner's whole total with it.
+     *
+     * A detail with no xp is credited the interaction's configured worth instead. That is the best
+     * available answer for a completion recorded before the value was stored per interaction, and
+     * unlike a ratchet it is a number that can be explained from the activity's own configuration.
+     * A detail carrying xp = 0 is a real zero and is left alone.
+     *
+     * @param array $details The decoded per-interaction completion details.
+     * @param array $completeditems The ids the learner has completed.
+     * @param array $completionitems Map of item id => configured xp, from get_completion_inputs().
+     * @return float The total earned XP.
+     */
+    protected static function sum_completed_xp(array $details, array $completeditems, array $completionitems) {
+        $completeditems = array_map('strval', $completeditems);
+        $earned = 0;
+        foreach ($details as $detail) {
+            if (empty($detail) || !empty($detail->deleted) || !isset($detail->id)) {
+                continue;
+            }
+            $id = (string) (int) $detail->id;
+            if (!in_array($id, $completeditems, true)) {
+                continue;
+            }
+            $earned += isset($detail->xp) ? (float) $detail->xp : (float) ($completionitems[$id] ?? 0);
+        }
+        return $earned;
+    }
+
+    /**
+     * An empty completion record that has not been stored.
+     *
+     * What a reader hands back when it found no row and may not create one — the contended branch of
+     * get_progress(). It carries no id, which is how the player is told there is nothing to attach
+     * to yet: the first save_progress() creates the row under the lock.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The user id.
+     * @param int $courseid The course id.
+     * @return \stdClass The unsaved completion record.
+     */
+    protected static function transient_progress($cmid, $userid, $courseid = 0) {
+        $record = new \stdClass();
+        $record->cmid = $cmid;
+        $record->userid = $userid;
+        $record->timecreated = time();
+        $record->timecompleted = 0;
+        $record->completeditems = '[]';
+        $record->completionpercentage = 0;
+        $record->completiondetails = '[]';
+        $record->courseid = $courseid;
+        return $record;
+    }
+
+    /**
+     * Get the completion record for a user, creating it if it does not exist yet.
+     *
+     * The create path is serialised per (cmid, userid) so two concurrent first-time requests cannot
+     * insert duplicate rows. There is intentionally no UNIQUE index on (cmid, userid) — adding one
+     * would need a dedupe migration on existing sites — so the lock is what enforces it. The common
+     * path (the record already exists) takes no lock and adds no cost.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The user id.
+     * @param int $courseid The course id, stored on a newly created row.
+     * @param bool $lockheld True when the caller already holds the completion lock for this pair.
+     *                       The configured lock factory may not be reentrant, so re-acquiring the
+     *                       same key from a nested call would stall for the full timeout and then
+     *                       degrade to an unlocked create.
+     * @return \stdClass The completion record.
+     */
+    public static function get_or_create_progress($cmid, $userid, $courseid = 0, $lockheld = false) {
+        global $DB;
+        $record = $DB->get_record('flexbook_completion', ['cmid' => $cmid, 'userid' => $userid]);
+        if ($record) {
+            return $record;
+        }
+        if ($lockheld) {
+            return self::create_progress($cmid, $userid, $courseid);
+        }
+        $lock = self::get_completion_lock($cmid, $userid);
+        try {
+            // Re-check inside the lock: another request may have created it meanwhile.
+            $record = $DB->get_record('flexbook_completion', ['cmid' => $cmid, 'userid' => $userid]);
+            if (!$record) {
+                $record = self::create_progress($cmid, $userid, $courseid);
+            }
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
+        }
+        return $record;
+    }
+
+    /**
+     * Insert an empty completion record. Callers must already hold the completion lock.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The user id.
+     * @param int $courseid The course id.
+     * @return \stdClass The created completion record.
+     */
+    protected static function create_progress($cmid, $userid, $courseid = 0) {
+        global $DB;
+        $record = self::transient_progress($cmid, $userid, $courseid);
+        $record->id = $DB->insert_record('flexbook_completion', $record);
+        return $record;
+    }
+
+    /**
      * Get all activity types.
      *
      * @param bool $fromview Whether called from view.php.
@@ -118,6 +520,16 @@ class util extends \interactivevideo_util {
     const ITEM_FILEAREAS = ['content', 'itext1', 'itext2', 'itext3', 'asset', 'public'];
 
     /**
+     * All log file areas, each stored under the id of the flexbook_log row that owns it.
+     *
+     * Named once because the set is duplicated across every path that removes a learner's data, and
+     * a path that forgets one leaves files on disk with nothing left to find them by.
+     *
+     * @var string[]
+     */
+    const LOG_FILEAREAS = ['attachments', 'text1', 'text2', 'text3'];
+
+    /**
      * Copy an interaction.
      *
      * @param int $id
@@ -135,9 +547,7 @@ class util extends \interactivevideo_util {
         // Copy every item file area into the new item (same context).
         self::copy_item_files($contextid, $contextid, $oldid, $record->id);
 
-        // Reset cache.
-        $cache = \cache::make('mod_flexbook', 'fb_items');
-        $cache->delete($record->cmid);
+        self::invalidate_items_cache($record->cmid);
 
         return self::get_item($record->id, $contextid);
     }
@@ -259,8 +669,7 @@ class util extends \interactivevideo_util {
 
         self::append_to_sequence($tocm, $newids, $afterid);
 
-        $cache = \cache::make('mod_flexbook', 'fb_items');
-        $cache->delete($module);
+        self::invalidate_items_cache($module);
 
         return array_values($copied);
     }
@@ -376,8 +785,7 @@ class util extends \interactivevideo_util {
         $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
         $sequence = self::append_to_sequence($instanceid, $newids, $afterid);
 
-        $cache = \cache::make('mod_flexbook', 'fb_items');
-        $cache->delete($module);
+        self::invalidate_items_cache($module);
 
         return ['items' => array_values($copied), 'sequence' => $sequence];
     }
@@ -558,18 +966,11 @@ class util extends \interactivevideo_util {
      * @return array[] The list of items.
      */
     public static function get_items($cmid, $contextid, $hascompletion = false) {
-        global $DB, $PAGE;
+        global $PAGE;
         if ($contextid) {
             $PAGE->set_context(\context::instance_by_id($contextid));
         }
-        $cache = \cache::make('mod_flexbook', 'fb_items');
-        $items = $cache->get($cmid);
-        if (!$items) {
-            $items = $DB->get_records('flexbook_items', ['cmid' => $cmid]);
-            $items = array_values($items);
-            $cache->set($cmid, $items);
-        }
-        $items = (array)$items;
+        $items = self::get_cached_items($cmid);
         if ($hascompletion) {
             $items = array_filter($items, function ($item) {
                 $item = (array) $item;
@@ -647,15 +1048,13 @@ class util extends \interactivevideo_util {
         // Delete logs files & logs.
         if ($logs) {
             foreach ($logs as $log) {
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'attachments', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text1', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text2', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text3', $log->id);
+                foreach (self::LOG_FILEAREAS as $area) {
+                    $fs->delete_area_files($contextid, 'mod_flexbook', $area, $log->id);
+                }
             }
             $DB->delete_records('flexbook_log', ['annotationid' => $id]);
         }
-        $cache = \cache::make('mod_flexbook', 'fb_items');
-        $cache->delete($cmid);
+        self::invalidate_items_cache($cmid);
 
         return $id;
     }
@@ -716,9 +1115,7 @@ class util extends \interactivevideo_util {
             $DB->update_record('flexbook', $flexbook);
         }
 
-        // Clear cache.
-        $cache = \cache::make('mod_flexbook', 'fb_items');
-        $cache->delete($item->cmid);
+        self::invalidate_items_cache($item->cmid);
 
         return $item;
     }
@@ -733,9 +1130,25 @@ class util extends \interactivevideo_util {
      * @param int $draftitemid The draft item ID.
      * @param int $olddraftitemid The old draft item ID.
      * @return \stdClass The updated item record.
+     * @throws \invalid_parameter_exception When $field is not a column this endpoint may write.
      */
     public static function quick_edit($id, $field, $value, $contextid, $draftitemid = 0, $olddraftitemid = 0) {
         global $DB, $CFG;
+
+        /* $field names a column, and set_field() interpolates a column name into the statement
+           rather than binding it, so it has to be checked before it gets there. The check is here
+           rather than in the caller because this is the only chokepoint every caller passes through.
+
+           The allowlist is what stops the injection. The schema lookup beside it guards the other
+           direction: if a rename ever leaves a stale entry in the constant, this reports it as a bad
+           field rather than letting set_field fail with a driver error nobody can read. */
+        $columns = $DB->get_columns('flexbook_items');
+        if (!in_array($field, self::ITEM_QUICK_EDIT_COLUMNS, true) || !isset($columns[$field])) {
+            throw new \invalid_parameter_exception(
+                'Not a writable interaction field: ' . clean_param($field, PARAM_ALPHANUMEXT)
+            );
+        }
+
         if ($field == 'content') {
             require_once($CFG->libdir . '/filelib.php');
             $context = \context::instance_by_id($contextid);
@@ -773,8 +1186,7 @@ class util extends \interactivevideo_util {
         }
         $DB->set_field('flexbook_items', $field, $value, ['id' => $id]);
         $item = self::get_item($id, $contextid);
-        $cache = \cache::make('mod_flexbook', 'fb_items');
-        $cache->delete($item->cmid);
+        self::invalidate_items_cache($item->cmid);
         return $item;
     }
 
@@ -822,17 +1234,22 @@ class util extends \interactivevideo_util {
     /**
      * Get progress data per user.
      *
+     * Both branches return the same two-element shape, which the session branch did not: view.php
+     * destructures the result, so a guest or an editor in preview mode was destructuring an
+     * associative array and getting nulls plus two debugging warnings.
+     *
      * @param int $cmid The course module ID.
      * @param int $userid The user ID.
      * @param int $courseid The course ID.
      * @param bool $preview Whether it's a preview mode.
-     * @return array|\stdClass The progress data.
+     * @return array The progress record (or session array) and whether it was created just now.
      */
     public static function get_progress($cmid, $userid, $courseid = null, $preview = false) {
         global $DB;
         if ($userid == 1 || $preview || isguestuser()) {
             $cache = \cache::make('mod_flexbook', 'fb_progress');
             $progress = $cache->get($cmid);
+            $new = false;
             if (!$progress) {
                 $progress = [
                     'cmid' => $cmid,
@@ -844,25 +1261,45 @@ class util extends \interactivevideo_util {
                     'completiondetails' => '',
                 ];
                 $cache->set($cmid, $progress);
+                $new = true;
             }
-            return $progress;
+            return [$progress, $new];
         }
 
         $record = $DB->get_record('flexbook_completion', ['cmid' => $cmid, 'userid' => $userid]);
-        if (!$record) {
-            $record = new \stdClass();
-            $record->cmid = $cmid;
-            $record->userid = $userid;
-            $record->timecreated = time();
-            $record->timecompleted = 0;
-            $record->completeditems = '[]';
-            $record->completionpercentage = 0;
-            $record->completiondetails = '[]';
-            $record->courseid = $courseid;
-            $record->id = $DB->insert_record('flexbook_completion', $record);
-            $new = true;
+        if ($record) {
+            return [$record, false];
         }
-        return [$record, isset($new) ? $new : false];
+
+        /* Nothing stored yet, so this read may have to create the row — and two first-time requests
+           for the same learner arriving together would otherwise insert two, which every later read
+           resolves arbitrarily. The create goes under the lock; lockheld is passed because we hold
+           it and the configured lock factory may not be reentrant. */
+        $lock = self::get_completion_lock($cmid, $userid);
+        try {
+            if ($lock) {
+                $record = self::get_or_create_progress($cmid, $userid, (int) $courseid, true);
+                return [$record, true];
+            }
+            /* Contended, which means a writer is mid-flight. Serve what is stored and create
+               nothing: this is a read, and the two ways it could insist on a row are both worse than
+               not having one. Inserting without the lock mints exactly the duplicate the lock exists
+               to prevent, precisely when a second request is likely to be inserting too; asking for
+               the lock again queues for the key that just refused us, so a contended first read
+               blocks for twice the timeout with a worker pinned throughout.
+
+               The learner gets a record with no id, which says there is nothing to attach to yet —
+               the first save_progress() creates the row under the lock, properly. */
+            $record = $DB->get_record('flexbook_completion', ['cmid' => $cmid, 'userid' => $userid]);
+            if (!$record) {
+                $record = self::transient_progress($cmid, $userid, (int) $courseid);
+            }
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
+        }
+        return [$record, true];
     }
 
     /**
@@ -870,19 +1307,26 @@ class util extends \interactivevideo_util {
      *
      * @param int $cmid The ID of the course module.
      * @param int $userid The ID of the user.
-     * @param string $completeditems JSON encoded string of completed items.
+     * @param string $completeditems JSON encoded snapshot of completed items. Used only by the
+     *                               guest/preview session path; the stored list is merged per item.
      * @param string $completiondetails JSON encoded string of completion details.
      * @param bool $markdone Whether to mark the item as done.
-     * @param string $type The type of the interactive video.
+     * @param string $type The type of the interaction.
      * @param string $details Additional details (optional).
-     * @param int $completed Whether the interactive video is completed (optional, default is 0).
-     * @param float $percentage The completion percentage (optional, default is 0).
-     * @param float $grade The grade achieved (optional, default is 0).
-     * @param int $gradeiteminstance The grade item instance (optional, default is 0).
-     * @param int $xp The experience points earned (optional, default is 0).
+     * @param int $completed Whether the activity is completed. Only a fallback: completeness is
+     *                       derived from the recomputed percentage when the activity sets a threshold.
+     * @param float $percentage The client's completion percentage. Ignored for storage; the
+     *                          percentage is recomputed server-side. Kept for the session path.
+     * @param float $grade Ignored. The grade is derived server-side from the stored XP and the
+     *                     activity's own grade item; the parameter remains so callers keep working.
+     * @param int $gradeiteminstance Ignored. The grade item is resolved from the activity instance.
+     * @param int $xp The experience points earned. Used only by the session path; the stored XP is
+     *                recomputed from the per-interaction details.
      * @param bool $updatestate Whether to update the completion state (optional, default is true).
-     * @param int $courseid The ID of the course (optional, default is 0).
+     * @param int $courseid Ignored for storage. The course is resolved from the course module.
      * @return \stdClass The updated progress record.
+     * @throws \invalid_parameter_exception When the completion details name no gradable interaction.
+     * @throws \moodle_exception When the learner's completion lock cannot be acquired.
      */
     public static function save_progress(
         $cmid,
@@ -939,99 +1383,209 @@ class util extends \interactivevideo_util {
             $cache->set($cmid, $progress);
             return $progress;
         }
-        $record = $DB->get_record('flexbook_completion', ['cmid' => $cmid, 'userid' => $userid]);
-        if (!$record) {
-            $record = new \stdClass();
-            $record->cmid = $cmid;
-            $record->userid = $userid;
-            $record->timecreated = time();
-            $record->timecompleted = 0;
-            $record->completeditems = '[]';
-            $record->completionpercentage = 0;
-            $record->completiondetails = '[]';
-            $record->courseid = $courseid;
-            $record->id = $DB->insert_record('flexbook_completion', $record);
+
+        if (!is_object($completion) || !isset($completion->id) || !is_numeric($completion->id)) {
+            throw new \invalid_parameter_exception('completiondetails must be an object with a numeric id');
         }
-        $record->completeditems = $completeditems;
-        $record->timecompleted = $completed ? time() : 0;
-        $record->completionpercentage = round($percentage);
-        $record->xp = $xp;
-        $record->courseid = $courseid;
-        if ($completionid !== null) {
-            $cdetails = $decodearray($record->completiondetails);
-            // Remove the detail item with the same id.
-            $cdetails = array_filter($cdetails, function ($item) use ($completionid) {
+        $completion->hasDetails = !empty($completion->hasDetails);
+
+        // Everything the write depends on comes from the course module, not from the request.
+        $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, MUST_EXIST);
+        $courseid = (int) $cm->course;
+
+        /* The toggled interaction must be a real, gradable interaction of THIS activity. Without
+           this check the client can invent ids, inflating completeditems, the percentage and the XP. */
+        $completioninputs = self::get_completion_inputs($cmid);
+        $completionitems = $completioninputs['items'];
+        $toggledid = (string) (int) $completion->id;
+        if (!isset($completionitems[$toggledid])) {
+            /* Before refusing, ask the database. This list is served from a cache that content types
+               in other plugins can leave behind — several create interactions from their own forms
+               without invalidating — and refusing on a stale copy would tell a learner their answer
+               to a newly added interaction is not a real one. The cost falls on the rejection, which
+               is the rare case, not on the save. */
+            self::invalidate_items_cache($cmid);
+            $completioninputs = self::get_completion_inputs($cmid);
+            $completionitems = $completioninputs['items'];
+            if (!isset($completionitems[$toggledid])) {
+                throw new \invalid_parameter_exception('unknown or non-gradable interaction id');
+            }
+        }
+
+        // Never trust the XP the client attached to the interaction: clamp it to what the
+        // interaction is actually configured to be worth.
+        $itemmaxxp = $completionitems[$toggledid];
+        if (isset($completion->xp)) {
+            $completion->xp = max(0, min((float) $completion->xp, $itemmaxxp));
+            $completiondetails = json_encode($completion);
+        }
+
+        $lock = self::get_completion_lock($cmid, $userid);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout', 'mod_flexbook');
+        }
+
+        try {
+            // We already hold the lock, so the create path must not try to take it again — the
+            // configured lock factory may not be reentrant.
+            $record = self::get_or_create_progress($cmid, $userid, $courseid, true);
+
+            // Keep the completion update and the log writes atomic so the two tables can never
+            // diverge because of a partial failure.
+            $transaction = $DB->start_delegated_transaction();
+
+            /* Merge completeditems server-side instead of overwriting with the client's full
+               snapshot. Overlapping or stale requests would otherwise drop previously-completed
+               items from the completion while their flexbook_log rows survive, leaving log entries
+               with no matching completion. */
+            $storeditems = array_values(array_filter($decodearray($record->completeditems), function ($itemid) use ($toggledid) {
+                return (string) $itemid !== $toggledid;
+            }));
+            if ($markdone) {
+                $storeditems[] = $toggledid;
+            }
+            $record->completeditems = json_encode($storeditems);
+
+            // Remove the detail item with the same id. A stored entry that no longer decodes is
+            // dropped rather than allowed to abort the save.
+            $cdetails = array_filter($decodearray($record->completiondetails), function ($item) use ($toggledid) {
                 $item = json_decode($item);
-                return !is_object($item) || !isset($item->id) || $item->id != $completionid;
+                return is_object($item) && isset($item->id) && (string) (int) $item->id !== $toggledid;
             });
             if ($markdone) {
                 $cdetails[] = $completiondetails;
             }
-            $record->completiondetails = json_encode(array_values($cdetails));
-        }
-        $DB->update_record('flexbook_completion', $record);
+            $cdetails = array_values($cdetails);
+            $record->completiondetails = json_encode($cdetails);
 
-        // Add/delete details to flexbook_log table.
-        if (is_object($completion) && !empty($completion->hasDetails) && $completionid !== null) {
-            if (!$markdone) {
-                $DB->delete_records_select('flexbook_log', "annotationid = :annotationid AND userid = :userid", [
-                    'annotationid' => $completionid,
-                    'userid' => $userid,
-                ]);
+            /* Recompute xp and completionpercentage from the server-authoritative state so they stay
+               consistent with completeditems even when a stale or concurrent request sent mismatched
+               values. */
+            $decodeddetails = array_map(function ($entry) {
+                return json_decode($entry);
+            }, $cdetails);
+            $record->xp = self::sum_completed_xp($decodeddetails, $storeditems, $completionitems);
+
+            $record->completionpercentage = self::calculate_completion_percentage(
+                $storeditems,
+                $completionitems,
+                $record->completionpercentage
+            );
+
+            /* Derive completeness from the server state rather than the client's snapshot flag, and
+               preserve the original completion instant once it has been reached: reports depend
+               on it. */
+            $threshold = $completioninputs['threshold'];
+            $iscomplete = $threshold > 0
+                ? $record->completionpercentage >= $threshold
+                : (bool) $completed;
+            if ($iscomplete) {
+                if (empty($record->timecompleted)) {
+                    $record->timecompleted = time();
+                }
             } else {
-                // Check if the log already exists.
-                $existing = $DB->get_record('flexbook_log', [
-                    'annotationid' => $completionid,
-                    'userid' => $userid,
-                    'completionid' => $record->id,
-                ]);
-                if (!$existing) {
-                    $log = new \stdClass();
-                    $log->userid = $userid;
-                    $log->cmid = $cmid;
-                    $log->char1 = $type;
-                    $log->annotationid = $completionid;
-                    $log->timecreated = time();
-                    $log->text1 = $details;
-                    $log->timemodified = time();
-                    $log->completionid = $record->id;  // Store the completion id.
-                    $DB->insert_record('flexbook_log', $log);
+                $record->timecompleted = 0;
+            }
+            $record->courseid = $courseid;
+
+            self::write_owned_completion_fields($record, [
+                'completeditems',
+                'completiondetails',
+                'xp',
+                'completionpercentage',
+                'timecompleted',
+                'courseid',
+            ]);
+
+            // Add/delete details to flexbook_log table.
+            if ($completion->hasDetails) { // We don't want to query the database if there is no details.
+                if (!$markdone) {
+                    $DB->delete_records_select('flexbook_log', "annotationid = :annotationid AND userid = :userid", [
+                        'annotationid' => $completion->id,
+                        'userid' => $userid,
+                    ]);
                 } else {
-                    $existing->text1 = $details;
-                    $existing->timemodified = time();
-                    $existing->completionid = $record->id;  // Store the completion id.
-                    $DB->update_record('flexbook_log', $existing);
+                    // Check if the log already exists.
+                    $existing = $DB->get_record('flexbook_log', [
+                        'annotationid' => $completion->id,
+                        'userid' => $userid,
+                        'completionid' => $record->id,
+                    ]);
+                    if (!$existing) {
+                        $log = new \stdClass();
+                        $log->userid = $userid;
+                        $log->cmid = $cmid;
+                        $log->char1 = $type;
+                        $log->annotationid = $completion->id;
+                        $log->timecreated = time();
+                        $log->text1 = $details;
+                        $log->timemodified = time();
+                        $log->completionid = $record->id;  // Store the completion id.
+                        $DB->insert_record('flexbook_log', $log);
+                    } else {
+                        $existing->text1 = $details;
+                        $existing->timemodified = time();
+                        $existing->completionid = $record->id;  // Store the completion id.
+                        $DB->update_record('flexbook_log', $existing);
+                    }
                 }
             }
+
+            $transaction->allow_commit();
+        } catch (\Throwable $e) {
+            /* Roll back before the lock is released, otherwise a lock whose release is itself a
+               database write has that release undone by the rollback while the factory already
+               forgot about it, leaking the lock until it expires. */
+            if (isset($transaction) && !$transaction->is_disposed()) {
+                $transaction->rollback($e);
+            }
+            throw $e;
+        } finally {
+            $lock->release();
         }
 
-        // Update grade.
-        if ($gradeiteminstance > 0) {
-            require_once($CFG->libdir . '/gradelib.php');
+        /* The gradebook and activity completion updates are deliberately outside the lock. Both
+           derive from committed state and are idempotent, while both can take seconds on a large
+           course — holding the lock across them would push concurrent savers into a lock timeout. */
+
+        /* Update grade. The client's grade, grade item and course are never trusted: the grade item
+           is resolved from the activity itself and the raw grade derived from the stored XP. */
+        require_once($CFG->libdir . '/gradelib.php');
+        $gradeitemrecord = \grade_item::fetch([
+            'iteminstance' => $cm->instance,
+            'itemtype' => 'mod',
+            'itemmodule' => 'flexbook',
+            'courseid' => $courseid,
+        ]);
+        if ($gradeitemrecord) {
+            $grade = \mod_interactivevideo\report_helper::calculate_grade(
+                $record->xp,
+                array_sum($completionitems),
+                (float) $gradeitemrecord->grademax
+            );
             $gradeitem = new \stdClass();
             $gradeitem->userid = $userid;
-            $gradeitem->rawgrade = $grade;
-            if ($grade <= 0) {
-                $gradeitem->rawgrade = null;
-            }
-            grade_update('mod/flexbook', $courseid, 'mod', 'flexbook', $gradeiteminstance, 0, $gradeitem);
+            $gradeitem->rawgrade = ($grade === null || $grade <= 0) ? null : $grade;
+            grade_update('mod/flexbook', $courseid, 'mod', 'flexbook', $cm->instance, 0, $gradeitem);
 
             $record->grade = $grade;
-            $record->gradeiteminstance = $gradeiteminstance;
+            $record->gradeiteminstance = $cm->instance;
             $record->gradeitem = $gradeitem;
         }
 
         // Update completion state.
         if ($updatestate) {
             $modinfo = get_fast_modinfo($courseid);
-            $cm = $modinfo->get_cm($cmid);
-            if ($cm->completion > 1) {
+            $cminfo = $modinfo->get_cm($cmid);
+            if ($cminfo->completion > 1) {
                 require_once($CFG->libdir . '/completionlib.php');
-                $course = new \stdClass();
-                $course->id = $courseid;
-                $completion = new \completion_info($course);
-                $completion->update_state($cm);
-                $record->overallcomplete = $completion->internal_get_state($cm, $userid, null);
+                /* A real course record, not an id in a bare object: completion_info reads cacherev,
+                   and without it get_data fetches the course itself on every save. The user id is
+                   passed because this can be a teacher saving on a learner's behalf, and the
+                   unqualified call updated whoever was logged in. */
+                $completioninfo = new \completion_info(get_course($courseid));
+                $completioninfo->update_state($cminfo, COMPLETION_UNKNOWN, $userid);
+                $record->overallcomplete = $completioninfo->internal_get_state($cminfo, $userid, null);
             }
         }
 
@@ -1191,6 +1745,104 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Delete one completion row, its logs and their files, holding that learner's completion lock.
+     *
+     * The delete and a save for the same learner have to exclude each other. A save that commits
+     * after the row is gone leaves a flexbook_log row referring to a completion that no longer
+     * exists, and on the privacy path it writes personal data back after the erasure that was
+     * supposed to remove it.
+     *
+     * The activity completion state is deliberately not touched here: it derives from committed
+     * state, is idempotent, and can take seconds on a large course, so it belongs outside the lock.
+     *
+     * @param int $contextid The module context id, for the log file areas.
+     * @param int $recordid The flexbook_completion id to delete.
+     * @return array The user ids whose logs were removed.
+     * @throws \moodle_exception When the learner's completion lock cannot be acquired.
+     */
+    protected static function delete_completion_row($contextid, $recordid) {
+        global $DB;
+        $owner = $DB->get_record('flexbook_completion', ['id' => $recordid], 'cmid, userid');
+        $lock = null;
+        if ($owner) {
+            $lock = self::get_completion_lock($owner->cmid, $owner->userid);
+            if (!$lock) {
+                throw new \moodle_exception('locktimeout', 'mod_flexbook');
+            }
+        }
+        try {
+            $DB->delete_records('flexbook_completion', ['id' => $recordid]);
+            $logs = $DB->get_records('flexbook_log', ['completionid' => $recordid], 'id', 'id, userid');
+            if ($logs) {
+                $fs = get_file_storage();
+                foreach ($logs as $log) {
+                    foreach (self::LOG_FILEAREAS as $area) {
+                        $fs->delete_area_files($contextid, 'mod_flexbook', $area, $log->id);
+                    }
+                }
+                $DB->delete_records('flexbook_log', ['completionid' => $recordid]);
+            }
+            return array_values(array_unique(array_column($logs, 'userid')));
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
+        }
+    }
+
+    /**
+     * Erase one learner's progress and logs in one activity, holding their completion lock.
+     *
+     * For the privacy paths, which erase a named user rather than a whole activity. Everything is
+     * matched on (course module, user) rather than on the completion id, so a learner who has log
+     * rows but no completion record — a draft saved before their first answer — is erased as well.
+     *
+     * The lock closes the interleaving where a save is already in flight: without it that save
+     * commits its log row after the erasure and leaves personal data behind. It cannot stop a save
+     * that starts afterwards from writing the learner's data again — nothing here can, short of
+     * making the activity unreachable — so the guarantee is "nothing in flight survives the
+     * erasure", not "no data can appear after it".
+     *
+     * @param int $cmid The course module id (completion.cmid).
+     * @param int $userid The user whose data is being erased.
+     * @return void
+     * @throws \moodle_exception When the learner's completion lock cannot be acquired.
+     */
+    public static function delete_user_data_for_cm($cmid, $userid) {
+        global $DB;
+        $lock = self::get_completion_lock($cmid, $userid);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout', 'mod_flexbook');
+        }
+        try {
+            /* The files first, and by the ids of the rows about to go: every one of them is stored
+               under its log row's id, so once the row is deleted nothing can find the file again.
+               Erasing the rows alone left the learner's uploads and editor content on disk with no
+               record pointing at them — the opposite of what the request asked for. */
+            $logids = $DB->get_fieldset_select(
+                'flexbook_log',
+                'id',
+                'cmid = :cmid AND userid = :userid',
+                ['cmid' => $cmid, 'userid' => $userid]
+            );
+            if ($logids) {
+                $contextid = \context_module::instance($cmid)->id;
+                $fs = get_file_storage();
+                foreach ($logids as $logid) {
+                    foreach (self::LOG_FILEAREAS as $area) {
+                        $fs->delete_area_files($contextid, 'mod_flexbook', $area, $logid);
+                    }
+                }
+            }
+
+            $DB->delete_records('flexbook_completion', ['cmid' => $cmid, 'userid' => $userid]);
+            $DB->delete_records('flexbook_log', ['cmid' => $cmid, 'userid' => $userid]);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
      * Delete progress by ID.
      *
      * @param int $contextid
@@ -1200,22 +1852,10 @@ class util extends \interactivevideo_util {
      * @return string
      */
     public static function delete_progress_by_id($contextid, $recordid, $courseid, $cmid) {
-        global $DB, $CFG;
-        $DB->delete_records('flexbook_completion', ['id' => $recordid]);
-        $logs = $DB->get_records('flexbook_log', ['completionid' => $recordid], 'id', 'id, userid');
-        if ($logs) {
-            $fs = get_file_storage();
-            foreach ($logs as $log) {
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'attachments', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text1', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text2', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text3', $log->id);
-            }
-            $DB->delete_records('flexbook_log', ['completionid' => $recordid]);
-        }
-        $userids = array_column($logs, 'userid');
-        $userids = array_unique($userids);
-        $userids = array_values($userids);
+        global $CFG;
+        $userids = self::delete_completion_row($contextid, $recordid);
+
+        // Update completion state.
         $cm = get_coursemodule_from_id('flexbook', $cmid);
         require_once($CFG->libdir . '/completionlib.php');
         if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
@@ -1239,28 +1879,25 @@ class util extends \interactivevideo_util {
      * @return string
      */
     public static function delete_progress_by_ids($contextid, $recordids, $courseid, $cmid) {
-        global $DB, $CFG;
-        $DB->delete_records_list('flexbook_completion', 'id', $recordids);
-        $logs = $DB->get_records_list('flexbook_log', 'completionid', $recordids, 'id', 'id, userid');
-        if ($logs) {
-            $fs = get_file_storage();
-            foreach ($logs as $log) {
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'attachments', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text1', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text2', $log->id);
-                $fs->delete_area_files($contextid, 'mod_flexbook', 'text3', $log->id);
-            }
-            $DB->delete_records_list('flexbook_log', 'completionid', $recordids);
+        global $CFG;
+        /* One lock per learner rather than one for the batch: the lock is per (course module, user),
+           and holding a whole class's worth at once is neither possible nor desirable. A row whose
+           learner is mid-save stops the run with locktimeout rather than being deleted
+           unserialised, so the teacher retries; the rows already removed stay removed, which is
+           what a batch without a transaction does either way. */
+        $userids = [];
+        foreach ($recordids as $recordid) {
+            $userids = array_merge($userids, self::delete_completion_row($contextid, $recordid));
         }
+        $userids = array_values(array_unique($userids));
+
+        // Update completion state.
         $cm = get_coursemodule_from_id('flexbook', $cmid);
         require_once($CFG->libdir . '/completionlib.php');
         if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
             $course = new \stdClass();
             $course->id = $courseid;
             $completion = new \completion_info($course);
-            $userids = array_column($logs, 'userid');
-            $userids = array_unique($userids);
-            $userids = array_values($userids);
             foreach ($userids as $userid) {
                 $completion->update_state($cm, null, $userid);
             }
@@ -1271,25 +1908,36 @@ class util extends \interactivevideo_util {
     /**
      * Delete flexbook_log rows (and file areas) for one user/interaction pair.
      *
+     * The activity is part of the key. (userid, annotationid) alone spans the whole site, so a
+     * caller who was authorised against one activity and then named an interaction belonging to
+     * another would delete that learner's rows and files there — which is what happened before the
+     * cmid was threaded through.
+     *
      * @param int $userid
      * @param int $itemid Interaction id
      * @param int $contextid
+     * @param int $cmid The course module the rows must belong to; resolved from the item when 0.
      * @return void
+     * @throws \coding_exception When the activity cannot be established.
      */
-    public static function delete_interaction_logs($userid, $itemid, $contextid) {
+    public static function delete_interaction_logs($userid, $itemid, $contextid, $cmid = 0) {
         global $DB;
-        $logs = $DB->get_records('flexbook_log', ['userid' => $userid, 'annotationid' => $itemid]);
+        if (!$cmid) {
+            [, $cm] = self::resolve_item_context($itemid);
+            $cmid = $cm->id;
+        }
+        $criteria = ['userid' => $userid, 'annotationid' => $itemid, 'cmid' => $cmid];
+        $logs = $DB->get_records('flexbook_log', $criteria);
         if (!$logs) {
             return;
         }
         $fs = get_file_storage();
         foreach ($logs as $log) {
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'attachments', $log->id);
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'text1', $log->id);
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'text2', $log->id);
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'text3', $log->id);
+            foreach (self::LOG_FILEAREAS as $area) {
+                $fs->delete_area_files($contextid, 'mod_flexbook', $area, $log->id);
+            }
         }
-        $DB->delete_records('flexbook_log', ['userid' => $userid, 'annotationid' => $itemid]);
+        $DB->delete_records('flexbook_log', $criteria);
     }
 
     /**
@@ -1300,21 +1948,45 @@ class util extends \interactivevideo_util {
      * @param int $userid
      * @param int $contextid
      * @return string
+     * @throws \moodle_exception When the learner's completion lock cannot be acquired.
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
         global $DB;
-        $completion = $DB->get_record('flexbook_completion', ['id' => $id]);
-        if ($completion) {
+        $owner = $DB->get_record('flexbook_completion', ['id' => $id], 'id, cmid, userid');
+        if (!$owner) {
+            return json_encode(['error' => 'Completion record not found']);
+        }
+        /* Whose data this is, and which activity it belongs to, are read off the record rather than
+           accepted from the caller. The caller was authorised against this record; the userid and
+           itemid beside it in the request were never checked against anything, so passing them
+           through reached other learners in other courses. */
+        $userid = (int) $owner->userid;
+
+        /* This is a read-modify-write of a whole completion row, so it has to serialise against
+           save_progress; otherwise the write-back silently erases whatever the learner completed
+           between our read and our update. */
+        $lock = self::get_completion_lock($owner->cmid, $owner->userid);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout', 'mod_flexbook');
+        }
+        try {
+            $completion = $DB->get_record('flexbook_completion', ['id' => $id]);
             $completeditems = json_decode($completion->completeditems);
+            if (!is_array($completeditems)) {
+                $completeditems = [];
+            }
             $key = array_search($itemid, $completeditems);
             if ($key !== false) {
                 unset($completeditems[$key]);
-                $completion->completeditems = json_encode(array_values($completeditems));
             }
+            $completion->completeditems = json_encode(array_values($completeditems));
             $completiondetails = json_decode($completion->completiondetails);
+            if (!is_array($completiondetails)) {
+                $completiondetails = [];
+            }
             $completiondetails = array_map(function ($item) use ($itemid) {
                 $decoded = json_decode($item);
-                if ($decoded->id == $itemid) {
+                if (is_object($decoded) && isset($decoded->id) && $decoded->id == $itemid) {
                     $new = [
                         'id' => $decoded->id,
                         'deleted' => true,
@@ -1324,19 +1996,85 @@ class util extends \interactivevideo_util {
                 return json_encode($decoded);
             }, $completiondetails);
             $completion->completiondetails = json_encode(array_values($completiondetails));
-            // Remove from details (timespent and views).
-            $details = json_decode($completion->details, true);
+
+            /* The XP follows what is left. Without this the row keeps the cleared interaction's
+               value and the gradebook keeps the grade derived from it, until the learner happens to
+               save again. */
+            $decodeddetails = array_map(
+                function ($entry) {
+                    return json_decode($entry);
+                },
+                array_values($completiondetails)
+            );
+            $inputs = self::get_completion_inputs((int) $owner->cmid);
+            $completion->xp = self::sum_completed_xp(
+                $decodeddetails,
+                json_decode($completion->completeditems) ?: [],
+                $inputs['items']
+            );
+
+            self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails', 'xp']);
+
+            /* Remove the per-item timespent and views. details is one of the columns
+               save_interaction_data writes without the lock, so it is written on its own rather than
+               through the owned-fields helper — which refuses it, and rightly: reinstating the whole
+               column from a read taken before a beacon landed would undo that beacon. Last writer
+               wins here, as it does for every writer of this column: the browser holds the
+               authoritative map and re-sends it whole. */
+            $details = json_decode((string) $completion->details, true);
             if (is_array($details) && isset($details[$itemid])) {
                 unset($details[$itemid]);
-                $completion->details = json_encode($details);
+                $DB->set_field('flexbook_completion', 'details', json_encode($details), ['id' => $id]);
             }
-            $DB->update_record('flexbook_completion', $completion);
-            self::delete_interaction_logs($userid, $itemid, $contextid);
-            return json_encode(['id' => $id, 'itemid' => $itemid]);
+
+            self::delete_interaction_logs($userid, $itemid, $contextid, (int) $owner->cmid);
+            $earned = (float) $completion->xp;
+            $totalmax = array_sum($inputs['items']);
+        } finally {
+            $lock->release();
         }
 
-        self::delete_interaction_logs($userid, $itemid, $contextid);
+        // Outside the lock, for the reason save_progress keeps it there: derived from committed
+        // state, idempotent, and slow on a large course.
+        self::push_grade_from_xp((int) $owner->cmid, $userid, $earned, $totalmax);
+
         return json_encode(['id' => $id, 'itemid' => $itemid]);
+    }
+
+    /**
+     * Push a learner's earned XP to the gradebook as a grade.
+     *
+     * The grade item is resolved from the activity rather than accepted from a caller, and nothing
+     * happens when the activity is not graded.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The learner.
+     * @param float $earned The earned XP.
+     * @param float $totalmax The XP the activity's gradable interactions are worth in total.
+     * @return void
+     */
+    protected static function push_grade_from_xp($cmid, $userid, $earned, $totalmax) {
+        global $CFG;
+        require_once($CFG->libdir . '/gradelib.php');
+
+        $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, IGNORE_MISSING);
+        if (!$cm) {
+            return;
+        }
+        $gradeitem = \grade_item::fetch([
+            'iteminstance' => $cm->instance,
+            'itemtype' => 'mod',
+            'itemmodule' => 'flexbook',
+            'courseid' => $cm->course,
+        ]);
+        if (!$gradeitem) {
+            return;
+        }
+        $grade = \mod_interactivevideo\report_helper::calculate_grade($earned, $totalmax, (float) $gradeitem->grademax);
+        $gradeobj = new \stdClass();
+        $gradeobj->userid = $userid;
+        $gradeobj->rawgrade = ($grade === null || $grade <= 0) ? null : $grade;
+        grade_update('mod/flexbook', $cm->course, 'mod', 'flexbook', $cm->instance, 0, $gradeobj);
     }
 
     /**
@@ -1358,18 +2096,20 @@ class util extends \interactivevideo_util {
     public static function override_completion_xp($id, $itemid, $userid, $contextid, $newxp, $courseid = 0, $reportview = null) {
         global $DB, $CFG;
 
-        $context = \context::instance_by_id($contextid);
-        require_capability('mod/flexbook:editreport', $context);
-
         $record = $DB->get_record('flexbook_completion', ['id' => $id]);
         if (!$record) {
             return json_encode(['error' => 'Completion record not found']);
         }
         $userid = $record->userid;
         $cmid = $record->cmid;
-        if (!$courseid) {
-            $courseid = $record->courseid;
-        }
+
+        /* Authorise against the activity that actually owns this record. Checking a context supplied
+           by the caller would let anyone holding editreport in any single course override XP for
+           every record on the site. */
+        [$ownercm, $context] = self::resolve_cm_context($cmid);
+        require_capability('mod/flexbook:editreport', $context);
+        $contextid = $context->id;
+        $courseid = (int) $ownercm->course;
 
         // Gradable items for this activity (cmid here is the course module id).
         $items = (array) self::get_items($cmid, $contextid, true);
@@ -1392,68 +2132,104 @@ class util extends \interactivevideo_util {
             return json_encode(['error' => 'invalidxpvalue']);
         }
 
-        $completeditems = json_decode($record->completeditems);
-        if (!is_array($completeditems)) {
-            $completeditems = [];
+        /* A read-modify-write of the same two columns save_progress owns, so it takes the same lock.
+           Without it a learner completing another interaction while the teacher overrides this one
+           has their new completion erased by whichever write lands second. The record is re-read
+           inside the lock: the copy fetched above was only used to find the owner. */
+        $lock = self::get_completion_lock($cmid, $userid);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout', 'mod_flexbook');
         }
-        if (!in_array((string)$itemid, array_map('strval', $completeditems), true)) {
-            return json_encode(['error' => 'Interaction not completed']);
-        }
-
-        $rawdetails = json_decode($record->completiondetails);
-        if (!is_array($rawdetails)) {
-            $rawdetails = [];
-        }
-
-        $found = false;
-        $updateditemdetail = null;
-        $rawdetails = array_map(function ($entry) use ($itemid, $itemmax, $newxp, $reportview, &$found, &$updateditemdetail) {
-            $decoded = json_decode($entry);
-            if ($decoded && isset($decoded->id) && $decoded->id == $itemid && empty($decoded->deleted)) {
-                $decoded->xp = $newxp;
-                $decoded->percent = $itemmax > 0 ? ($newxp / $itemmax) : 0;
-                $decoded->xpOverridden = true;
-                if (isset($decoded->reportView)) {
-                    if ($reportview !== null && $reportview !== '') {
-                        $clean = clean_param($reportview, PARAM_RAW);
-                        if ($clean !== '' && strlen($clean) <= 4096) {
-                            $decoded->reportView = $clean;
-                        } else {
-                            $decoded->reportView = \mod_interactivevideo\report_helper::patch_report_view_xp(
-                                $decoded->reportView,
-                                $newxp
-                            );
-                        }
-                    } else {
-                        $decoded->reportView = \mod_interactivevideo\report_helper::patch_report_view_xp(
-                            $decoded->reportView,
-                            $newxp
-                        );
-                    }
-                }
-                $found = true;
-                $updateditemdetail = $decoded;
+        try {
+            $record = $DB->get_record('flexbook_completion', ['id' => $id]);
+            if (!$record) {
+                return json_encode(['error' => 'Completion record not found']);
             }
-            return json_encode($decoded);
-        }, $rawdetails);
 
-        if (!$found) {
-            return json_encode(['error' => 'Interaction completion not found']);
+            $completeditems = json_decode($record->completeditems);
+            if (!is_array($completeditems)) {
+                $completeditems = [];
+            }
+            if (!in_array((string)$itemid, array_map('strval', $completeditems), true)) {
+                return json_encode(['error' => 'Interaction not completed']);
+            }
+
+            $rawdetails = json_decode($record->completiondetails);
+            if (!is_array($rawdetails)) {
+                $rawdetails = [];
+            }
+
+            $found = false;
+            $updateditemdetail = null;
+            $olditemxp = 0;
+            $rawdetails = array_map(
+                function ($entry) use ($itemid, $itemmax, $newxp, $reportview, &$found, &$updateditemdetail, &$olditemxp) {
+                    $decoded = json_decode($entry);
+                    if ($decoded && isset($decoded->id) && $decoded->id == $itemid && empty($decoded->deleted)) {
+                        $olditemxp = isset($decoded->xp) ? (float) $decoded->xp : 0;
+                        $decoded->xp = $newxp;
+                        $decoded->percent = $itemmax > 0 ? ($newxp / $itemmax) : 0;
+                        $decoded->xpOverridden = true;
+                        if (isset($decoded->reportView)) {
+                            if ($reportview !== null && $reportview !== '') {
+                                $clean = clean_param($reportview, PARAM_RAW);
+                                if ($clean !== '' && strlen($clean) <= 4096) {
+                                    $decoded->reportView = $clean;
+                                } else {
+                                    $decoded->reportView = \mod_interactivevideo\report_helper::patch_report_view_xp(
+                                        $decoded->reportView,
+                                        $newxp
+                                    );
+                                }
+                            } else {
+                                $decoded->reportView = \mod_interactivevideo\report_helper::patch_report_view_xp(
+                                    $decoded->reportView,
+                                    $newxp
+                                );
+                            }
+                        }
+                        $found = true;
+                        $updateditemdetail = $decoded;
+                    }
+                    return json_encode($decoded);
+                },
+                $rawdetails
+            );
+
+            if (!$found) {
+                return json_encode(['error' => 'Interaction completion not found']);
+            }
+
+            $record->completiondetails = json_encode(array_values($rawdetails));
+
+            // Re-sum earned XP from the updated, non-deleted, completed details.
+            $decodeddetails = array_map(fn($entry) => json_decode($entry), $rawdetails);
+            $earned = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completeditems);
+            $record->xp = $earned;
+
+            self::write_owned_completion_fields($record, ['completiondetails', 'xp']);
+
+            /* Triggered here rather than from the web service because the value being replaced only
+               exists inside this function, and "what was it before" is the first question anyone
+               asks about a changed mark. */
+            \mod_flexbook\event\xp_overridden::create([
+                'objectid' => (int) $record->id,
+                'context' => $context,
+                'relateduserid' => (int) $userid,
+                'other' => [
+                    'itemid' => (int) $itemid,
+                    'oldxp' => $olditemxp,
+                    'newxp' => $newxp,
+                ],
+            ])->trigger();
+        } finally {
+            $lock->release();
         }
 
-        $record->completiondetails = json_encode(array_values($rawdetails));
-
-        // Re-sum earned XP from the updated, non-deleted, completed details.
-        $decodeddetails = array_map(fn($entry) => json_decode($entry), $rawdetails);
-        $earned = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completeditems);
-        $record->xp = $earned;
-
-        $DB->update_record('flexbook_completion', $record);
-
-        // Recalculate and update the gradebook grade.
+        // Recalculate and update the gradebook grade, outside the lock: it derives from committed
+        // state, is idempotent, and can take seconds on a large course.
         require_once($CFG->libdir . '/gradelib.php');
-        $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, MUST_EXIST);
-        $instanceid = $cm->instance;
+        $instanceid = $ownercm->instance;
         $grade = null;
         $gradeitem = \grade_item::fetch([
             'iteminstance' => $instanceid,
@@ -1490,29 +2266,98 @@ class util extends \interactivevideo_util {
      * @param int $contextid The context ID.
      * @param int $replace Whether to replace existing log.
      * @return \stdClass The saved log record.
+     * @throws \invalid_parameter_exception When the log payload is not an object.
      */
     public static function save_log($userid, $annotationid, $cmid, $data, $contextid, $replace) {
         global $DB;
         $record = json_decode($data);
+        if (!is_object($record)) {
+            throw new \invalid_parameter_exception('log data must be an object');
+        }
         $record->userid = $userid;
         $record->annotationid = $annotationid;
         $record->cmid = $cmid;
         $record->timecreated = time();
         $record->timemodified = time();
-        if ($replace) {
-            $existingrecord = $DB->get_record('flexbook_log', ['userid' => $userid, 'annotationid' => $annotationid]);
-            if ($existingrecord) {
-                $record->id = $existingrecord->id;
-                $record->timemodified = time();
-                $DB->update_record('flexbook_log', $record);
-            } else {
-                $record->id = $DB->insert_record('flexbook_log', $record);
-            }
-        } else {
-            $record->id = $DB->insert_record('flexbook_log', $record);
-        }
+
+        /* Formatted before the write rather than after it, so the guest path below can return the
+           same shape without repeating them. The DML layer ignores properties that are not columns,
+           so carrying them into insert_record()/update_record() changes nothing. */
         $record->formattedtimecreated = userdate($record->timecreated, get_string('strftimedatetime', 'langconfig'));
         $record->formattedtimemodified = userdate($record->timemodified, get_string('strftimedatetime', 'langconfig'));
+
+        /* Nothing is persisted for a guest. The account is shared by every visitor, so a row written
+           under it is attributable to nobody and, with $replace set, is overwritten by whoever comes
+           next — on a guest-access course that made this an unauthenticated write into the unbounded
+           text columns, and the one writer here that had no guest branch at all. save_progress and
+           get_progress already keep guests in the session cache. The record comes back without an
+           id, which is exactly what the lock-contended path below returns and what every caller
+           already copes with. */
+        if (isguestuser($userid)) {
+            $record->completionid = 0;
+            return $record;
+        }
+
+        /* Serialise against save_progress, which writes a row for this same (user, interaction)
+           under this lock, and against a second save_log from another tab. The read and the write
+           below are not atomic and there is no unique index to fall back on — flexbook_log holds
+           many rows per (user, interaction) by design, one per submission or viewing session
+           depending on the content type, so uniqueness cannot be asserted in the schema.
+
+           The wait is short and failing to get the lock is not an error. This is the learner's hot
+           path — the resume snapshot goes through it on every interaction close — and the only
+           caller resolves whatever comes back without inspecting it, so throwing here would be a
+           draft silently lost after pinning a worker for the full timeout. */
+        $lock = self::get_completion_lock($cmid, $userid, self::LOG_LOCK_WAIT);
+        try {
+            /* Which attempt the row belongs to is decided here rather than accepted from the client,
+               which sends the completion id it was handed when the page loaded: zero when the page
+               loaded before the row existed, and stale once a teacher has deleted that progress.
+               It is also what save_progress looks the row up by, so a wrong value there makes it
+               insert a second row beside this one. Resolved inside the lock, with lockheld set,
+               because the lock factory may not be reentrant. A guest has no completion record and
+               must not be given one. */
+            $record->completionid = 0;
+            if (!isguestuser($userid)) {
+                if ($lock) {
+                    $record->completionid = (int) self::get_or_create_progress($cmid, $userid, 0, true)->id;
+                } else {
+                    // Without the lock, read what is there rather than create a competing row.
+                    $existingcompletion = $DB->get_record(
+                        'flexbook_completion',
+                        ['cmid' => $cmid, 'userid' => $userid],
+                        'id'
+                    );
+                    $record->completionid = $existingcompletion ? (int) $existingcompletion->id : 0;
+                }
+            }
+
+            $existingrecord = false;
+            if ($replace) {
+                /* The key stays (userid, annotationid). Adding completionid to it would separate a
+                   draft written before the completion row existed from the save that follows it,
+                   and the content types' resume paths read back the one row this replace exists to
+                   keep overwriting. */
+                $existingrecord = $DB->get_record(
+                    'flexbook_log',
+                    ['userid' => $userid, 'annotationid' => $annotationid]
+                );
+            }
+            if ($existingrecord) {
+                $record->id = $existingrecord->id;
+                $DB->update_record('flexbook_log', $record);
+            } else if ($lock) {
+                $record->id = $DB->insert_record('flexbook_log', $record);
+            }
+            /* Falling through means there is no row to update and no lock to insert under. Inserting
+               is the only operation here that can mint a duplicate, so it is the only one worth
+               giving up: whoever holds the lock is writing this same pair, and the next save picks
+               the row up. The record comes back without an id, which is what says so. */
+        } finally {
+            if ($lock) {
+                $lock->release();
+            }
+        }
 
         return $record;
     }
@@ -1536,16 +2381,19 @@ class util extends \interactivevideo_util {
         }
 
         [$insql, $inparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'userid');
-        $where = "userid $insql";
+        /* Always scoped to one activity. The activity used to enter the predicate only alongside a
+           type filter, so a caller naming neither an interaction nor a type read the named users'
+           rows across every Flexbook on the site — from a capability held in one course. */
+        $where = "userid $insql AND cmid = :cmid";
         $params = $inparams;
+        $params['cmid'] = $cmid;
         if ($annotationid != 0) {
             $where .= " AND annotationid = :annotationid";
             $params['annotationid'] = $annotationid;
         }
         if ($type) {
-            $where .= " AND char1 = :type AND cmid = :cmid";
+            $where .= " AND char1 = :type";
             $params['type'] = $type;
-            $params['cmid'] = $cmid;
         }
         $sql = "SELECT * FROM {flexbook_log} WHERE {$where} ORDER BY
         timecreated DESC";

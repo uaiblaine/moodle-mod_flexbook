@@ -112,7 +112,10 @@ class backup_flexbook_activity_structure_step extends backup_activity_structure_
 
             $flexbook->add_child($completiondata);
             $completiondata->add_child($completion);
-            $completion->set_source_table('flexbook_completion', ['cmid' => backup::VAR_ACTIVITYID], 'id ASC');
+            /* cmid holds a course_modules.id in this plugin, so the filter is VAR_MODID.
+               VAR_ACTIVITYID is the instance id, which matched no row, so no backup ever carried a
+               learner's progress and every course copy, restore and archive silently lost it. */
+            $completion->set_source_table('flexbook_completion', ['cmid' => backup::VAR_MODID], 'id ASC');
 
             // Define id annotations.
             $completion->annotate_ids('user', 'userid');
@@ -126,7 +129,7 @@ class backup_flexbook_activity_structure_step extends backup_activity_structure_
 
             $flexbook->add_child($logdata);
             $logdata->add_child($log);
-            $log->set_source_table('flexbook_log', ['cmid' => backup::VAR_ACTIVITYID], 'id ASC');
+            $log->set_source_table('flexbook_log', ['cmid' => backup::VAR_MODID], 'id ASC');
 
             // Define id annotations.
             $log->annotate_ids('user', 'userid');
