@@ -136,6 +136,41 @@ load at all** — see the dependency gotcha below.
   attaches from the client-side registry — it is not a stored column and must
   never decide a class name or a `contentid`.
 
+- **The app embed authenticates with a one-time key, not a token, and the
+  distinction is the whole point.** `classes/output/mobile.php` mints a
+  `user_private_key` (`EMBED_KEY_SCRIPT`, 60s, bound to `getremoteaddr()` and to
+  the one cmid, deleted on redemption) and `view.php` trades it for a session
+  through `login_with_embed_key()`, which follows
+  `admin/tool/mobile/autologin.php` step for step. Do not "simplify" this back
+  to a web service token: `generate_token_for_current_user()` hands back the
+  account's **existing** long-lived token rather than minting one, so a token is
+  an API credential for the account, not a pass for one page view. Three
+  consequences that read like bugs and are not — administrators are refused,
+  non-HTTPS sites are refused, and disabling web services disables the embed.
+  `view.php` reads the key with `optional_param` on purpose, because the app
+  serves cached template HTML that still lacks a key for a while after an
+  upgrade.
+- **The app auto-logins the iframe too, but only once every six minutes — which
+  is exactly why the key is load-bearing.** Measured against moodleapp `main`
+  (9237d70, 2026-08-13): `core-iframe`'s `allowAutoLogin` defaults to true
+  (`src/core/components/iframe/iframe.ts:87`) and same-site URLs go through
+  `CoreSite.getAutoLoginUrl()`, but that returns the URL **unchanged** when the
+  site has no `privatetoken`, when the `tool_mobile_get_autologin_key` call
+  fails, and when less than `tool_mobile_autologinmintimebetweenreq` has passed
+  since the last one (`src/core/classes/sites/site.ts:686-739`; the app falls
+  back to 6 minutes and core's own default is 360s). So the **first** activity
+  a learner opens in a six-minute window arrives already logged in — which is
+  what `discard_embed_key()` is for, and it fires routinely, not in theory —
+  and **every one after it inside that window arrives logged out**, where the
+  embed key is the only thing that lets them in. Deleting the credential and
+  relying on the app's auto-login would therefore have broken the embed for
+  most navigations while looking correct on the first click.
+- **`mobile_module_view()` must authorise its own `cmid`.** `tool_mobile` passes
+  it straight from the request and validates nothing; core's docblock says the
+  callback is responsible. The sibling `mod_interactivevideo` does not do this
+  in its copy — so do not treat that file as the reference for this half, and
+  see the note in Known gaps.
+
 ## Testing notes
 
 - **Tests that load `classes/external/actions.php` must be
@@ -154,10 +189,26 @@ load at all** — see the dependency gotcha below.
   measured here — a camelCase method name fails only on 5.02, a lowercase
   comment start fails only on 4.05 — so neither end of the range is a superset
   of the other. Run both.
-- **There is no test generator**, so `tests/fixtures/flexbook_fixture.php`
-  hand-inserts the `course_modules` and `{flexbook}` rows. That means
-  `flexbook_add_instance()` is exercised by nothing; a test that needs the
-  grade item, the poster file area or the calendar event has to build them.
+- **Two ways to build an activity, and they are not interchangeable.**
+  `tests/generator/lib.php` goes through `add_moduleinfo()`, so it is the only
+  path that runs `flexbook_add_instance()` and produces the grade item — use it
+  whenever the test cares about anything that function creates.
+  `tests/fixtures/flexbook_fixture.php` still hand-inserts the `course_modules`
+  and `{flexbook}` rows; it is cheaper and stays for tests that only need
+  something to point at. Two traps the generator absorbs, both silent if you
+  build the record yourself: `endscreentext` has to arrive as the editor array
+  with a **non-zero draft itemid**, because `add_instance()` only persists the
+  text inside `if (!empty($moduleinstance->text['itemid']))` and otherwise
+  stores an empty endscreen while reporting success; and a draft area belongs
+  to a user, so the generator borrows the admin account when nothing is logged
+  in, which is the normal state before a test's first `setUser()`.
+- **Behat covers the routes, and only the routes.** `tests/behat/routes.feature`
+  opens each of the five pages and asserts an element unique to that page —
+  never the activity name, which the breadcrumb renders on all of them and
+  which would therefore pass on a page whose body died. Interactions are
+  declared with `the following "mod_flexbook > interactions" exist`, keyed by
+  activity name; `tests/behat/behat_mod_flexbook.php` resolves the page URLs, so
+  `embed.php` is reachable from a feature file that cannot know an item id.
 - **Lock-refusal tests** point `$CFG->lock_factory` at
   `tests/fixtures/unavailable_lock_factory.php`. Keep its `supports_recursion()`
   and `extend_lock()` methods: `core\lock\lock_factory` declares them on 4.01
@@ -173,16 +224,25 @@ load at all** — see the dependency gotcha below.
 
 Recorded so nobody rediscovers them; none are fixed yet.
 
-- `classes/output/mobile.php:77` mints a browser session from a token in the
-  query string without checking `validuntil`, `iprestriction`, `tokentype`, the
-  service being enabled, or the user being active — and `view.php` reaches it
-  before `require_login()`. Replacing it means redesigning the app embed, not
-  just deleting the path.
-- `db/services.php` registers `mod_flexbook_get_draft_itemid` against a method
-  that does not exist.
-- No `lang/pt_br`; `lang/km` is 29 keys behind `lang/en`.
-- No Behat coverage, so no test of any kind renders `view.php`, `report.php`,
-  `index.php`, `embed.php` or `manage.php`.
+- `util::get_all_activitytypes()` reads `mod_flexbook/enablecontenttypes` and,
+  unlike `settings.php`, does **not** fall back to
+  `installed_contenttypes::get_default_enabled()` when it is unset. A fresh
+  install has the value written by `admin_apply_default_settings()`, so this
+  only bites a site upgraded from before the setting existed — where every
+  interaction then fails to resolve a handler and `embed.php` throws
+  `invalidinteractiontype`. `tests/behat/routes.feature` sets the config rather
+  than depending on it.
+- Rotating mobile tokens issued before 1.2.3 is an operator action nothing in
+  the plugin performs. The embed key changed things prospectively only.
+- `mod_interactivevideo`'s own `mobile_module_view()` authorises nothing — no
+  login, no capability — even though it already has the embed key. That is the
+  half this plugin fixed and that one has not. Different repo, so it needs its
+  own branch, test and version bump.
+- `lang/km` is 34 keys behind `lang/en` — 213 keys against 247, counted
+  2026-08-15. Recount before quoting it; the gap grows with every English
+  string added. Deliberately left alone: nobody here reads Khmer, so a machine
+  translation could not be reviewed, and Moodle falls back to English per
+  missing key. `lang/pt_br` is complete and kept in lockstep with `lang/en`.
 - The `local_iv*` content types override `get_context_for_dynamic_submission()`
   in their own form classes with the shape this plugin's `base_form` just
   stopped using — authorise the submitted `contextid`, write the submitted id.

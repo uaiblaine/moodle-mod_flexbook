@@ -133,13 +133,6 @@ $functions = [
         'type' => 'write',
         'ajax' => true,
     ],
-    'mod_flexbook_get_draft_itemid' => [
-        'classname' => 'mod_flexbook\external\actions',
-        'methodname' => 'get_draft_itemid',
-        'description' => 'Allocate a new user draft item id for DnD uploads',
-        'type' => 'write',
-        'ajax' => true,
-    ],
     'mod_flexbook_import_items' => [
         'classname' => 'mod_flexbook\external\actions',
         'methodname' => 'import_items',

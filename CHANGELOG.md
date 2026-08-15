@@ -2,6 +2,58 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.3] - 2026-08-15
+
+### Security
+
+- **The Moodle app embed now authenticates with a purpose-minted, one-time key.** The iframe URL
+  used to carry a web service token. It now carries a `user_private_key` that expires in 60 seconds,
+  is bound to the requesting address and to that one course module, and is deleted the moment it is
+  redeemed; redemption follows the sequence core uses in `admin/tool/mobile/autologin.php`, so the
+  account is checked for being suspended, deleted or unconfirmed. A key arriving on a request that
+  already has a session is spent rather than left usable.
+
+  `mobile_module_view()` also authorises the course module it is asked for. `tool_mobile` passes
+  that id straight from the request and makes the callback responsible for checking it; this one
+  now resolves the course module and requires `mod/flexbook:view` on it.
+
+  Supporting changes: `view.php` no longer copies the credential into the player's JavaScript
+  config, it settles its own page URL before `require_login()`, and the iframe request sends
+  `Referrer-Policy: strict-origin`, which Moodle does not set by default.
+
+  **Three behaviour changes, all deliberate:**
+  - **Site administrators cannot use the app embed.** Core's own auto-login refuses them for the
+    same reason: the session this opens is for the whole site, not for one activity. Testers are
+    usually administrators, so this is the first thing you will hit.
+  - **Sites not served over HTTPS lose the embed**, because a credential in a query string is
+    readable by anything on the path.
+  - **Turning off web services or the mobile service now disables the embed.** It used to keep
+    working regardless.
+
+  **Operators upgrading from an earlier version should rotate mobile tokens.** The change is
+  prospective. Purging the mobile service's rows from `{external_tokens}` is what retires
+  credentials issued before it; that forces users to sign in to the app again.
+
+### Added
+
+- **A Brazilian Portuguese language pack.** `lang/pt_br` carries all 247 keys of `lang/en`, in the
+  same order, and is kept in lockstep with it. Terminology follows the official Moodle pt_br pack
+  rather than a literal reading, so the words match the rest of the site a teacher is looking at.
+- **A data generator, and the first tests that open the pages.** `tests/generator/lib.php` creates
+  activities through `add_moduleinfo()`, so `flexbook_add_instance()` and the grade item it builds
+  are exercised for the first time; interactions are created from a single activity id, with the
+  course module and instance columns derived rather than accepted. Six Behat scenarios open
+  `view.php`, `report.php`, `index.php`, `embed.php` and `manage.php`, each asserting an element only
+  its own route renders. Nothing had rendered any of those pages before.
+
+### Removed
+
+- **A web service that pointed at nothing.** `mod_flexbook_get_draft_itemid` was registered against
+  a `get_draft_itemid()` method that has never existed on `mod_flexbook\external\actions`, and
+  nothing in the plugin ever called it. Registered functions are advertised to every client that
+  reads the site's service list, so the entry promised a call that could only ever fail. It is gone;
+  the upgrade that ships with this version deregisters it.
+
 ## [1.2.2] - 2026-08-14
 
 ### Security

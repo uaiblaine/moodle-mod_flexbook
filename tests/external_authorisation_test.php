@@ -564,4 +564,40 @@ final class external_authorisation_test extends \advanced_testcase {
         $this->assertFalse($DB->record_exists('flexbook_defaults', ['courseid' => $this->victim->courseid]));
         $this->assertTrue($DB->record_exists('flexbook_defaults', ['courseid' => $this->own->courseid]));
     }
+
+    /**
+     * Every function db/services.php advertises resolves to something core can actually call.
+     *
+     * A registration naming a method that does not exist installs happily and is published in the
+     * site's service list, so the first sign of it is a client's call failing. This lived in the
+     * registry for as long as anyone had looked. The three names core needs are checked, not just
+     * the method: external_function_info() reads <method>_parameters() and <method>_returns() too,
+     * and a registration missing either is as unusable as one missing the method.
+     *
+     * It sits in this file because it loads the same class the rest of the file does, and that
+     * class can only be loaded in an isolated process.
+     *
+     * @return void
+     */
+    public function test_every_registered_service_names_a_callable_method(): void {
+        $functions = [];
+        require(__DIR__ . '/../db/services.php');
+
+        // The control: a registry that failed to load would make every assertion below vacuous.
+        $this->assertNotEmpty($functions, 'db/services.php defined no functions at all.');
+
+        foreach ($functions as $name => $definition) {
+            $class = $definition['classname'];
+            $method = $definition['methodname'];
+
+            $this->assertTrue(class_exists($class), "$name names a class that does not exist: $class");
+
+            foreach ([$method, $method . '_parameters', $method . '_returns'] as $required) {
+                $this->assertTrue(
+                    method_exists($class, $required),
+                    "$name needs $class::$required(), which does not exist."
+                );
+            }
+        }
+    }
 }

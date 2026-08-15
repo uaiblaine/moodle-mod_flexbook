@@ -124,7 +124,6 @@ $string['invalidinteraction'] = 'Interaction not found';
 $string['invalidinteractiontype'] = 'Invalid interaction type: {$a}';
 $string['invalidpack'] = 'The uploaded file is not a valid Flexbook pack.';
 $string['invalidsequence'] = 'Invalid sequence: one or more IDs do not belong to this Flexbook.';
-$string['invalidtoken'] = 'Invalid token';
 $string['invaliduploadcontent'] = 'The uploaded file content is invalid.';
 $string['invaliduploadfiletype'] = 'The uploaded file type is not allowed: {$a}';
 $string['invaliduploadmimetype'] = 'The uploaded file content does not match the expected file type: {$a}';

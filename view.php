@@ -46,11 +46,27 @@ if ($id) {
 
 $getcompletion = true;
 $modulecontext = context_module::instance($cm->id);
-if ($iframe && !isloggedin()) {
-    $token = required_param('token', PARAM_TEXT);
-    $validated = \mod_flexbook\output\mobile::login_after_validate_token($token, $cm->id);
-    if (!$validated) {
-        throw new moodle_exception('invalidtoken', 'mod_flexbook');
+
+/*
+ * Settled before require_login() so that a redirect to the login page stores this page's own URL in
+ * $SESSION->wantsurl rather than the whole incoming query string. The page sets its url again below
+ * with the display options; this early call exists only to keep the credential out of the session.
+ */
+$PAGE->set_url('/mod/flexbook/view.php', ['id' => $cm->id]);
+
+if ($iframe) {
+    /*
+     * optional_param, not required_param: the app serves cached template HTML, so for a while after
+     * an upgrade the web view still requests this page with no key at all. Falling through to
+     * require_login() below sends those to the login page, which is recoverable; a missingparam
+     * exception is not.
+     */
+    $embedkey = optional_param('key', '', PARAM_ALPHANUMEXT);
+    if (!isloggedin() && $embedkey !== '') {
+        \mod_flexbook\output\mobile::login_with_embed_key($embedkey, $cm->id);
+    } else {
+        // Spend it anyway. An unspent key stays replayable from the access log for its full minute.
+        \mod_flexbook\output\mobile::discard_embed_key($embedkey);
     }
 }
 
@@ -105,6 +121,14 @@ if ($iframe) {
     $moduleinstance->displayoptions['distractionfreemode'] = 1;
     $PAGE->add_body_class('iframe mobiletheme');
     $getcompletion = false;
+    /*
+     * This is the one request that can carry a credential in its query string, and Moodle sends no
+     * Referrer-Policy by default, so every subresource the page loads would put that query string in
+     * a Referer header. Set before any output; core reads it in send_headers().
+     */
+    if (empty($CFG->referrerpolicy) || $CFG->referrerpolicy === 'default') {
+        $CFG->referrerpolicy = 'strict-origin';
+    }
 }
 
 if ($embed) {
@@ -428,7 +452,6 @@ $PAGE->requires->js_call_amd('mod_flexbook/view', 'init', [[
     'completionpercentage' => $moduleinstance->completionpercentage, // Completion condition percentage.
     'gradeiteminstance' => $gradeitem ? $gradeitem->iteminstance : 0, // Grade item instance from grade_items table.
     'grademax' => $gradeitem ? $gradeitem->grademax : 0, // Grade item maximum grade, which is set in mod_form.
-    'token' => $token ?? '', // Token for mobile app.
     'extendedcompletion' => $moduleinstance->extendedcompletion, // Extended completion settings.
     'isPreviewMode' => $preview && has_capability('mod/flexbook:edit', $modulecontext) ? true : false, // Preview mode.
     'isCompleted' => $datafortemplate['completed'] ?? false, // Completed status.

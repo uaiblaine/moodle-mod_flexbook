@@ -105,7 +105,6 @@ $string['interactiontitle'] = 'ចំណងជើងអន្តរកម្ម'
 $string['invalidinteraction'] = 'រកមិនឃើញអន្តរកម្ម';
 $string['invalidinteractiontype'] = 'ប្រភេទអន្តរកម្មមិនត្រឹមត្រូវ៖ {$a}';
 $string['invalidsequence'] = 'លំដាប់លេខសម្គាល់មិនត្រឹមត្រូវទេ។';
-$string['invalidtoken'] = 'Token មិនត្រឹមត្រូវ';
 $string['invaliduploadcontent'] = 'មាតិកាឯកសារមិនត្រឹមត្រូវទេ។';
 $string['invaliduploadfiletype'] = 'មិនអនុញ្ញាតឱ្យប្រើឯកសារប្រភេទនេះទេ៖ {$a}';
 $string['invaliduploadmimetype'] = 'ឯកសារមិនត្រូវនឹងប្រភេទដែលបានកំណត់៖ {$a}';
