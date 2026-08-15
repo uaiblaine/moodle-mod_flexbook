@@ -165,6 +165,20 @@ load at all** — see the dependency gotcha below.
   embed key is the only thing that lets them in. Deleting the credential and
   relying on the app's auto-login would therefore have broken the embed for
   most navigations while looking correct on the first click.
+- **Testing the embed in a browser needs `MoodleMobile` in the user agent, or
+  you are testing something else.** Two core behaviours hang off the one
+  substring check `core_useragent::is_moodle_app()`: `tool_mobile`'s
+  `get_autologin_key` throws `apprequired`
+  (`admin/tool/mobile/classes/external.php:311`), and the session cookie is
+  issued `SameSite=Lax` instead of `None`
+  (`lib/classes/session/manager.php:390`). Without it the app's auto-login can
+  never run and the cookie is never sent into the cross-site iframe, so every
+  load arrives logged out and only the first one — the one holding an unspent
+  key — works. Measured: same URL, `SameSite=Lax` with a plain Chrome agent and
+  `SameSite=None` with `MoodleMobile` appended. In Chrome, DevTools → Network
+  conditions → User agent, and leave DevTools open. Verified end to end on
+  m502 with all three states: core auto-login then `discard_embed_key`, key-only
+  redemption inside the cooldown, and a refused key falling through to login.
 - **`mobile_module_view()` must authorise its own `cmid`.** `tool_mobile` passes
   it straight from the request and validates nothing; core's docblock says the
   callback is responsible. The sibling `mod_interactivevideo` does not do this
