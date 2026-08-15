@@ -1,4 +1,22 @@
+moodle-mod_flexbook
+====================
+
+[![ci](https://github.com/uaiblaine/moodle-mod_flexbook/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/uaiblaine/moodle-mod_flexbook/actions/workflows/ci.yml?query=branch%3Amaster)
+
 Built with similar concepts and architecture as the Interactive Video plugin, Flexbook lets you create interactive content such as quizzes, games, and learning activities. It is a flexible and powerful tool that can be used to create engaging and interactive learning experiences for your students.
+
+## Requirements ##
+
+- **Moodle 4.5 (LTS) to 5.2.** Declared in `version.php` as `$plugin->supported = [405, 502]`.
+- **PHP 8.1 or later**, which is the minimum for Moodle 4.5 anyway. The plugin will not load at all
+  on PHP 7.4: its `util` class extends `interactivevideo_util`, whose `copy_item()` declares a
+  `mixed` return type, and a Moodle site running PHP 7.4 fatals when the two signatures are compared.
+- **[mod_interactivevideo](https://github.com/uaiblaine/moodle-mod_interactivevideo) 2026080103 or
+  later**, as a hard dependency — Flexbook's classes extend its `interactivevideo_util` and its
+  shared report helper. Moodle will refuse to install Flexbook until Interactive Video is present.
+
+This repository is a fork of
+[sokunthearithmakara/moodle-mod_flexbook](https://github.com/sokunthearithmakara/moodle-mod_flexbook).
 
 ## Main Features: ##
 - Distract-Free Mode: Display video/audio in a mode that maximizes focus.

@@ -1,0 +1,53 @@
+name: ci
+
+# workflow_dispatch is the manual escape hatch: it lets a run be launched for
+# a push whose commits would otherwise skip CI, without pushing another commit.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # One reusable-workflow call per supported Moodle branch (version.php
+  # $plugin->supported) — update these jobs when the supported range changes,
+  # in the same commit as the version.php change. The highest branch runs the
+  # full PHP x DB matrix; older branches run one DB only. PHPUnit and Behat
+  # run on every runtime leg.
+  #
+  # mod_flexbook's classes extend interactivevideo_util and its classes/util.php
+  # requires mod_interactivevideo/locallib.php at include time, so the dependency
+  # has to be cross-installed on every leg or nothing in classes/ can even load.
+  ci-502:
+    name: Moodle 5.02
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_502_STABLE
+      plugin-dependencies: |
+        uaiblaine/moodle-mod_interactivevideo,main
+
+  ci-501:
+    name: Moodle 5.01
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_501_STABLE
+      one-db-only: true
+      plugin-dependencies: |
+        uaiblaine/moodle-mod_interactivevideo,main
+
+  ci-500:
+    name: Moodle 5.00
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_500_STABLE
+      one-db-only: true
+      plugin-dependencies: |
+        uaiblaine/moodle-mod_interactivevideo,main
+
+  ci-405:
+    name: Moodle 4.05
+    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    with:
+      moodle-core-branch: MOODLE_405_STABLE
+      one-db-only: true
+      plugin-dependencies: |
+        uaiblaine/moodle-mod_interactivevideo,main

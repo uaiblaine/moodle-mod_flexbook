@@ -49,6 +49,21 @@ All notable changes to this project will be documented in this file.
 - **ESLint warnings** in `interactions.js`, `type/base.js`, `utils.js` and `view.js`, which had been
   failing the `grunt` CI gate on every branch.
 
+### Changed
+
+- **Supported Moodle versions are now 4.5 (LTS) to 5.2**, down from a declared floor of 4.0. The old
+  floor was not achievable: `mod_flexbook\util::copy_item()` must repeat the `mixed` return type its
+  parent `interactivevideo_util::copy_item()` declares, and on PHP 7.4 — which Moodle 4.0 and 4.1
+  both permit — `mixed` is not a reserved type, so it resolves to a class named `mod_flexbook\mixed`
+  and PHP fatals while comparing the two signatures. Every class in the plugin is unreachable on
+  such a site. Measured with `moodle-plugin-ci` on `MOODLE_401_STABLE` with PHP 7.4.
+- **CI now runs the shared moodle-an-hochschulen workflow**, one job per supported branch (4.5, 5.0,
+  5.1, 5.2), with `mod_interactivevideo` cross-installed on every leg. The workflow it replaces
+  never ran the development-leftover checker and never passed `--max-warnings 0` to `grunt`, so both
+  gates were reporting green without having run.
+- **Release automation.** Tagging `v*` now builds and publishes the plugin, and `.gitattributes`
+  keeps `.github/`, `docs/` and the lint configuration out of the install zip.
+
 ### Removed
 
 - **Fabric.js.** The vendored copy under `amd/src` was never loaded: nothing required
