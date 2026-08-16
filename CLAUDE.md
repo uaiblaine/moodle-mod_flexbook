@@ -188,9 +188,50 @@ load at all** — see the dependency gotcha below.
   redemption inside the cooldown, and a refused key falling through to login.
 - **`mobile_module_view()` must authorise its own `cmid`.** `tool_mobile` passes
   it straight from the request and validates nothing; core's docblock says the
-  callback is responsible. The sibling `mod_interactivevideo` does not do this
-  in its copy — so do not treat that file as the reference for this half, and
-  see the note in Known gaps.
+  callback is responsible. The sibling `mod_interactivevideo` carried the same
+  hole until its PR #10 (2026-08-15) closed it the same way, so that file is a
+  reference again — with one difference this plugin has not taken: it feeds the
+  template and the key `$cm->id`, the resolved course module, where this one
+  still passes `$args->cmid` straight through. Not a hole (the key and the URL
+  agree, and a value that resolves to a different row simply refuses), but the
+  resolved id is the one to prefer.
+- **A guest cookie is a session to `isloggedin()` and must not be one here.**
+  `isloggedin()` returns true for the visitor account, so the obvious guard
+  `!isloggedin() && $key !== ''` sends a guest-cookied request down the discard
+  branch — which returns immediately for a guest, because that account is shared
+  site-wide and spending "the guest's key" would revoke it for every concurrent
+  guest. The key is then neither redeemed nor spent, which is the state the
+  discard exists to prevent, and the learner reads an activity they are enrolled
+  in as a visitor. Core reads it the other way in one line:
+  `admin/tool/mobile/autologin.php:36` guards its already-logged-in branch with
+  `isloggedin() and !isguestuser()`. Reachable on a default site — a refused key
+  falls through to `require_login($course, true, $cm)`, and the login page that
+  lands on offers guest access whenever `$CFG->guestloginbutton` is set, whose
+  default is `'1'`. `handle_embed_request()` matches core; the `isguestuser()`
+  clause in `discard_embed_key()` is now unreachable from `view.php` and only its
+  own test says whether it is load-bearing.
+- **An early `$PAGE->set_url()` truncates the return URL of every visitor, not
+  just an embedded one.** `qualified_me()` answers from `$PAGE->url` the moment
+  one is set (`lib/weblib.php`, guarded on `has_set_url()`), and that is what
+  `require_login()` stores in `$SESSION->wantsurl` — so settling the URL early to
+  keep the embed key out of the session also dropped `t`, `dm`, `df`, `embed`,
+  `preview` and `forcetheme` for anyone sent to the login page, and a link shared
+  to one page of a book came back pointing at its start. Scope it to
+  `if ($iframe)`. The non-embedded path then matches what shipped before the embed
+  work: `require_login()`, then one `set_url()` further down. `redirect()` never
+  reads `$PAGE->url` — it only sets context, pagelayout and title — so the
+  capability redirect above that call is safe with no URL set.
+- **Only three of the nine `referrerpolicy` values withhold the path.** The list in
+  `admin/settings/security.php` is identical on 4.5 and 5.2; `no-referrer`,
+  `origin` and `strict-origin` are the three, and the other six — `default`,
+  `unsafe-url`, `no-referrer-when-downgrade`, `same-origin`,
+  `origin-when-cross-origin` and `strict-origin-when-cross-origin` — all send the
+  whole URL to a **same-origin** subresource, which every asset on this page is.
+  So a guard that only fires when the setting is unset looks configured and
+  withholds nothing. Raise it from an allowlist. Defence in depth rather than a
+  live leak: on most paths the key is spent before anything renders, and the
+  exceptions are a session presenting somebody else's key and a refusal raised
+  before the key is validated at all (plain http, web services off).
 
 ## Testing notes
 
@@ -223,13 +264,45 @@ load at all** — see the dependency gotcha below.
   stores an empty endscreen while reporting success; and a draft area belongs
   to a user, so the generator borrows the admin account when nothing is logged
   in, which is the normal state before a test's first `setUser()`.
-- **Behat covers the routes, and only the routes.** `tests/behat/routes.feature`
+- **Behat covers the routes, and only the routes** — with two deliberate
+  exceptions, both properties no unit test can reach. `tests/behat/routes.feature`
   opens each of the five pages and asserts an element unique to that page —
   never the activity name, which the breadcrumb renders on all of them and
   which would therefore pass on a page whose body died. Interactions are
   declared with `the following "mod_flexbook > interactions" exist`, keyed by
   activity name; `tests/behat/behat_mod_flexbook.php` resolves the page URLs, so
-  `embed.php` is reachable from a feature file that cannot know an item id.
+  `embed.php` is reachable from a feature file that cannot know an item id. The
+  exceptions are a refused embed key falling through to the login page, and a
+  visitor followed through that redirect to prove the return URL kept its display
+  options — the latter via the `View with options` page type and core's
+  `the url should match` step, whose captured pattern **includes the quotes**, so
+  the quote character is the preg delimiter and `/` inside needs no escaping.
+- **Four ways an embed test passed against the very mutation it was written for.**
+  All four were only found by reverting the guard and watching the suite stay
+  green, and all four read like correct tests:
+  - **Minting the key for the session holder.** Redeeming and discarding then
+    produce the same two observations — that user logged in, that key gone — so
+    the test cannot fail. Mint for **someone else**; the mutation it then catches
+    is session takeover.
+  - **Testing the guest clause with a learner's key.** `delete_user_key()` deletes
+    by script and userid, so a learner's key survives a guest discard whether the
+    clause is there or not. Mint the key **as the guest**.
+  - **Leaving the silence of the refusal path to the runner.** Only the 4.05 leg
+    fails an unexpected `debugging()` on its own. `advanced_testcase` reports one
+    as `E_USER_NOTICE` (`lib/phpunit/classes/advanced_testcase.php:88`, same on
+    both branches); 4.5's `phpunit.xml.dist` carries PHPUnit 9's
+    `convertNoticesToExceptions="true"`, while 5.1 and 5.2 replaced that with
+    `failOnDeprecation` and `failOnWarning` and **no** `failOnNotice`. So a
+    diagnostic added here later ships green on three legs of four and then fails
+    every reload of an embedded page. `assertDebuggingNotCalled()` closes it.
+  - **Pinning a source ordering from one side.** `view.php` sets its page URL a
+    second time further down, so a `strpos` bounded only from below still matched
+    that later call once the embedded one was deleted — the check passed while the
+    key went back into `wantsurl`. Bound both sides.
+  Separately: a helper being correct is not the helper being **called**. Deleting
+  `discard_embed_key()` from `handle_embed_request()` passed every other test in
+  the file, because the test that covers spending calls the helper directly. One
+  test asserts the wiring through the handler.
 - **Lock-refusal tests** point `$CFG->lock_factory` at
   `tests/fixtures/unavailable_lock_factory.php`. Keep its `supports_recursion()`
   and `extend_lock()` methods: `core\lock\lock_factory` declares them on 4.01
@@ -247,10 +320,6 @@ Recorded so nobody rediscovers them; none are fixed yet.
 
 - Rotating mobile tokens issued before 1.2.3 is an operator action nothing in
   the plugin performs. The embed key changed things prospectively only.
-- `mod_interactivevideo`'s own `mobile_module_view()` authorises nothing — no
-  login, no capability — even though it already has the embed key. That is the
-  half this plugin fixed and that one has not. Different repo, so it needs its
-  own branch, test and version bump.
 - `lang/km` is 34 keys behind `lang/en` — 213 keys against 247, counted
   2026-08-15. Recount before quoting it; the gap grows with every English
   string added. Deliberately left alone: nobody here reads Khmer, so a machine
