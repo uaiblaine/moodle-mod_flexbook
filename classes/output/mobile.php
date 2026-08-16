@@ -153,8 +153,20 @@ class mobile {
      * Consume an embed key that arrived on a request which already carries a session.
      *
      * Core's autologin.php burns the key before it considers whether a session exists, and so must
-     * this. If the app's web view authenticated on its own, the key would otherwise sit unspent in
-     * the access log for the rest of its minute, replayable by anyone able to read that log.
+     * this. The app's own auto-login runs on the first activity opened in each six-minute window, so
+     * a request that already holds a session is routine rather than theoretical; without this the
+     * key it also carried would sit unspent in the access log for the rest of its minute, replayable
+     * by anyone able to read that log.
+     *
+     * What it spends is the session user's key, not the row named by $key -- the app's web view
+     * carries its own session alongside its own key, so those are the same row, and keying on the
+     * session means this can never be pointed at somebody else's. Core is looser here: autologin.php
+     * deletes by a userid taken straight from the request, before validating anything.
+     *
+     * The guest account is skipped because it is shared site-wide: spending "the guest's key" would
+     * revoke it for every concurrent guest. Nothing in view.php reaches that clause any more, since
+     * a guest now takes the redemption branch in handle_embed_request(), so only its own test says
+     * whether it is load-bearing.
      *
      * @param string $key The key from the request; an empty string when none was sent.
      * @return void
@@ -167,5 +179,54 @@ class mobile {
         }
 
         delete_user_key(self::EMBED_KEY_SCRIPT, $USER->id);
+    }
+
+    /**
+     * Settle an embedded request: open a session from its key, or spend the key, and never throw.
+     *
+     * This lives here rather than inline in view.php so that it can be tested. A page script cannot
+     * be invoked from a unit test, and the Behat suite can only reach the branch a browser can reach
+     * -- an anonymous request carrying a key it will refuse. The two branches that decide who the
+     * page answers as are unreachable from a feature file, because minting a key needs a session and
+     * the key lasts a minute.
+     *
+     * A key the server will not redeem is not a reason to answer a learner with an exception page.
+     * The app caches the HTML a key was minted into and reloads it, so the second visit presents a
+     * key the first visit already spent -- which is the key working as designed, since it is single
+     * use. Every other refusal arrives here too: expired, another address, an administrator, plain
+     * http, web services switched off. For a learner the answer is the same in all of them, which is
+     * to fall through to the caller's require_login(): a web view holding a session renders the
+     * page, and one without gets the login page, which a learner can act on.
+     *
+     * The refusal is deliberately silent rather than reported through debugging(). That call means
+     * "a developer made a mistake", and both PHPUnit and Behat fail a test that triggers one, so a
+     * spent key on a second visit -- ordinary operation -- would turn every such visit into a failed
+     * test. The refusals worth shouting about are configuration, and an administrator sees those on
+     * the site itself rather than through a learner's page load.
+     *
+     * A guest session does not count as a session, which is core's own reading: autologin.php takes
+     * its already-logged-in branch on "isloggedin() and !isguestuser()" and lets a guest fall
+     * through to redemption. That matters here because the fall-through above reaches require_login()
+     * with autologinguest on, so a site that offers the guest login button -- on by default -- can
+     * answer a refused key with a guest cookie. Treating that cookie as a session would then block
+     * the learner's next key from opening their real one, while leaving it unspent, which is the
+     * exact state the discard exists to prevent.
+     *
+     * @param string $key The key from the request; an empty string when none was sent.
+     * @param int $cmid The course module being viewed.
+     * @return void
+     */
+    public static function handle_embed_request($key, $cmid) {
+        if ((!isloggedin() || isguestuser()) && $key !== '') {
+            try {
+                self::login_with_embed_key($key, $cmid);
+            } catch (\moodle_exception $e) {
+                unset($e);
+            }
+            return;
+        }
+
+        // Spend it anyway. An unspent key stays replayable from the access log for its full minute.
+        self::discard_embed_key($key);
     }
 }

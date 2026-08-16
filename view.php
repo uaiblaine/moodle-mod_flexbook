@@ -47,49 +47,35 @@ if ($id) {
 $getcompletion = true;
 $modulecontext = context_module::instance($cm->id);
 
-/*
- * Settled before require_login() so that a redirect to the login page stores this page's own URL in
- * $SESSION->wantsurl rather than the whole incoming query string. The page sets its url again below
- * with the display options; this early call exists only to keep the credential out of the session.
- */
-$PAGE->set_url('/mod/flexbook/view.php', ['id' => $cm->id]);
-
 if ($iframe) {
+    /*
+     * Settled before require_login() so that, if it redirects to the login page, $SESSION->wantsurl
+     * holds this page rather than the whole incoming query string: qualified_me() answers from
+     * $PAGE->url once one is set, and this is the one request that can carry a credential. Scoped to
+     * the embedded request on purpose -- doing it unconditionally would truncate the return URL of
+     * every ordinary visitor, dropping t, dm, df, embed, preview and forcetheme, which the page
+     * reads further down, so a link shared to one page of a book came back pointing at its start.
+     * The parameters that shape an embedded render are carried across; the key is what gets left
+     * behind. The page sets its url again below, after the display options.
+     */
+    $embedurl = new moodle_url('/mod/flexbook/view.php', ['id' => $cm->id, 'iframe' => 1]);
+    if (optional_param('mobileapp', 0, PARAM_INT)) {
+        $embedurl->param('mobileapp', 1);
+    }
+    $PAGE->set_url($embedurl);
+
     /*
      * optional_param, not required_param: the app serves cached template HTML, so for a while after
      * an upgrade the web view still requests this page with no key at all. Falling through to
      * require_login() below sends those to the login page, which is recoverable; a missingparam
      * exception is not.
+     *
+     * Everything the key decides lives in the helper so that it can be tested; what happens here is
+     * only that it is settled, and settled before require_login(), which is what the helper's
+     * refusals fall through to.
      */
     $embedkey = optional_param('key', '', PARAM_ALPHANUMEXT);
-    if (!isloggedin() && $embedkey !== '') {
-        try {
-            \mod_flexbook\output\mobile::login_with_embed_key($embedkey, $cm->id);
-        } catch (moodle_exception $e) {
-            /*
-             * A key that will not redeem is not a reason to answer a learner with an exception
-             * page. The app caches the HTML a key was minted into and reloads it, so the second
-             * visit presents a key the first visit already spent -- by design, since the key is
-             * single use. Falling through to require_login() does the right thing in both places
-             * it can land: a web view holding a session renders the page, and one without gets the
-             * login page, which a learner can act on.
-             *
-             * Every other refusal arrives here too -- expired, wrong address, an administrator,
-             * plain http, web services switched off -- and for a learner the answer is the same in
-             * all of them.
-             *
-             * Deliberately silent rather than debugging(). That call means "a developer made a
-             * mistake", and both PHPUnit and Behat fail a test that triggers one; a spent key on a
-             * second visit is ordinary operation and would turn every such visit into a failed
-             * test. The refusals worth shouting about are configuration, and an admin sees those
-             * on the site itself rather than through a learner's page load.
-             */
-            unset($e);
-        }
-    } else {
-        // Spend it anyway. An unspent key stays replayable from the access log for its full minute.
-        \mod_flexbook\output\mobile::discard_embed_key($embedkey);
-    }
+    \mod_flexbook\output\mobile::handle_embed_request($embedkey, $cm->id);
 }
 
 require_login($course, true, $cm);
@@ -147,8 +133,19 @@ if ($iframe) {
      * This is the one request that can carry a credential in its query string, and Moodle sends no
      * Referrer-Policy by default, so every subresource the page loads would put that query string in
      * a Referer header. Set before any output; core reads it in send_headers().
+     *
+     * An allowlist rather than a test for "unset", because most of the values core offers still send
+     * the whole URL to a same-origin subresource -- which every asset on this page is. Of the nine
+     * in admin/settings/security.php only these three withhold the path; the other six,
+     * strict-origin-when-cross-origin among them, would look configured and leak anyway. Raising the
+     * policy is per-request and only ever upward, so an admin's choice stands everywhere except on
+     * the one page that can carry a credential.
+     *
+     * Defence in depth: on most paths the key is already spent by the time anything renders. The
+     * ones where it is not are a session presenting a key that belongs to somebody else, and a
+     * refusal that happens before the key is validated at all -- plain http, or web services off.
      */
-    if (empty($CFG->referrerpolicy) || $CFG->referrerpolicy === 'default') {
+    if (!in_array($CFG->referrerpolicy ?? '', ['no-referrer', 'origin', 'strict-origin'], true)) {
         $CFG->referrerpolicy = 'strict-origin';
     }
 }

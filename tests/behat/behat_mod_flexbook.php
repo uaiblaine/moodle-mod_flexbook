@@ -35,6 +35,7 @@ class behat_mod_flexbook extends behat_base {
      * Recognised page types are:
      * | pagetype | identifier meaning | description                                      |
      * | View     | Activity name      | The player (view.php)                            |
+     * | View with options | Activity name | The player, reached the way a shared link does |
      * | Report   | Activity name      | The completion report (report.php)               |
      * | Index    | Course shortname   | The activity list for a course (index.php)       |
      * | Manage   | Course shortname   | The course-level defaults page (manage.php)      |
@@ -53,6 +54,20 @@ class behat_mod_flexbook extends behat_base {
             case 'view':
                 return new moodle_url('/mod/flexbook/view.php', [
                     'id' => $this->get_cm_by_activity_name('flexbook', $identifier)->id,
+                ]);
+
+            case 'view with options':
+                /*
+                 * The player as a shared link reaches it: the moment to open at, plus the display
+                 * options the page reads further down. A scenario uses this to follow a visitor
+                 * through the login redirect, where $SESSION->wantsurl has to carry the whole query
+                 * string back. Anything set here has to be a parameter view.php actually reads,
+                 * since what is being tested is that none of them are dropped.
+                 */
+                return new moodle_url('/mod/flexbook/view.php', [
+                    'id' => $this->get_cm_by_activity_name('flexbook', $identifier)->id,
+                    't' => 42,
+                    'dm' => 1,
                 ]);
 
             case 'report':
