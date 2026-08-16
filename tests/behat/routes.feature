@@ -70,6 +70,20 @@ Feature: Every Flexbook page renders
     Then I should not see "Invalid key"
     And I should see "Log in"
 
+  Scenario: A shared link survives the login redirect with its display options intact
+    # Not a route test. view.php settles its own page URL before require_login() so that an embed
+    # key never reaches $SESSION->wantsurl, and qualified_me() answers from $PAGE->url once one is
+    # set -- so doing that unconditionally silently truncated the return URL of every logged-out
+    # visitor, and a link shared to one page of a book came back pointing at its start. The login
+    # page reached below is the control: without it this would pass on a visit that was never
+    # redirected at all.
+    Given I am on the "Test flexbook" "mod_flexbook > View with options" page
+    And I should see "Log in"
+    When I set the field "Username" to "student1"
+    And I set the field "Password" to "student1"
+    And I press "Log in"
+    Then the url should match "/mod/flexbook/view\.php\?.*t=42.*dm=1"
+
   Scenario: An interaction renders on its own
     Given I am on the "Test flexbook > First page" "mod_flexbook > Embed" page logged in as "student1"
     Then "#fb-embed-fullscreen" "css_element" should exist

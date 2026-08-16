@@ -41,6 +41,29 @@ All notable changes to this project will be documented in this file.
   prospective. Purging the mobile service's rows from `{external_tokens}` is what retires
   credentials issued before it; that forces users to sign in to the app again.
 
+- **A guest session no longer stands between a learner and their own.** An embedded request now
+  reads the shared visitor account the way core's auto-login does — `admin/tool/mobile/autologin.php`
+  takes its already-logged-in branch on `isloggedin() and !isguestuser()` — so a web view that has
+  picked up a guest cookie still trades its key for the learner's real session, rather than leaving
+  them reading an activity they are enrolled in as a visitor while their key goes neither redeemed
+  nor spent. This is reachable on a site with default settings.
+
+  Two supporting changes, both to guards this release introduced:
+  - **A link into the player keeps its display options across the login redirect.** `view.php`
+    settles its own page URL before `require_login()` so that an embed key can never reach
+    `$SESSION->wantsurl`, and `qualified_me()` answers from `$PAGE->url` as soon as one is set — so
+    doing it for every request also truncated the return URL of every logged-out visitor, and a link
+    shared to one page of a book came back pointing at its start. That guard is now scoped to the
+    embedded request, which is the only one that can carry a credential.
+  - **`Referrer-Policy` on the embedded request is raised from an allowlist.** Only three of the nine
+    values `admin/settings/security.php` offers withhold the path from a same-origin subresource,
+    which every asset on this page is, so a site configured with one of the other six kept a guard
+    that looked configured. An administrator's choice still stands on every other page.
+
+  The logic an embedded request runs before `require_login()` now lives in
+  `\mod_flexbook\output\mobile::handle_embed_request()`, where unit tests can reach the branches a
+  browser cannot: a key presented alongside somebody else's session, and one presented under guest.
+
 ### Added
 
 - **A Brazilian Portuguese language pack.** `lang/pt_br` carries all 247 keys of `lang/en`, in the

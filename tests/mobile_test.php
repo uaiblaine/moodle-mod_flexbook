@@ -114,7 +114,12 @@ final class mobile_test extends \advanced_testcase {
         $CFG->enablewebservices = 1;
         $CFG->enablemobilewebservice = 1;
 
-        // Admin holds moodle/webservice:createmobiletoken, which minting the token requires.
+        /*
+         * Any user the activity is visible to reaches the template; create_embed_key() calls
+         * create_user_key() and requires no capability of its own. An administrator is the shortest
+         * way to hold mod/flexbook:view without enrolling anyone -- and the key minted for one is a
+         * key login_with_embed_key() will refuse, which is deliberate and covered in embed_key_test.
+         */
         $this->setAdminUser();
 
         $result = mobile::mobile_module_view(['cmid' => $this->flexbook->cmid, 'applang' => 'en']);
