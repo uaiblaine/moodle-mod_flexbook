@@ -19,10 +19,10 @@ namespace mod_flexbook\tests\fixtures;
 /**
  * Build real Flexbook activities and interactions for the tests.
  *
- * There is no mod_flexbook test generator, so create_module() cannot be used:
- * get_plugin_generator() throws because tests/generator/lib.php does not exist. This mirrors what
- * testing_module_generator does — precreate the course module, insert the instance, point the
- * course module at it — without needing the mod_form/add_instance path.
+ * This mirrors what testing_module_generator does — precreate the course module, insert the
+ * instance, point the course module at it — without the mod_form/add_instance path.
+ * tests/generator/lib.php exists now and goes the whole way through add_moduleinfo(); this trait
+ * stays for the tests that only need a cheap row to point at (see the generator's own docblock).
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
@@ -34,16 +34,17 @@ trait flexbook_fixture {
      *
      * @param array $overrides Field values to override on the {flexbook} record.
      * @param \stdClass|null $course Course to add the activity to. A new one is created when null.
+     * @param array $cmoverrides Field values to override on the {course_modules} record, e.g. completion tracking.
      * @return \stdClass The instance record, plus cmid, courseid and contextid.
      */
-    protected function create_flexbook(array $overrides = [], ?\stdClass $course = null): \stdClass {
+    protected function create_flexbook(array $overrides = [], ?\stdClass $course = null, array $cmoverrides = []): \stdClass {
         global $CFG, $DB;
         require_once($CFG->dirroot . '/course/lib.php');
 
         $course = $course ?? $this->getDataGenerator()->create_course();
         $moduleid = $DB->get_field('modules', 'id', ['name' => 'flexbook'], MUST_EXIST);
 
-        $cmid = $DB->insert_record('course_modules', (object) [
+        $cmid = $DB->insert_record('course_modules', (object) array_merge([
             'course' => $course->id,
             'module' => $moduleid,
             'instance' => 0,
@@ -52,7 +53,7 @@ trait flexbook_fixture {
             'added' => time(),
             'visible' => 1,
             'completion' => 0,
-        ]);
+        ], $cmoverrides));
         course_add_cm_to_section($course->id, $cmid, 0, null, 'flexbook');
 
         $instance = (object) array_merge([

@@ -122,6 +122,24 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **The completion derivation now reads from the primary database.** Core re-derives activity
+  completion on save, on view, on grade change and on bulk recalculation, and the statements those
+  re-derivations run against `flexbook_completion` and `flexbook_items` are this plugin's own, in
+  `custom_completion::get_state()`. On a site with `$CFG->dboptions['readonly']` configured, a read
+  replica could answer with a copy predating the learner's last save, and core would record the
+  activity as incomplete for a learner who had just finished it. The whole derivation — content
+  type dispatch included, since `fbcompletion` classes read the tables directly — now runs through
+  `read_from_primary()`, inherited from `mod_interactivevideo`: Moodle 5.2 pins the tables through
+  the driver (re-armed before each decisive read, because a pin lasts only the configured replica
+  latency), earlier branches wrap the derivation in a transaction. Ports the sibling plugin's fix
+  of 2026-08-16; the dependency floor rises to the `mod_interactivevideo` release that ships the
+  helpers.
+
+- **Refusing an unused completion rule now raises the intended exception.** The `throw new
+  moodle_exception(...)` in `custom_completion` was unqualified in a namespaced file with no use
+  statement, so it resolved to `mod_flexbook\completion\moodle_exception` and reaching it was a
+  class-not-found PHP Error instead of the message it meant to carry.
+
 - **On a site older than the content-type setting, no interaction could resolve a handler.**
   `mod_flexbook/enablecontenttypes` was read and split by seven callers, and only the settings page
   fell back to the installed list when it was unset — so an unset setting meant "every type" on that
