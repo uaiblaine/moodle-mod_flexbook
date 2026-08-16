@@ -17,6 +17,7 @@
 namespace mod_flexbook\completion;
 
 use core_completion\activity_custom_completion;
+use mod_flexbook\util;
 
 /**
  * Class custom_completion
@@ -56,10 +57,50 @@ class custom_completion extends activity_custom_completion {
     /**
      * Fetches the completion state for a given completion rule.
      *
+     * The derivation itself lives in derive_state(). This wrapper directs every read the rule
+     * performs at the primary database: core calls this while re-deriving activity completion —
+     * on save, on view, on grade change, on a bulk recalculation — and the answer decides what
+     * core stores in course_modules_completion. On a site with a read replica, a copy that
+     * predates the learner's last save would revoke a completion they earned. Defending at the
+     * read covers every trigger at once, on every supported branch: 5.2 pins the tables through
+     * the driver, earlier branches wrap the derivation in a transaction. The wrap encloses the
+     * whole body on purpose — the content types dispatched from derive_state() read
+     * flexbook_items and flexbook_completion directly in their fbcompletion classes, and
+     * flexbook_log is named alongside because that delivered set is open-ended and the log is
+     * the third table a per-interaction rule would reach for. A 5.2 pin lasts only the
+     * configured replica latency, so derive_state() re-arms it before each decisive read; the
+     * transaction on earlier branches covers the body for its whole duration and needs no
+     * re-arming.
+     *
+     * The helpers are inherited from \interactivevideo_util, which is not autoloadable — but
+     * autoloading \mod_flexbook\util is what guarantees it is present: classes/util.php
+     * requires mod_interactivevideo's locallib.php before declaring the class.
+     *
      * @param string $rule The completion rule.
      * @return int The completion state.
      */
     public function get_state(string $rule): int {
+        return util::read_from_primary(
+            function () use ($rule) {
+                return $this->derive_state($rule);
+            },
+            'flexbook_completion',
+            'flexbook_items',
+            'flexbook_log'
+        );
+    }
+
+    /**
+     * Derive the state for one rule, reading whatever the rule needs.
+     *
+     * Only ever called through get_state(), which routes the reads made here — and by the
+     * content type classes this dispatches to — at the primary database.
+     *
+     * @param string $rule The completion rule.
+     * @return int The completion state.
+     * @throws \moodle_exception When the rule is not used by this activity.
+     */
+    private function derive_state(string $rule): int {
         global $DB;
 
         if (!$this->is_defined($rule)) {
@@ -67,7 +108,7 @@ class custom_completion extends activity_custom_completion {
         }
 
         if (!$this->is_available($rule)) {
-            throw new moodle_exception("Custom completion rule '$rule' is not used by this activity.");
+            throw new \moodle_exception("Custom completion rule '$rule' is not used by this activity.");
         }
 
         if ($rule === 'completionpercentage') {
@@ -89,6 +130,9 @@ class custom_completion extends activity_custom_completion {
                 return $item->id;
             }, $items);
 
+            /* A pin lasts only the configured replica latency, and the items query above can
+               outlive it on a loaded site; the transaction on pre-5.2 branches needs no re-arming. */
+            util::pin_tables_to_primary('flexbook_completion');
             $usercompletion = $DB->get_field(
                 'flexbook_completion',
                 'completeditems',
@@ -110,6 +154,9 @@ class custom_completion extends activity_custom_completion {
         } else if ($rule === 'reachend') {
             $userid = $this->userid;
             $cm = $this->cm;
+            /* Re-armed because is_defined() above walks the installed content types through
+               caches whose round-trip can outlive the pin window. */
+            util::pin_tables_to_primary('flexbook_completion');
             $usercompletion = $DB->get_field(
                 'flexbook_completion',
                 'timeended',
@@ -123,6 +170,8 @@ class custom_completion extends activity_custom_completion {
             }
             return COMPLETION_INCOMPLETE;
         } else {
+            // The content type classes read the items and completion tables directly; re-arm for them.
+            util::pin_tables_to_primary('flexbook_completion', 'flexbook_items', 'flexbook_log');
             foreach ($this->subplugins as $class) {
                 if ($class::get_state($rule, $this->cm, $this->userid)) {
                     return COMPLETION_COMPLETE;
