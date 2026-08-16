@@ -444,9 +444,15 @@ $datafortemplate = [
     "firstname" => $USER->firstname,
 ];
 
-// Get poster image.
+/* Get poster image. The value is a URL and nothing else — a pluginfile URL this plugin built in
+   flexbook_get_coursemodule_info() — but it reaches three sinks that are CSS contexts or attributes
+   (the start screen's background and data-poster, the chapter panel's background image), and
+   Mustache escaping does not close a CSS context: the HTML parser decodes the entity before the CSS
+   parser sees the value. Normalised once here so all three consumers get the same clean value, and
+   anything that is not a URL renders no poster rather than reaching an attribute. The same
+   declaration is in mod_interactivevideo's view.php, for the same reason. */
 if (!empty($cm->customdata['posterimage'])) {
-    $datafortemplate['posterimage'] = $cm->customdata['posterimage'];
+    $datafortemplate['posterimage'] = clean_param($cm->customdata['posterimage'], PARAM_URL);
 }
 
 // Items.

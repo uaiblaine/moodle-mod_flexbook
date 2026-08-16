@@ -6,6 +6,33 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- **The poster image is now treated as the URL it is, at all three places it is rendered.** It was
+  interpolated with a triple stash into two CSS contexts — the start screen's `background` and the
+  chapter panel's `background-image` — and into the start screen's `data-poster` attribute. The
+  three sinks now escape, and `view.php` normalises the value once with `PARAM_URL` before any of
+  them sees it. Both halves are needed and neither is sufficient: a `style` attribute is a CSS
+  context, where the HTML parser decodes the entity before the CSS parser reads the value, so the
+  server-side `PARAM_URL` is what actually closes those two; escaping is what holds the plain data
+  attribute.
+
+  This mirrors the fix already made in `mod_interactivevideo`, which this plugin is a fork of. Note
+  the sinks differ: that plugin has two and stores the value through a free-text form field, while
+  this one has three and builds the value itself in `flexbook_get_coursemodule_info()`, so porting
+  the fix file for file would have left the chapter panel open.
+
+  **No exploitable path was found in this plugin at the time of the fix**, and the change is
+  defence in depth rather than a repair. Here the value is only ever a `pluginfile` URL built from
+  a file in the `posterimage` area, and two independent layers already prevented a quote reaching
+  an attribute: `PARAM_FILE` strips `' " & < > / \ : |` from a stored filename, and
+  `moodle_url::out()` percent-encodes what survives. The guard is what keeps that true if the value
+  ever gains another writer — which is exactly how the sibling's field came to be attacker-supplied.
+
+  Measured before shipping, because the plausible regression was blanking working posters: a
+  `PARAM_URL` that rejected a legitimate value would be a louder failure than the one being fixed.
+  It returns every real poster URL byte-identical, spaces and non-ASCII filenames included, with
+  `slasharguments` both on and off, and returns empty for a CSS `url()` breakout, a quote-carrying
+  value and a `javascript:` scheme.
+
 - **The Moodle app embed now authenticates with a purpose-minted, one-time key.** The iframe URL
   used to carry a web service token. It now carries a `user_private_key` that expires in 60 seconds,
   is bound to the requesting address and to that one course module, and is deleted the moment it is
