@@ -30,7 +30,7 @@ use mod_flexbook\local\installed_contenttypes;
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\local\installed_contenttypes::get_enabled
+ * @covers     \mod_flexbook\local\installed_contenttypes
  */
 final class contenttypes_test extends \advanced_testcase {
     /**
@@ -114,6 +114,30 @@ final class contenttypes_test extends \advanced_testcase {
      *
      * @return void
      */
+    /**
+     * Listing the installed types makes no network request, whatever the state of the catalog cache.
+     *
+     * This list is built on every admin page. The paid flag used to come from
+     * mod_interactivevideo's remote catalog, fetched on a cold cache once per row, which on a server
+     * without internet access froze every admin page for one connect timeout per installed type.
+     * Every outbound URL is refused at Moodle's curl security helper here, which reports each
+     * attempt through debugging(), so a request would be counted rather than waited for.
+     *
+     * @return void
+     */
+    public function test_the_installed_list_makes_no_network_request(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $CFG->curlsecurityallowedport = '9';
+        \cache::make('mod_interactivevideo', 'iv_plugins_catalog')->purge();
+
+        $rows = installed_contenttypes::get_all();
+
+        $this->assertNotEmpty($rows, 'the control: something must have been listed');
+        $this->assertDebuggingNotCalled('the installed list must not fetch the remote catalog');
+    }
+
     public function test_handlers_resolve_when_the_setting_was_never_written(): void {
         $this->resetAfterTest();
         unset_config('enablecontenttypes', 'mod_flexbook');

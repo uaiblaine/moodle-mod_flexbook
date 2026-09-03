@@ -205,7 +205,11 @@ class installed_contenttypes {
      * @return array Array with paid and activated boolean flags.
      */
     private static function resolve_activation_fields(string $component): array {
-        if (!\mod_interactivevideo\local\plugins_catalog::is_paid_component($component)) {
+        /* The local paid lookup, never the remote catalog. This runs once per installed content type
+           while the admin settings tree is built, on every admin page; the catalog lookup fetched
+           GitHub on a cold cache, so a server without internet access paid one connect timeout per
+           row: measured at fourteen attempts and 140 seconds for one admin page. */
+        if (!\mod_interactivevideo\local\contenttype_activation::is_paid($component)) {
             return ['paid' => false, 'activated' => false];
         }
 
