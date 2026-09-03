@@ -26,12 +26,14 @@ defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'mod_flexbook';
 $plugin->release      = '1.2.3';
-$plugin->version      = 2026081600;
+$plugin->version      = 2026090300;
 $plugin->requires = 2024100700;
 $plugin->supported = [405, 502];
 $plugin->maturity = MATURITY_STABLE;
 $plugin->dependencies = [
     // The floor is the release that ships read_from_primary() and pin_tables_to_primary(),
     // which custom_completion inherits through \mod_flexbook\util.
-    'mod_interactivevideo' => 2026081114,
+    // Raised to 2.0.0 as merged into the fork: contenttype_activation::is_paid(), the paid lookup
+    // that never goes to the network, is what resolve_activation_fields() now calls.
+    'mod_interactivevideo' => 2026090300,
 ];
