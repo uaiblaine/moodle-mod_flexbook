@@ -124,6 +124,28 @@ load at all** — see the dependency gotcha below.
   `classes/courseformat/overview.php`'s 5.0 API. Upstream's `[400, 502]` is
   unreachable for this fork whatever `copy_item` looks like.
 
+- **The completion percentage has two sets, and they are not the same set.** The
+  NUMERATOR is every `hascompletion` interaction, so work a learner already did
+  still counts after its content type is deactivated. The DENOMINATOR is only the
+  subset whose type the site may use, because `view.php` serves
+  `get_usable_activitytypes()` and a deactivated interaction never renders —
+  counting it capped the achievable percentage below the threshold. Concretely:
+  an activity was uncompletable whenever the threshold exceeded the share of
+  interactions still usable, so at the common threshold of 100% a single
+  deactivated page was enough. Filtering BOTH sets is the obvious reading and is
+  wrong: it withdraws the learner's own completed work, so someone who had
+  finished on the strength of that content loses a completion already awarded.
+  The shape as written cannot lower anyone's percentage — the numerator is fixed
+  and the denominator can only shrink. With every type deactivated it falls back
+  to the full set rather than dividing by zero, which is exactly today's
+  behaviour. `util::get_completion_inputs()` returns both as `items` and
+  `reachable`; `items` must stay whole because it also feeds the XP total and the
+  save-path validation, and narrowing it would shrink a learner's stored XP the
+  moment a licence lapsed. The rule and the stored percentage are separate
+  implementations reading separate sources — the rule queries the table so its
+  reads stay inside the primary-database pin, the save path reads the items cache
+  — so `custom_completion_test` pins that they agree.
+
 - **Three getters name the content types, and which one a caller uses is a
   decision, not a detail.** `util::get_usable_activitytypes()` drops an
   unactivated type outright and is what `view.php` and `embed.php` serve
@@ -383,16 +405,6 @@ load at all** — see the dependency gotcha below.
 
 Recorded so nobody rediscovers them; none are fixed yet.
 
-- **Deactivating a content type makes an activity uncompletable, rather than
-  rebasing the denominator. Decide this before any production release.** Since
-  the 2026-09-05 sync, `view.php` serves learners `get_usable_activitytypes()`
-  and `amd/src/view.js` filters against it, so an interaction of a deactivated
-  type is unreachable. But `custom_completion::derive_state()` and
-  `util::get_completion_inputs()` count **every** `hascompletion` item with no
-  type filter, and `calculate_completion_percentage()` divides by that count. So
-  a lapsed licence — including one caused only by a dead cron, `CONFIRM_MAX_AGE`
-  2592000s and `GRACE_MAX` 1209600s — permanently blocks completion for every
-  learner in the activity. Five of this plugin's opted-in content types are paid.
 - **The activation enforcement cannot be exercised by hand on any fleet stack.**
   `contenttype_activation::is_usable()` short-circuits on
   `development_site::is_development_site()`, whose hosts include `localhost`, so

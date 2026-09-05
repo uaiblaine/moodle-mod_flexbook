@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.1] - 2026-09-05
+
+### Fixed
+
+- A deactivated content type no longer blocks completion. `view.php` serves learners
+  `get_usable_activitytypes()`, so an interaction of a deactivated type never renders, but the
+  completion rule still counted it — so the activity was uncompletable whenever the required
+  percentage exceeded the share of interactions still usable, which at the common threshold of 100%
+  meant a single deactivated page. The denominator is now the reachable subset.
+
+  The numerator is deliberately left whole. Filtering both sets is the obvious reading and would
+  withdraw the learner's own completed work: someone who had finished on the strength of content
+  that is later deactivated would lose a completion core had already awarded. As written the change
+  cannot lower anyone's percentage. With every type deactivated it falls back to the full set rather
+  than dividing by zero, leaving today's behaviour.
+
+  `util::get_completion_inputs()` gains a `reachable` key alongside `items`. `items` stays whole
+  because it also feeds the XP total and the save-path validation — narrowing it would shrink a
+  learner's stored XP the moment a licence lapsed.
+
 ## [1.3.0] - 2026-09-05
 
 Merges upstream `sokunthearithmakara/moodle-mod_flexbook` up to `d90cc48` (their 1.3).

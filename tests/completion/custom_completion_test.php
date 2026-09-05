@@ -214,4 +214,210 @@ final class custom_completion_test extends \advanced_testcase {
             'a decisive read in derive_state() lost its pin re-arm, or one was added without updating this count'
         );
     }
+
+    /**
+     * Take a content type out of use the way a lapsed licence does.
+     *
+     * Marking the component paid without activating it is what registering a purchase and never
+     * confirming it leaves behind. Note this only bites off a development site: is_usable() returns
+     * true unconditionally on one, and PHPUnit is the only environment here that is not one,
+     * because lib/phpunit/bootstrap.php sets wwwroot to www.example.com.
+     *
+     * @param string $component The content type component, e.g. ivplugin_richtext.
+     * @return void
+     */
+    private function deactivate_contenttype(string $component): void {
+        $known = \mod_interactivevideo\local\contenttype_activation::get_paid_components();
+        $known[] = $component;
+        set_config(
+            \mod_interactivevideo\local\contenttype_activation::CONFIG_PAIDCOMPONENTS,
+            implode(',', array_unique($known)),
+            'mod_interactivevideo'
+        );
+        $this->assertFalse(
+            \mod_interactivevideo\local\contenttype_activation::is_usable($component),
+            'Precondition: the content type must actually be unusable'
+        );
+    }
+
+    /**
+     * A deactivated content type leaves the denominator, so the activity stays completable.
+     *
+     * The defect this closes: view.php serves get_usable_activitytypes(), so the learner cannot
+     * open an interaction of a deactivated type at all, while the rule counted it. At a threshold
+     * of 100% a single deactivated page therefore capped the activity below its own bar for ever.
+     *
+     * @return void
+     */
+    public function test_a_deactivated_type_leaves_the_denominator(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $flexbook = $this->create_tracked_flexbook(['completionpercentage' => 100]);
+        $reachable = $this->create_item($flexbook, ['type' => 'richtext']);
+        $this->create_item($flexbook, ['type' => 'iframe']);
+        $user = $this->getDataGenerator()->create_user();
+        $cm = $this->cm_info($flexbook);
+        $completion = new custom_completion($cm, (int) $user->id);
+
+        $DB->insert_record('flexbook_completion', (object) [
+            'timecreated' => time(),
+            'userid' => $user->id,
+            'cmid' => $flexbook->cmid,
+            'completeditems' => json_encode([(int) $reachable->id]),
+        ]);
+
+        /* Control: with both types usable this is 1 of 2, which is short of 100%. Without it the
+           assertion below would also pass on a rule that simply always reports complete. */
+        $this->assertSame(
+            COMPLETION_INCOMPLETE,
+            $completion->get_state('completionpercentage'),
+            'Precondition: one of two reachable pages is not yet the whole activity'
+        );
+
+        $this->deactivate_contenttype('ivplugin_iframe');
+        \mod_flexbook\util::invalidate_items_cache($flexbook->cmid);
+
+        $this->assertSame(
+            COMPLETION_COMPLETE,
+            $completion->get_state('completionpercentage'),
+            'the only page the learner can still open is done, so the activity is complete'
+        );
+    }
+
+    /**
+     * Deactivating a type never revokes a completion already earned on it.
+     *
+     * This is the case that decides the shape of the fix rather than merely exercising it.
+     * Filtering the numerator as well as the denominator -- the obvious reading of "count only what
+     * the learner can reach" -- withdraws the learner's own completed work, and this learner, whose
+     * completions are entirely in the deactivated type, drops from 50% to 0% and loses a completion
+     * core had already awarded. Only the numerator staying whole keeps them complete.
+     *
+     * @return void
+     */
+    public function test_deactivating_a_type_never_revokes_a_completion(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $flexbook = $this->create_tracked_flexbook(['completionpercentage' => 50]);
+        $paid = $this->create_item($flexbook, ['type' => 'iframe']);
+        $this->create_item($flexbook, ['type' => 'richtext']);
+        $user = $this->getDataGenerator()->create_user();
+        $cm = $this->cm_info($flexbook);
+        $completion = new custom_completion($cm, (int) $user->id);
+
+        // One of two done is exactly the 50% threshold, and the one done is the paid type.
+        $DB->insert_record('flexbook_completion', (object) [
+            'timecreated' => time(),
+            'userid' => $user->id,
+            'cmid' => $flexbook->cmid,
+            'completeditems' => json_encode([(int) $paid->id]),
+        ]);
+        $this->assertSame(
+            COMPLETION_COMPLETE,
+            $completion->get_state('completionpercentage'),
+            'Precondition: this learner is complete before anything is deactivated'
+        );
+
+        $this->deactivate_contenttype('ivplugin_iframe');
+        \mod_flexbook\util::invalidate_items_cache($flexbook->cmid);
+
+        $this->assertSame(
+            COMPLETION_COMPLETE,
+            $completion->get_state('completionpercentage'),
+            'a completion already awarded must survive the deactivation of the content it was earned on'
+        );
+    }
+
+    /**
+     * With every type deactivated the rule falls back rather than dividing by zero.
+     *
+     * The fallback is deliberately today's behaviour: nothing is granted that was not already
+     * earned, and nothing is taken away.
+     *
+     * @return void
+     */
+    public function test_every_type_deactivated_falls_back_to_the_full_set(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $flexbook = $this->create_tracked_flexbook(['completionpercentage' => 50]);
+        $one = $this->create_item($flexbook, ['type' => 'iframe']);
+        $this->create_item($flexbook, ['type' => 'iframe']);
+        $user = $this->getDataGenerator()->create_user();
+        $cm = $this->cm_info($flexbook);
+        $completion = new custom_completion($cm, (int) $user->id);
+
+        $DB->insert_record('flexbook_completion', (object) [
+            'timecreated' => time(),
+            'userid' => $user->id,
+            'cmid' => $flexbook->cmid,
+            'completeditems' => json_encode([(int) $one->id]),
+        ]);
+
+        $this->deactivate_contenttype('ivplugin_iframe');
+        \mod_flexbook\util::invalidate_items_cache($flexbook->cmid);
+
+        // 1 of 2, as before: the fallback denominator is the full set, not zero and not one.
+        $this->assertSame(COMPLETION_COMPLETE, $completion->get_state('completionpercentage'));
+
+        $flexbook->completionpercentage = 100;
+        $DB->set_field('flexbook', 'completionpercentage', 100, ['id' => $flexbook->id]);
+        rebuild_course_cache($flexbook->courseid, true);
+        $completion = new custom_completion($this->cm_info($flexbook), (int) $user->id);
+        $this->assertSame(
+            COMPLETION_INCOMPLETE,
+            $completion->get_state('completionpercentage'),
+            'the fallback must not invent a completion: 1 of 2 is still not 100%'
+        );
+    }
+
+    /**
+     * The stored percentage uses the same denominator as the rule.
+     *
+     * They are separate implementations reading separate sources -- the rule queries the table so
+     * its reads stay inside the primary-database pin, while the save path reads the items cache --
+     * so nothing but a test keeps them in step. A stored percentage that contradicts the state core
+     * awarded is what this guards.
+     *
+     * @return void
+     */
+    public function test_the_stored_percentage_uses_the_same_denominator(): void {
+        $this->resetAfterTest();
+
+        $flexbook = $this->create_tracked_flexbook(['completionpercentage' => 100]);
+        $reachable = $this->create_item($flexbook, ['type' => 'richtext']);
+        $this->create_item($flexbook, ['type' => 'iframe']);
+
+        $inputs = \mod_flexbook\util::get_completion_inputs((int) $flexbook->cmid);
+        $this->assertCount(2, $inputs['items'], 'both pages are trackable');
+        $this->assertCount(2, $inputs['reachable'], 'Precondition: both are reachable to begin with');
+        $this->assertSame(
+            50,
+            \mod_flexbook\util::calculate_completion_percentage(
+                [(int) $reachable->id],
+                $inputs['items'],
+                0,
+                $inputs['reachable']
+            )
+        );
+
+        $this->deactivate_contenttype('ivplugin_iframe');
+        \mod_flexbook\util::invalidate_items_cache($flexbook->cmid);
+
+        $inputs = \mod_flexbook\util::get_completion_inputs((int) $flexbook->cmid);
+        $this->assertCount(2, $inputs['items'], 'the XP set must keep the deactivated page');
+        $this->assertCount(1, $inputs['reachable'], 'only the usable page is reachable');
+        $this->assertSame(
+            100,
+            \mod_flexbook\util::calculate_completion_percentage(
+                [(int) $reachable->id],
+                $inputs['items'],
+                0,
+                $inputs['reachable']
+            ),
+            'the stored percentage must agree with the rule, which reports complete here'
+        );
+    }
 }

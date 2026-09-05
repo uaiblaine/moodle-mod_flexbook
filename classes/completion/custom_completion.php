@@ -126,9 +126,25 @@ class custom_completion extends activity_custom_completion {
                 return COMPLETION_INCOMPLETE;
             }
 
-            $relevantitems = array_map(function ($item) {
-                return $item->id;
-            }, $items);
+            /* Two sets, on purpose. The NUMERATOR stays every trackable interaction, so work the
+               learner already did still counts after its content type is deactivated. The
+               DENOMINATOR is only what the learner can actually reach: view.php serves
+               get_usable_activitytypes(), so a deactivated interaction never renders, and counting
+               it would cap the achievable percentage below the threshold and lock the activity.
+
+               Filtering both would be the obvious reading and is the wrong one: it withdraws the
+               learner's completed work from the numerator as well, so someone who had finished on
+               the strength of that content loses a completion they had already been awarded. This
+               shape cannot lower anyone's percentage, because the numerator is unchanged and the
+               denominator can only shrink. */
+            $relevantitems = [];
+            $reachableitems = [];
+            foreach ($items as $item) {
+                $relevantitems[] = $item->id;
+                if (util::type_is_usable($item->type ?? '')) {
+                    $reachableitems[] = $item->id;
+                }
+            }
 
             /* A pin lasts only the configured replica latency, and the items query above can
                outlive it on a loaded site; the transaction on pre-5.2 branches needs no re-arming. */
@@ -145,7 +161,12 @@ class custom_completion extends activity_custom_completion {
             $usercompletion = array_intersect($usercompletion, $relevantitems);
             $usercompletioncount = count($usercompletion);
 
-            $percentage = ($usercompletioncount / count($relevantitems)) * 100;
+            /* Every type deactivated at once: fall back to the full set rather than divide by
+               zero. That leaves the activity exactly as it behaves today -- no completion is
+               granted that was not already earned, and none is taken away. */
+            $denominator = !empty($reachableitems) ? count($reachableitems) : count($relevantitems);
+
+            $percentage = min(100, ($usercompletioncount / $denominator) * 100);
 
             if ($percentage >= $completionpercentage) {
                 return COMPLETION_COMPLETE;
