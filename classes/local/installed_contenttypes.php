@@ -217,6 +217,8 @@ class installed_contenttypes {
 
         return [
             'paid' => true,
+            // Strict: whether the license server's answer is currently held. This is what the
+            // badge reports.
             'activated' => !empty($status['active']),
         ];
     }

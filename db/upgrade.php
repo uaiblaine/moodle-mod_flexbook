@@ -32,7 +32,7 @@
  * @return bool True if successful.
  */
 function xmldb_flexbook_upgrade($oldversion) {
-    global $DB;
+    global $DB, $OUTPUT;
     $dbman = $DB->get_manager();
 
     if ($oldversion < 2026042000) {
@@ -58,5 +58,59 @@ function xmldb_flexbook_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026062405, 'flexbook');
     }
 
+    if ($oldversion < 2026090201) {
+        // Scale was offered in modgrade but never created a grade item; normalise legacy values.
+        $DB->execute('UPDATE {flexbook} SET grade = 0 WHERE grade < 0');
+
+        upgrade_mod_savepoint(true, 2026090201, 'flexbook');
+    }
+
+    if ($oldversion < 2026090500) {
+        /* Re-run of the 2026090201 normalisation above. This fork's own releases numbered
+           2026081403..2026090300, all of which sit ABOVE that savepoint, so a site upgrading from
+           this fork's 1.2.3 skipped it entirely. The statement is idempotent, so a site that came
+           through upstream and already ran it is unaffected. */
+        $DB->execute('UPDATE {flexbook} SET grade = 0 WHERE grade < 0');
+
+        upgrade_mod_savepoint(true, 2026090500, 'flexbook');
+    }
+
+    // Enforcement is otherwise silent: an unactivated content type simply stops appearing.
+    // Say so while the administrator is looking at the upgrade output.
+    flexbook_report_unactivated_contenttypes($OUTPUT);
+
     return true;
+}
+
+/**
+ * Print a warning naming content types that are installed but cannot be used.
+ *
+ * Shared by install and upgrade. Prints nothing when every installed paid content type is
+ * activated, so it does not become noise on a healthy site.
+ *
+ * @param \renderer_base $output The page renderer.
+ * @return void
+ */
+function flexbook_report_unactivated_contenttypes($output) {
+    // Interactive video is a hard dependency, but the class can still be absent when the
+    // dependency has not been installed, e.g. a plugin-only CI install. Fail quietly there.
+    if (!class_exists('\mod_interactivevideo\local\activation_notice')) {
+        return;
+    }
+
+    $message = \mod_interactivevideo\local\activation_notice::message(
+        \mod_interactivevideo\local\activation_notice::MODULE_FLEXBOOK
+    );
+
+    if ($message === null) {
+        return;
+    }
+
+    echo $output->notification(
+        $message,
+        \core\output\notification::NOTIFY_WARNING,
+        false,
+        get_string('activationnoticetitle', 'mod_interactivevideo'),
+        'i/warning'
+    );
 }

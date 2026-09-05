@@ -166,7 +166,9 @@ if (optional_param('mobileapp', 0, PARAM_INT)) {
 
 $PAGE->add_body_class('path-mod-interactivevideo');
 
-$contentoptions = \mod_flexbook\util::get_all_activitytypes();
+// Learner facing: an unactivated content type is dropped outright, so it cannot resolve to a
+// renderer here. It is still counted by the completion rule -- see the note in CLAUDE.md.
+$contentoptions = \mod_flexbook\util::get_usable_activitytypes();
 // Keyed by the course module id, which is what flexbook_items.cmid holds and what every other
 // reader of this cache uses. Passing the instance id here served, and stored, another activity's
 // interactions whenever some course module id happened to equal this instance id.

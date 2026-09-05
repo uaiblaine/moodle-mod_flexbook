@@ -9,11 +9,13 @@ Built with similar concepts and architecture as the Interactive Video plugin, Fl
 
 - **Moodle 4.5 (LTS) to 5.2.** Declared in `version.php` as `$plugin->supported = [405, 502]`.
 - **PHP 8.1 or later**, which is the minimum for Moodle 4.5 anyway. The plugin will not load at all
-  on PHP 7.4: its `util` class extends `interactivevideo_util`, whose `copy_item()` declares a
-  `mixed` return type, and a Moodle site running PHP 7.4 fatals when the two signatures are compared.
-- **[mod_interactivevideo](https://github.com/uaiblaine/moodle-mod_interactivevideo) 2026080103 or
+  on PHP 7.4: its `util` class overrides `interactivevideo_util::copy_item()` with a `mixed` return
+  type, which PHP only reserves from 8.0 and otherwise reads as a class name.
+- **[mod_interactivevideo](https://github.com/uaiblaine/moodle-mod_interactivevideo) 2026090300 or
   later**, as a hard dependency — Flexbook's classes extend its `interactivevideo_util` and its
-  shared report helper. Moodle will refuse to install Flexbook until Interactive Video is present.
+  shared report helper, and the content-type activation enforcement calls into its
+  `contenttype_activation` and `activation_notice`. Moodle will refuse to install Flexbook until
+  Interactive Video is present.
 
 This repository is a fork of
 [sokunthearithmakara/moodle-mod_flexbook](https://github.com/sokunthearithmakara/moodle-mod_flexbook).

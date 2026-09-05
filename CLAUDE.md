@@ -103,13 +103,46 @@ load at all** — see the dependency gotcha below.
   autoloaded without it present. That is why every CI leg cross-installs it,
   and why a PHPUnit run that "passes" without it has run nothing.
 
-- **The PHP floor comes from that dependency, and is why `supported` starts at
-  405.** `interactivevideo_util::copy_item()` declares a `mixed` return type;
-  return types are covariant, so this plugin's override must repeat it. Before
-  PHP 8.0 `mixed` is not reserved, so inside `namespace mod_flexbook` it parses
-  as a class name and every class in the plugin becomes a fatal at autoload
-  (measured on `MOODLE_401_STABLE` with PHP 7.4). Any branch whose minimum PHP
-  is below 8.0 cannot be supported, whatever `version.php` claims.
+- **`copy_item()` keeps its `: mixed` return type deliberately, and the reason
+  changed with the 2026-09-05 upstream sync.** It used to be simple covariance:
+  the parent declared `: mixed`, so the override had to repeat it. Upstream then
+  dropped the declaration from both (their `d90cc48`), and this fork **declined**
+  that half of the commit. PHP permits a child to ADD a return type where the
+  parent declares none, but **not** to omit one where the parent declares
+  `mixed` — that is a fatal at class load. Measured both directions on PHP 8.3
+  (m405) and 8.4 (m502). So `: mixed` is the only spelling valid against both
+  parents, and the dependency pin cannot pick between them: the sibling's
+  `fdd84c1` (with `: mixed`) and `a9bd142` (without) **both** carry version
+  `2026090302`. Raising the floor is therefore not an alternative fix. Note the
+  cost is real but already paid — `mixed` is unreserved before PHP 8.0, so inside
+  `namespace mod_flexbook` it would parse as a class name and fatal every class
+  at autoload (measured on `MOODLE_401_STABLE` with PHP 7.4).
+
+- **The 405 floor does NOT rest on that, and never really did.** It comes from
+  the dependency's own `version.php` (`requires = 2024100700`,
+  `supported = [405, 502]`), from `db/hooks.php`'s 4.4+ hook classes, and from
+  `classes/courseformat/overview.php`'s 5.0 API. Upstream's `[400, 502]` is
+  unreachable for this fork whatever `copy_item` looks like.
+
+- **Three getters name the content types, and which one a caller uses is a
+  decision, not a detail.** `util::get_usable_activitytypes()` drops an
+  unactivated type outright and is what `view.php` and `embed.php` serve
+  learners. `get_all_activitytypes($fromview)` keeps it but flags it `inactive`
+  so a teacher still sees their content — `interactions.php`, `report.php`,
+  `manage.php` and `actions.php` use it on purpose, and switching them to the
+  usable list would delete those rows from the teacher's editor
+  (`amd/src/interactions.js` filters annotations against this list) and make the
+  `iv-type-inactive` styling dead code. `get_all_activitytypes_unfiltered()`
+  enforces nothing and exists for the parent's `get_component_for_type()` memo.
+  `lib.php`'s fragment callback uses `get_all_activitytypes(true)`, which already
+  excludes unusable types because the builder `continue`s them when `$fromview`.
+
+- **`util::enabled_types_config()` is an override the parent calls by name, and
+  it must route through `installed_contenttypes::get_enabled()`.** Upstream's
+  version reads `get_config()` raw, which loses the fallback and makes an unset
+  setting mean "no content types at all" instead of "every installed one" — the
+  exact defect this fork fixed. It has to keep returning a comma-separated
+  **string**, because the parent uses it as a memo key.
 
 - **Every writer of `flexbook_completion` holds the per-(course module, user)
   lock**, via `util::get_completion_lock()`. The exceptions are named in
@@ -350,6 +383,27 @@ load at all** — see the dependency gotcha below.
 
 Recorded so nobody rediscovers them; none are fixed yet.
 
+- **Deactivating a content type makes an activity uncompletable, rather than
+  rebasing the denominator. Decide this before any production release.** Since
+  the 2026-09-05 sync, `view.php` serves learners `get_usable_activitytypes()`
+  and `amd/src/view.js` filters against it, so an interaction of a deactivated
+  type is unreachable. But `custom_completion::derive_state()` and
+  `util::get_completion_inputs()` count **every** `hascompletion` item with no
+  type filter, and `calculate_completion_percentage()` divides by that count. So
+  a lapsed licence — including one caused only by a dead cron, `CONFIRM_MAX_AGE`
+  2592000s and `GRACE_MAX` 1209600s — permanently blocks completion for every
+  learner in the activity. Five of this plugin's opted-in content types are paid.
+- **The activation enforcement cannot be exercised by hand on any fleet stack.**
+  `contenttype_activation::is_usable()` short-circuits on
+  `development_site::is_development_site()`, whose hosts include `localhost`, so
+  every stack and the Behat site are development sites. PHPUnit is the exception,
+  because `lib/phpunit/bootstrap.php` sets `wwwroot` to `www.example.com`. Anyone
+  who "checks it in a browser" and sees paid types working has verified nothing.
+- `interactions.php`, `report.php`, `manage.php` and `actions.php` still hand out
+  the handler class of an inactive type, unlike `view.php` and `embed.php`. That
+  is deliberate (see the getter split above) and is not reachable through this
+  plugin's hardened fragment callback, but it is what the parent's
+  `get_usable_activitytypes()` docblock warns about.
 - Rotating mobile tokens issued before 1.2.3 is an operator action nothing in
   the plugin performs. The embed key changed things prospectively only.
 - `lang/km` is 34 keys behind `lang/en` — 213 keys against 247, counted

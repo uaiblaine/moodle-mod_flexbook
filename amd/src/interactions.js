@@ -376,6 +376,21 @@ const init = async(
             }
         });
 
+        // Interactions of a content type that is not activated stay listed, so a teacher can see
+        // their content is intact, but everything that edits them is switched off. The server
+        // refuses these writes as well; this only removes the affordance.
+        const inactiveTypes = (contentTypes || []).filter(x => x.inactive).map(x => x.name);
+        if (inactiveTypes.length > 0) {
+            const notice = await getString('contenttypenotusable', 'mod_interactivevideo');
+            inactiveTypes.forEach(function(type) {
+                const $rows = $annotationlist.find(`[data-type="${type}"]`);
+                $rows.addClass('iv-type-inactive');
+                // Inline editing is driven off data-editable, so dropping it disables it.
+                $rows.find('[data-editable]').removeAttr('data-editable');
+                $rows.find('.type-icon').attr('title', notice);
+            });
+        }
+
         let xp = annotations.filter(x => x.xp).map(x => Number(x.xp)).reduce((a, b) => a + b, 0);
         $("#xp span").text(xp);
         if (nopreview) {
@@ -763,6 +778,13 @@ const init = async(
         // Insert after remains available so the first page can be added when only a global exists.
         if ($(this).closest('tr.annotation').hasClass('global-interaction')) {
             $menu.find('.copy, .insertbefore, .dropdown-divider').remove();
+        }
+
+        // An interaction whose content type is not activated cannot be edited or cloned. The menu
+        // is cloned per click, so removing the entries here is what actually withdraws them --
+        // the row itself never contains them. The server refuses these writes as well.
+        if ($(this).closest('tr.annotation').hasClass('iv-type-inactive')) {
+            $menu.find('.copy, .edit').remove();
         }
 
         $menu.removeClass('d-none').addClass('show');
