@@ -897,4 +897,34 @@ final class progress_test extends \advanced_testcase {
         $this->expectException(\invalid_parameter_exception::class);
         util::quick_edit($item->id, 'nosuchcolumn', '1', $this->flexbook->contextid);
     }
+
+    /**
+     * view.php reads the interaction list by course module id, not by instance id.
+     *
+     * Pinned against the source because no runtime assertion can see it: the two ids differ only
+     * by coincidence, so a page keyed by the wrong one still renders, and the whole suite stayed
+     * green through the original defect. The upstream sync reintroduced `$cm->instance` on this
+     * exact line -- it is literally the other side of that merge conflict -- so the regression has
+     * now happened once for real.
+     *
+     * @return void
+     */
+    public function test_view_reads_the_interaction_list_by_course_module_id(): void {
+        global $CFG;
+
+        $view = file_get_contents($CFG->dirroot . '/mod/flexbook/view.php');
+        $this->assertNotFalse($view);
+
+        $this->assertStringContainsString(
+            'util::get_items($cm->id, $modulecontext->id)',
+            $view,
+            'view.php must key the interaction list by the course module id, which is what '
+                . 'flexbook_items.cmid holds and what get_cached_items() is keyed by'
+        );
+        $this->assertStringNotContainsString(
+            'util::get_items($cm->instance',
+            $view,
+            'the instance id addresses another activity whenever it collides with a course module id'
+        );
+    }
 }

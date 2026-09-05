@@ -1089,6 +1089,50 @@ function flexbook_update_event($moduleinstance) {
 }
 
 /**
+ * Remove Scale from the modgrade group; these modules only support None and Point.
+ *
+ * @param MoodleQuickForm $mform
+ * @return void
+ */
+function flexbook_remove_scale_grade_option(MoodleQuickForm $mform): void {
+    global $CFG;
+    require_once($CFG->dirroot . '/lib/form/modgrade.php');
+
+    $gradefieldname = \core_grades\component_gradeitems::get_field_name_for_itemnumber('mod_flexbook', 0, 'grade');
+    if (!$mform->elementExists($gradefieldname)) {
+        return;
+    }
+    $group = $mform->getElement($gradefieldname);
+    if (!$group instanceof MoodleQuickForm_modgrade) {
+        return;
+    }
+
+    $elements = $group->getElements();
+    $scaleindex = null;
+    foreach ($elements as $i => $element) {
+        $name = $element->getName();
+        if ($name === 'modgrade_scale') {
+            $scaleindex = $i;
+        } else if ($name === 'modgrade_type' && method_exists($element, 'removeOption')) {
+            $element->removeOption('scale');
+        }
+    }
+    if ($scaleindex !== null) {
+        $drop = [$scaleindex];
+        if (isset($elements[$scaleindex - 1]) && $elements[$scaleindex - 1]->getName() === 'scalelabel') {
+            $drop[] = $scaleindex - 1;
+        }
+        if (isset($elements[$scaleindex + 1]) && $elements[$scaleindex + 1]->getName() === 'scalespacer') {
+            $drop[] = $scaleindex + 1;
+        }
+        foreach ($drop as $i) {
+            unset($elements[$i]);
+        }
+        $group->setElements(array_values($elements));
+    }
+}
+
+/**
  * Form elements for appearance and behavior settings.
  *
  * @param \MoodleQuickForm $mform The form.
@@ -1501,6 +1545,14 @@ function flexbook_apply_grade_completion_form_defaults(array &$defaultvalues, ar
             $defaultvalues[$gradefieldname] = $grade;
         }
     }
+    /* Scale is no longer offered, and a scale was stored as a NEGATIVE grade. A course-level
+       default carrying one would otherwise reach a modgrade group that has no scale option left,
+       which selects nothing. Clamped here as well as in data_preprocessing(), because this helper
+       writes the field AFTER that clamp has run. */
+    if (isset($defaultvalues[$gradefieldname]) && (int) $defaultvalues[$gradefieldname] < 0) {
+        $defaultvalues[$gradefieldname] = 0;
+    }
+
     if (array_key_exists('gradepass', $options) && $options['gradepass'] !== '' && $options['gradepass'] !== null) {
         $defaultvalues[$gradepassfieldname] = $options['gradepass'];
     }

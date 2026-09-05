@@ -30,6 +30,29 @@ namespace mod_flexbook\tests\fixtures;
  */
 trait flexbook_fixture {
     /**
+     * Make every installed content type usable for the duration of the test.
+     *
+     * The fixtures write interactions of type 'richtext', and since the activation enforcement
+     * landed, util::require_usable_type() refuses any type the site's stored enablecontenttypes
+     * does not list. That is a real state and not a hypothetical one: the m502 stack stores a list
+     * without ivplugin_richtext, so without this the suite passes or fails according to whichever
+     * site it happens to run on -- green under `mdl ci`, where the computed default lists every
+     * installed type, and red on the stack. resetAfterTest() restores the stored value.
+     *
+     * A test that wants a type NOT to be usable sets the config itself afterwards; this only
+     * removes the ambient dependency.
+     *
+     * @return void
+     */
+    protected function enable_all_contenttypes(): void {
+        set_config(
+            'enablecontenttypes',
+            \mod_flexbook\local\installed_contenttypes::get_default_enabled(),
+            'mod_flexbook'
+        );
+    }
+
+    /**
      * Create a Flexbook activity with its course module.
      *
      * @param array $overrides Field values to override on the {flexbook} record.
@@ -40,6 +63,8 @@ trait flexbook_fixture {
     protected function create_flexbook(array $overrides = [], ?\stdClass $course = null, array $cmoverrides = []): \stdClass {
         global $CFG, $DB;
         require_once($CFG->dirroot . '/course/lib.php');
+
+        $this->enable_all_contenttypes();
 
         $course = $course ?? $this->getDataGenerator()->create_course();
         $moduleid = $DB->get_field('modules', 'id', ['name' => 'flexbook'], MUST_EXIST);

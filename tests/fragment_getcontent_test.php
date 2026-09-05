@@ -190,4 +190,85 @@ final class fragment_getcontent_test extends \advanced_testcase {
             $this->assertSame('invalidaccess', $e->errorcode);
         }
     }
+
+    /**
+     * A content type this site may not use cannot be driven through the fragment.
+     *
+     * The licence half of the allow list, ported from upstream's fragment_allowlist_test and
+     * rewritten against this callback: upstream reads the class out of the browser payload and so
+     * can assert on a made-up class name, while here the class comes from the row's own type, so
+     * the type has to be real and then taken out of use underneath it.
+     *
+     * The control matters. Asserting only that a deactivated type is refused would also pass if
+     * the class had never resolved at all -- which is the state every other test in this file is
+     * in, because the fixture type has no handler. So the same row is driven once while the type
+     * is usable, and that call must NOT produce the refusal shape.
+     *
+     * @return void
+     */
+    public function test_a_deactivated_content_type_is_refused(): void {
+        $this->setAdminUser();
+
+        /* The authoring list, not the $fromview one: build_activitytypes() unsets stringcomponent
+           when $fromview is true, and that is the component name the activation config is keyed by.
+           The names are the same in both lists, which is what the callback's class map is keyed on. */
+        $target = null;
+        foreach (\mod_flexbook\util::get_all_activitytypes() as $properties) {
+            $component = $properties['stringcomponent'] ?? '';
+            if ($component === '' || empty($properties['class']) || !class_exists($properties['class'])) {
+                continue;
+            }
+            if (!\mod_interactivevideo\local\contenttype_activation::is_usable($component)) {
+                continue;
+            }
+            $target = $properties;
+            break;
+        }
+        if ($target === null) {
+            $this->markTestSkipped('No usable flexbook content type with a loadable handler is installed here');
+        }
+
+        $item = $this->create_item($this->flexbook, [
+            'type' => $target['name'],
+            'content' => 'stored',
+            'contentid' => 43,
+        ]);
+        $args = ['id' => $item->id, 'contextid' => $this->flexbook->contextid];
+
+        /* Control: while the type is usable the class resolves, so the callback either returns the
+           handler's output or fails inside it. Either way it must not return the refusal shape --
+           if it does, the assertion below proves nothing. */
+        $refusal = null;
+        try {
+            $refusal = flexbook_output_fragment_getcontent($args);
+        } catch (\Throwable $e) {
+            $refusal = null;
+        }
+        if ($refusal !== null) {
+            $rebuilt = json_decode($refusal, true);
+            $this->assertFalse(
+                is_array($rebuilt) && ($rebuilt['id'] ?? null) == $item->id && !isset($rebuilt['html']),
+                'Precondition: a usable content type must not take the refusal path'
+            );
+        }
+
+        // Mark the component paid and leave it unactivated, as registering a purchase would.
+        $known = \mod_interactivevideo\local\contenttype_activation::get_paid_components();
+        $known[] = $target['stringcomponent'];
+        set_config(
+            \mod_interactivevideo\local\contenttype_activation::CONFIG_PAIDCOMPONENTS,
+            implode(',', array_unique($known)),
+            'mod_interactivevideo'
+        );
+        \mod_flexbook\util::invalidate_items_cache($this->flexbook->cmid);
+        $this->assertFalse(
+            \mod_interactivevideo\local\contenttype_activation::is_usable($target['stringcomponent']),
+            'Precondition: the content type must now be unusable'
+        );
+
+        $result = json_decode(flexbook_output_fragment_getcontent($args), true);
+        $this->assertIsArray($result, 'A refused fragment echoes its rebuilt arguments back');
+        $this->assertEquals($item->id, $result['id']);
+        $this->assertSame('flexbook', $result['plugin']);
+    }
 }

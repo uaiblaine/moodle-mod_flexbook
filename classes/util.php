@@ -436,6 +436,45 @@ class util extends \interactivevideo_util {
      * @return array[] The list of activity types.
      */
     public static function get_all_activitytypes($fromview = false) {
+        return self::build_activitytypes($fromview, true);
+    }
+
+    /**
+     * Which configuration names the enabled content types for this module.
+     *
+     * Routed through installed_contenttypes::get_enabled() rather than reading the setting
+     * directly. That helper is the one reader of `mod_flexbook/enablecontenttypes` and it carries
+     * the fallback: an unset or empty setting means every installed type, not none. The parent
+     * calls this method by name to key its own memos, so it has to keep returning a string.
+     *
+     * @return string
+     */
+    protected static function enabled_types_config() {
+        return implode(',', \mod_flexbook\local\installed_contenttypes::get_enabled());
+    }
+
+    /**
+     * The same list with activation NOT enforced.
+     *
+     * Overridden as well as get_all_activitytypes(), because the parent's version calls a private
+     * builder that resolves in the parent's scope and would therefore return interactive video's
+     * content types rather than this module's.
+     *
+     * @param bool $fromview Whether called from view.php.
+     * @return array[] The list of activity types.
+     */
+    public static function get_all_activitytypes_unfiltered($fromview = false) {
+        return self::build_activitytypes($fromview, false);
+    }
+
+    /**
+     * Build the activity type list.
+     *
+     * @param bool $fromview Whether called from view.php.
+     * @param bool $enforceactivation Whether unactivated paid content types are enforced.
+     * @return array[] The list of activity types.
+     */
+    private static function build_activitytypes($fromview, $enforceactivation) {
         $subplugins = \mod_flexbook\local\installed_contenttypes::get_enabled();
         // If fromview, make sure to include ivplugin_chapter.
         if ($fromview && !in_array('ivplugin_chapter', $subplugins)) {
@@ -497,6 +536,20 @@ class util extends \interactivevideo_util {
                 if (!isset($properties['preloadstrings'])) {
                     $properties['preloadstrings'] = true;
                 }
+
+                if (
+                    $enforceactivation
+                    && !\mod_interactivevideo\local\contenttype_activation::is_usable($subplugin['name'])
+                ) {
+                    if ($fromview) {
+                        // Learners must not be served pages of a type the site may not use.
+                        continue;
+                    }
+                    // Authoring side: kept so a teacher can still see the page exists, but locked.
+                    $properties['inactive'] = true;
+                    $properties['hideonchooser'] = true;
+                }
+
                 if ($fromview) { // Remove unneeded properties.
                     unset($properties['form']);
                     unset($properties['description']);
@@ -531,6 +584,13 @@ class util extends \interactivevideo_util {
     /**
      * Copy an interaction.
      *
+     * The `: mixed` return type is deliberate and must not be "modernised" away. Upstream dropped
+     * it from both this override and the parent in 2026090202, but PHP only permits a child to ADD
+     * a return type where the parent declares none -- never to omit one where the parent declares
+     * `mixed`, which is a fatal at class load. Both spellings of the parent ship under the same
+     * dependency version 2026090302, so the pin cannot select between them and `: mixed` is the
+     * only spelling valid against both. Measured on PHP 8.3 (m405) and 8.4 (m502).
+     *
      * @param int $id
      * @param int $contextid
      * @param float $timestamp
@@ -538,7 +598,9 @@ class util extends \interactivevideo_util {
      */
     public static function copy_item($id, $contextid, $timestamp = 0): mixed {
         global $DB;
-        $record = $DB->get_record('flexbook_items', ['id' => $id]);
+        $record = $DB->get_record('flexbook_items', ['id' => $id], '*', MUST_EXIST);
+        // Copying creates a new interaction, so the same activation rule applies.
+        self::require_usable_type($record->type);
         $record->title = $record->title . ' (' . get_string('copynoun', 'mod_interactivevideo') . ')';
         $oldid = (int) $record->id;
         $record->id = $DB->insert_record('flexbook_items', $record);
@@ -624,8 +686,27 @@ class util extends \interactivevideo_util {
             return [];
         }
         $PAGE->set_context(\context::instance_by_id($contextid));
+
+        /* The fallback source context is read before the filter below on purpose. Taking it from
+           the first SURVIVING item instead would let the set of content types this site happens to
+           have activated decide which context the remaining interactions copy their files from. */
         $first = (object) $items[0];
         $defaultoldcontext = !empty($first->contextid) ? (int) $first->contextid : $contextid;
+
+        // A pack can carry interactions of a content type this site may not use. Skip those
+        // rather than failing the whole import.
+        $skipped = [];
+        $items = array_values(array_filter($items, function ($item) use (&$skipped) {
+            $item = (object) $item;
+            if (self::type_is_usable($item->type ?? '')) {
+                return true;
+            }
+            $skipped[] = (int) ($item->id ?? 0);
+            return false;
+        }));
+        if (empty($items)) {
+            return [];
+        }
 
         $copied = [];
         $idmap = [];
@@ -657,11 +738,17 @@ class util extends \interactivevideo_util {
             $copied[] = $item;
         }
 
-        // Second pass: remap cross-interaction @@ANNOID# references.
-        if (count($idmap) > 1) {
+        /* Second pass: remap cross-interaction @@ANNOID# references. A reference to an interaction
+           the filter above dropped has no new id to point at, and remap_annotation_placeholders()
+           leaves an unmapped placeholder verbatim -- which would keep a SOURCE activity's row id,
+           and in this activity that number addresses an unrelated interaction. Mapping the skipped
+           ids to 0 makes those references resolve to nothing instead. Only $idmap is iterated:
+           the zeroes are targets, not rows. */
+        $remap = $idmap + array_fill_keys(array_filter($skipped), 0);
+        if (count($idmap) > 1 || count($remap) > count($idmap)) {
             foreach ($idmap as $newid) {
                 $record = $DB->get_record('flexbook_items', ['id' => $newid], '*', MUST_EXIST);
-                $record = self::remap_item_placeholders($record, $idmap);
+                $record = self::remap_item_placeholders($record, $remap);
                 $DB->update_record('flexbook_items', $record);
             }
         }
@@ -719,8 +806,14 @@ class util extends \interactivevideo_util {
         $copied = [];
         $idmap = [];
         $newids = [];
+        $skipped = [];
         foreach ($pack->items as $item) {
             $item = (object) $item;
+            // A pack can carry interactions of a content type this site may not use.
+            if (!self::type_is_usable($item->type ?? '')) {
+                $skipped[] = (int) ($item->id ?? 0);
+                continue;
+            }
             $packfiles = isset($item->files) && is_array($item->files) ? $item->files : [];
             unset($item->files);
             $oldid = (int) $item->id;
@@ -772,11 +865,12 @@ class util extends \interactivevideo_util {
             $copied[] = $item;
         }
 
-        // Remap cross-interaction @@ANNOID# references.
-        if (count($idmap) > 1) {
+        // Remap cross-interaction @@ANNOID# references; see import_items() for why 0 is used here.
+        $remap = $idmap + array_fill_keys(array_filter($skipped), 0);
+        if (count($idmap) > 1 || count($remap) > count($idmap)) {
             foreach ($idmap as $newid) {
                 $record = $DB->get_record('flexbook_items', ['id' => $newid], '*', MUST_EXIST);
-                $record = self::remap_item_placeholders($record, $idmap);
+                $record = self::remap_item_placeholders($record, $remap);
                 $DB->update_record('flexbook_items', $record);
             }
         }
@@ -1067,6 +1161,8 @@ class util extends \interactivevideo_util {
      */
     public static function create_instance($type, $data) {
         global $DB;
+        // The chooser hides unactivated content types, but the type arrives from the browser.
+        self::require_usable_type($type);
         $subplugins = self::get_all_activitytypes();
         $plugininfo = array_filter($subplugins, fn($p) => $p['name'] === $type);
         $plugininfo = reset($plugininfo);
@@ -1148,6 +1244,8 @@ class util extends \interactivevideo_util {
             );
         }
 
+        // Locked in the editor UI as well; this is what actually refuses the write.
+        self::require_usable_type($DB->get_field('flexbook_items', 'type', ['id' => $id], MUST_EXIST));
         if ($field == 'content') {
             require_once($CFG->libdir . '/filelib.php');
             $context = \context::instance_by_id($contextid);
