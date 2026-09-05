@@ -268,47 +268,85 @@ class util extends \interactivevideo_util {
      * hascompletion count. Keeping one implementation means the stored completionpercentage cannot
      * contradict the activity completion state core awards.
      *
+     * `items` is every trackable interaction and is what the XP total and the save-path validation
+     * are measured against, so a deactivated content type must NOT be dropped from it: the learner
+     * keeps the XP it earned, and a save naming one of its interactions is still recognised as
+     * addressing this activity. `reachable` is the subset the learner can actually open, and exists
+     * only to be the denominator of the percentage. Narrowing `items` instead would silently shrink
+     * a learner's stored XP the moment a licence lapsed.
+     *
      * @param int $cmid The course module id.
-     * @return array Keys: items (map of item id => configured xp) and threshold (required percent).
+     * @return array Keys: items (map of item id => configured xp), reachable (ids of those whose
+     *               content type this site may use) and threshold (required percent).
      */
     public static function get_completion_inputs($cmid) {
         global $DB;
         $map = [];
+        $reachable = [];
+        $usablebytype = [];
         foreach (self::get_cached_items($cmid) as $item) {
             $item = (array) $item;
             if ((int) ($item['hascompletion'] ?? 0) !== 1) {
                 continue;
             }
-            $map[(string) $item['id']] = (float) $item['xp'];
+            $id = (string) $item['id'];
+            $map[$id] = (float) $item['xp'];
+
+            // Memoised per type: this runs on the save path, once per trackable interaction.
+            $type = (string) ($item['type'] ?? '');
+            if (!array_key_exists($type, $usablebytype)) {
+                $usablebytype[$type] = self::type_is_usable($type);
+            }
+            if ($usablebytype[$type]) {
+                $reachable[] = $id;
+            }
         }
         $threshold = 0;
         $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, IGNORE_MISSING);
         if ($cm) {
             $threshold = (int) $DB->get_field('flexbook', 'completionpercentage', ['id' => $cm->instance]);
         }
-        return ['items' => $map, 'threshold' => $threshold];
+        return ['items' => $map, 'reachable' => $reachable, 'threshold' => $threshold];
     }
 
     /**
      * Calculate the completion percentage from the server-authoritative completed items.
      *
+     * The denominator is `reachable`, not `completionitems`, and the difference is the whole point:
+     * an interaction whose content type has been deactivated never renders for the learner, so
+     * counting it would cap the achievable percentage below the threshold. The numerator stays the
+     * full set, so work already done still counts. Must agree with
+     * \mod_flexbook\completion\custom_completion::derive_state(), which computes the same two sets
+     * from its own query -- if these drift, the stored percentage contradicts the completion state
+     * core awards.
+     *
      * @param array $completeditems The completed item ids.
      * @param array $completionitems Map of item id => xp, as returned by get_completion_inputs().
      * @param int $current The currently stored percentage, preserved when nothing can be computed.
+     * @param array|null $reachable Ids of the interactions the learner can open, from the same
+     *                              helper. Null keeps the whole set as the denominator.
      * @return int The completion percentage, 0-100.
      */
-    public static function calculate_completion_percentage($completeditems, $completionitems, $current = 0) {
+    public static function calculate_completion_percentage(
+        $completeditems,
+        $completionitems,
+        $current = 0,
+        $reachable = null
+    ) {
         $total = count($completionitems);
         if ($total === 0) {
             // No gradable interactions to measure against: keep whatever was stored rather than
             // inventing a value from client input.
             return (int) $current;
         }
+        /* Every type deactivated at once falls back to the full set rather than dividing by zero,
+           which leaves the activity behaving exactly as it does today. */
+        $denominator = !empty($reachable) ? count($reachable) : $total;
         $counted = array_intersect(array_map('strval', $completeditems), array_keys($completionitems));
         if (empty($counted)) {
             return 0;
         }
-        return min(100, (int) round(count($counted) / $total * 100));
+        return min(100, (int) round(count($counted) / $denominator * 100));
     }
 
     /**
@@ -1566,7 +1604,8 @@ class util extends \interactivevideo_util {
             $record->completionpercentage = self::calculate_completion_percentage(
                 $storeditems,
                 $completionitems,
-                $record->completionpercentage
+                $record->completionpercentage,
+                $completioninputs['reachable']
             );
 
             /* Derive completeness from the server state rather than the client's snapshot flag, and
