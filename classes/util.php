@@ -1687,10 +1687,14 @@ class util extends \interactivevideo_util {
         /* Update grade. The client's grade, grade item and course are never trusted: the grade item
            is resolved from the activity itself and the raw grade derived from the stored XP. */
         require_once($CFG->libdir . '/gradelib.php');
+        // Item number 0 is the activity's own grade item. Without it an activity
+        // with outcomes attached matches their grade items too, and fetch()
+        // throws on more than one match.
         $gradeitemrecord = \grade_item::fetch([
             'iteminstance' => $cm->instance,
             'itemtype' => 'mod',
             'itemmodule' => 'flexbook',
+            'itemnumber' => 0,
             'courseid' => $courseid,
         ]);
         if ($gradeitemrecord) {
@@ -2197,10 +2201,14 @@ class util extends \interactivevideo_util {
         if (!$cm) {
             return;
         }
+        // Item number 0 is the activity's own grade item. Without it an activity
+        // with outcomes attached matches their grade items too, and fetch()
+        // throws on more than one match.
         $gradeitem = \grade_item::fetch([
             'iteminstance' => $cm->instance,
             'itemtype' => 'mod',
             'itemmodule' => 'flexbook',
+            'itemnumber' => 0,
             'courseid' => $cm->course,
         ]);
         if (!$gradeitem) {
@@ -2367,10 +2375,14 @@ class util extends \interactivevideo_util {
         require_once($CFG->libdir . '/gradelib.php');
         $instanceid = $ownercm->instance;
         $grade = null;
+        // Item number 0 is the activity's own grade item. Without it an activity
+        // with outcomes attached matches their grade items too, and fetch()
+        // throws on more than one match.
         $gradeitem = \grade_item::fetch([
             'iteminstance' => $instanceid,
             'itemtype' => 'mod',
             'itemmodule' => 'flexbook',
+            'itemnumber' => 0,
             'courseid' => $courseid,
         ]);
         if ($gradeitem) {
