@@ -401,6 +401,74 @@ load at all** — see the dependency gotcha below.
   colliding number survived, and a test that a backup carried something must
   assert the activity itself arrived.
 
+## The 1.3.1 sync (2026-09-10)
+
+Upstream 1.3.1 is one fix (`1932ce5`, their PR #7): grade item lookups scoped to the activity's own
+item. An outcome ticked on the settings form makes core add a sibling `grade_items` row for the same
+instance — itemtype `mod`, same itemmodule and iteminstance, itemnumber 1000 and up
+(`edit_module_post_actions()` in `course/modlib.php`) — and `flexbook_supports()` does not answer
+`FEATURE_GRADE_OUTCOMES`, which `plugin_supports()` defaults to true, so every graded Flexbook offers
+outcomes. Two consequences: `grade_item::fetch()` throws `morethanonerecordinfetch` on the second
+candidate, and `flexbook_get_user_grades()`'s join returned a learner graded on the outcome twice
+under one `userid` key, so `flexbook_update_grades()` fed whichever row won back into the module
+grade — on PostgreSQL the outcome's row, whose `rawgrade` is null, so a regrade **wiped the activity
+grade** (measured pre-merge: the learner's 50 became null, with the duplicate-key `debugging()` as
+the only trace).
+
+`git merge upstream/master` conflicted only in `version.php`; `lib.php` and the override site in
+`classes/util.php` auto-merged. Done by hand, and worth checking again on the next sync:
+
+- **Upstream fixes one of the fork's three `grade_item::fetch()` sites.** Their `util.php` has one
+  lookup (the override); this fork has three, because `save_progress()` resolves the grade item
+  server-side (the client's grade item is not trusted) and the undo path
+  (`delete_completion_data()` → `push_grade_from_xp()`) rewrites the grade from the remaining XP.
+  The same `'itemnumber' => 0` was applied to both, with upstream's comment. `view.php:324` already
+  pinned it. Rule for the next sync: every `grade_item::fetch(` in this repo carries `itemnumber` —
+  `rg -n -A5 'grade_item::fetch\(' | rg -c itemnumber` must equal `rg -c 'grade_item::fetch\('`.
+- **`version.php`: upstream's number (`2026091000`, higher than ours), the fork's `requires`,
+  `supported` and dependency floor.** Upstream raised its floor on `mod_interactivevideo` to
+  `2026091000` (their 2.0.1, the sibling's copy of this fix); ours stays `2026090300`, because this
+  class overrides `save_progress()` and `override_completion_xp()` outright, calls nothing through
+  `parent::`, and never uses `grade_sync` — the three places the sibling's fix touched. Re-check
+  whenever an upstream fix lands in a parent method this class does not override. Release is
+  `1.3.1+`: the fork had already shipped its own `1.3.1` on 2026-09-05, so upstream's number alone
+  would name two different trees.
+- **`tests/outcome_grade_item_test.php`** pins all four paths (learner save, undo, override, regrade
+  through `flexbook_update_grades()`), each after proving the sibling row exists and the learner is
+  graded on the outcome. Against the pre-merge tree it was red at every site: three
+  `morethanonerecordinfetch` at `util.php` 1690 / 2200 / 2370 and the regrade asserting null against
+  50. Same shape as `mod_interactivevideo/tests/outcome_grade_item_test.php`; the activity comes from
+  the generator, not the fixture, because only `flexbook_add_instance()` creates the grade item. A
+  fifth, structural method scans every production PHP file for `grade_item::fetch(` and asserts each
+  call names `'itemnumber'` (the three `util.php` sites and `view.php` today) — the only guard that
+  reaches a page script, and the one that fails when a site is added without the pin. Its expected
+  list is the inventory: a moved or added site fails it until the list is updated.
+
+**Verified on the merged tree (2026-09-10/11).** `mdl ci moodle-mod_flexbook --matrix --behat`, the
+thirteen legs the MAH `ci.yml` declares (5.02 × PHP 8.3/8.4 × pgsql/mariadb; 5.01, 5.00 and 4.05 on
+pgsql, three PHP versions each): every gate green on every leg — phplint, phpcs, leftover, phpdoc,
+validate, savepoints, mustache, grunt, PHPUnit **123 tests / 450 assertions** (122 / 441 before the
+structural method was added; the new file accounts for 5 / 37 of them, and upstream's three commits
+touch no test) and Behat **8 scenarios**. Four
+legs of the first pass (501/8.3 and all three 500) died inside `moodle-plugin-ci install`, at
+`composer install` of Moodle's own dependencies, exit 100 mid-download, all four within the same few
+seconds, with the neighbouring legs on the same branches green — a network blip, not the plugin; each
+was re-run singly with the full step set and passed. Full suite on m502b: 122 / 441 green before the
+structural method, the test file 5 / 37 after. Mutation-checked by deleting the pin in
+`push_grade_from_xp()`: the undo scenario errored with `morethanonerecordinfetch` and the scan named
+`util.php:2207`, while the other three scenarios stayed green — so each scenario is specific to its
+site and the scan is the guard for sites no scenario reaches. Not done: a browser check of a Flexbook
+with a real outcome ticked; the tests are the whole evidence. No `amd/src` changed upstream, so no
+rebuild. GitHub Actions credit is still exhausted: the local run is the whole gate and every commit
+carries `[skip ci]`.
+
+**Stacks.** m502 was busy with another session's suite while this ran, so the pre/post-merge runs
+went to m502b, whose PHPUnit site had to be re-initialised three times in one evening — once for our
+own `version.php`, once because the sibling `mod_interactivevideo` bumped its version on the shared
+mount (any mounted plugin's bump stales a stack's test site). After the merge: `mdl upgrade` and
+`mdl phpunit-init` on m502 and m502b with `master` checked out; m405 and m501 were stopped and still
+owe both.
+
 ## Known gaps
 
 Recorded so nobody rediscovers them; none are fixed yet.

@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.1+] - 2026-09-10
+
+Merges upstream `sokunthearithmakara/moodle-mod_flexbook` up to `4b66d9d` (their 1.3.1, one fix).
+The `+` marks this tree as upstream's 1.3.1 plus this fork's changes; the fork's own 1.3.1 below
+predates upstream's release of that number. `$plugin->version` takes upstream's `2026091000`.
+
+### Fixed
+
+- Grade writes no longer fail once an outcome is attached to the activity. An outcome ticked on the
+  settings form makes core add a second `grade_items` row for the same instance (itemnumber 1000 and
+  up), and every lookup that omitted `itemnumber` then threw `morethanonerecordinfetch`: the learner's
+  save, the learner clearing an interaction, and the teacher's XP override. Upstream pins the override
+  lookup; the two write paths this fork added on top — the server-side grade in `save_progress()` and
+  the undo's `push_grade_from_xp()` — are pinned the same way here. `view.php` already was.
+- `flexbook_get_user_grades()` reads only the activity's own grade item. Its join matched every item
+  of the instance, so a learner also graded on the outcome came back twice under one `userid` key,
+  and whichever row won was fed back into the module grade by `flexbook_update_grades()` — on
+  PostgreSQL the outcome's row, whose raw grade is null, which wiped the learner's grade on regrade.
+  Upstream's fix, taken as is.
+- A regression test pins all four paths, each after proving the sibling grade item exists and the
+  learner is graded on it; against the previous tree it failed at every one of them.
+
+### Declined from upstream
+
+- `requires`/`supported` stay at `2024100700` / `[405, 502]`, as in 1.3.0.
+- The dependency floor on `mod_interactivevideo` stays at `2026090300`. Upstream raised it to
+  `2026091000` (their 2.0.1, the sibling's copy of this fix), but this plugin overrides
+  `save_progress()` and `override_completion_xp()` and never calls `grade_sync`, so it inherits no
+  grade lookup the sibling's fix changes.
+
 ## [1.3.1] - 2026-09-05
 
 ### Fixed
