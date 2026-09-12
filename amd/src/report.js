@@ -125,6 +125,11 @@ const init = async(config) => {
             require([contentType.fbamdmodule], (Module) => {
                 relContentTypeAmd[contentType.name] = new Module(itemsdata, contentType);
                 resolve();
+            }, (error) => {
+                // Without an errback the promise never settles: requirejs runs with waitSeconds 0.
+                window.console.error(error);
+                relContentTypeAmd[contentType.name] = null;
+                resolve();
             });
         });
     });
@@ -575,6 +580,8 @@ const init = async(config) => {
         }
         require([amdmodule], function(Module) {
             new Module(itemsdata, matchingContentTypes).init();
+        }, function(error) {
+            window.console.error(error);
         });
     });
 
@@ -679,6 +686,8 @@ const init = async(config) => {
                 require([amdmodule], function(Module) {
                     theAnnotation.completed = true;
                     new Module(itemsdata, matchingContentTypes).displayReportView(theAnnotation, tabledatajson, ReportBase, root);
+                }, function(error) {
+                    window.console.error(error);
                 });
             }
             $(this).find('.close-modal').focus();
@@ -705,7 +714,7 @@ const init = async(config) => {
                 Promise.resolve(new Module(itemsdata, matchingContentTypes).getCompletionData(theAnnotation, userid))
                 .then(resolve)
                 .catch(reject);
-            });
+            }, reject);
         });
     };
 

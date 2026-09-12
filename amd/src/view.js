@@ -256,18 +256,32 @@ const init = async config => {
         saveInteractionData();
     });
 
-    $startscreen.find('#start').focus();
-
     const toggleFullscreen = () => {
         const elem = document.getElementById('wrapper');
-        if (!document.fullscreenElement) {
-            elem.requestFullscreen().catch(err => {
+        if (document.fullscreenElement) {
+            if (document.exitFullscreen) {
+                document.exitFullscreen();
+            }
+            return;
+        }
+        /* Safari on iPhone implements the Fullscreen API on video elements only, so
+           requestFullscreen() is undefined on a div and calling it throws a TypeError.
+           Unguarded, that exception escapes into the #play handler and takes the whole
+           start sequence down with it. */
+        const request = elem.requestFullscreen
+            || elem.webkitRequestFullscreen
+            || elem.msRequestFullscreen;
+        if (!request) {
+            $('#fullscreen').addClass('d-none');
+            return;
+        }
+        const result = request.call(elem);
+        if (result && typeof result.catch === 'function') {
+            result.catch(err => {
                 window.console.error(
                     `Error attempting to enable full-screen mode: ${err.message} (${err.name})`
                 );
             });
-        } else {
-            document.exitFullscreen();
         }
     };
 
@@ -407,6 +421,13 @@ const init = async config => {
         $('#chaptertoggle, #chapter-container-left, #chapter-container-right').removeClass('d-none');
     }
 
+    /* The #play handler is bound at the far end of init(), behind the two awaited content-type
+       barriers below. The start screen is already painted by then, so until the handler exists
+       a tap on Resume lands on nothing and the button lies about being usable. Keep it disabled
+       until the page is wired; it is re-enabled at the end of init(). */
+    const $playbutton = $startscreen.find('#play');
+    $playbutton.prop('disabled', true);
+
     if (doptions.openchapterpanel == 1 && window.innerWidth >= 1200 && !$body.hasClass('embed-mode')) {
         $('#interactivevideo-container').addClass('chapter-open');
         $('#chaptertoggle .btn i').removeClass('bi-collection').addClass('bi-collection-fill');
@@ -422,7 +443,20 @@ const init = async config => {
                     return;
                 }
                 require([contentType.fbamdmodule], function(Type) {
-                    ctRenderer[contentType.name] = new Type(annotations, contentType);
+                    try {
+                        ctRenderer[contentType.name] = new Type(annotations, contentType);
+                    } catch (error) {
+                        window.console.error(error);
+                        ctRenderer[contentType.name] = null;
+                    }
+                    resolve();
+                }, function(error) {
+                    /* Moodle configures requirejs with waitSeconds: 0, which disables the load
+                       timeout, so a module that never arrives never fails either. Without this
+                       errback the promise never settles, init() stops here, and every handler
+                       below this point - the start button included - is never bound. */
+                    window.console.error(error);
+                    ctRenderer[contentType.name] = null;
                     resolve();
                 });
             });
@@ -445,7 +479,8 @@ const init = async config => {
     // Run the init function on the content types.
     await Promise.all(
         contentTypes.map(async contentType => {
-            if (!contentType.fbamdmodule) {
+            if (!contentType.fbamdmodule || !ctRenderer[contentType.name]) {
+                // A renderer whose module failed to load is already reported above.
                 return;
             }
             try {
@@ -1037,10 +1072,17 @@ const init = async config => {
         }, 1000);
     });
 
-    // Resume and start button.
-    $(document).on('click', '#play', async function(e) {
-        e.preventDefault();
-
+    /**
+     * Starts the item, or resumes it where the learner left off.
+     *
+     * Both the start button and the automatic resume below come through here. They are not the
+     * same event: only a real tap carries the user activation the Fullscreen API demands, so an
+     * automatic start must not ask for fullscreen at all rather than ask and be refused.
+     *
+     * @param {boolean} isgesture Whether this call comes from a real user gesture on the button.
+     * @returns {Promise<void>}
+     */
+    const startOrResume = async(isgesture) => {
         if (annotations.length === 0) {
             addToast(await getString('nointeractionsfound', 'mod_flexbook'), {
                 type: 'info',
@@ -1049,15 +1091,21 @@ const init = async config => {
             return;
         }
 
-        // Auto fullscreen on mobile.
+        // Auto fullscreen on mobile, and only when a real tap is paying for it.
         if (
-            /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+            isgesture &&
+            (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
                 navigator.userAgent
             ) ||
             $body.hasClass('mobileapp') ||
-            navigator.userAgent.includes('MoodleMobile')
+            navigator.userAgent.includes('MoodleMobile'))
         ) {
-            toggleFullscreen();
+            try {
+                toggleFullscreen();
+            } catch (error) {
+                // Going fullscreen is cosmetic and must never stop the item from opening.
+                window.console.warn(error);
+            }
         }
 
         const url = new URL(window.location);
@@ -1082,6 +1130,12 @@ const init = async config => {
         dispatchEvent('fb:started');
         state.ready = true;
         await navigateToAnnotation(annotation.id);
+    };
+
+    // Resume and start button.
+    $(document).on('click', '#play', async function(e) {
+        e.preventDefault();
+        await startOrResume(true);
     });
 
     // Restart button.
@@ -1363,12 +1417,20 @@ const init = async config => {
     })();
 
 
+    // Every handler is bound now, so the start button can be trusted to do something.
+    $playbutton.prop('disabled', false);
+    $playbutton.get(0)?.focus({preventScroll: true});
+
     // Automatically resume if 'aid' is in the URL.
     const url = new URL(window.location);
     const aid = url.searchParams.get('aid');
     if (aid) {
         if (annotations.find(x => x.id == aid) || aid == 'endscreen') {
-            $('#play').trigger('click');
+            /* Call the function rather than firing a synthetic click on the button: a
+               jQuery-triggered click carries no user activation, so it reached the handler with
+               every gesture-only API guaranteed to fail, and it depended on the button being
+               bound and enabled at exactly the right moment. */
+            await startOrResume(false);
         } else {
             // Invalid aid, notify user and clean up URL.
             url.searchParams.delete('aid');
