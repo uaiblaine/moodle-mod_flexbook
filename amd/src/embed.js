@@ -125,7 +125,20 @@ export const init = async(config) => {
     const ctRenderer = {};
     await new Promise((resolve) => {
         require([contentType.fbamdmodule], (Type) => {
-            ctRenderer[annotation.type] = new Type([annotation], contentType);
+            try {
+                ctRenderer[annotation.type] = new Type([annotation], contentType);
+            } catch (error) {
+                window.console.error(error);
+                ctRenderer[annotation.type] = null;
+            }
+            state.ctRenderer = ctRenderer;
+            resolve();
+        }, (error) => {
+            /* Moodle runs requirejs with waitSeconds: 0, so a module that never arrives never
+               fails either. Without this errback the promise never settles and the embed hangs
+               with nothing on screen; the render below reports the null renderer to the parent. */
+            window.console.error(error);
+            ctRenderer[annotation.type] = null;
             state.ctRenderer = ctRenderer;
             resolve();
         });

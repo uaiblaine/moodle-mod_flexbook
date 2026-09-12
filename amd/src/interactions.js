@@ -610,6 +610,11 @@ const init = async(
                 Type = Type.default || Type;
                 ctRenderer[contentType.name] = new Type(annotations, contentType);
                 resolve();
+            }, function(error) {
+                // Without an errback the promise never settles: requirejs runs with waitSeconds 0.
+                window.console.error(error);
+                ctRenderer[contentType.name] = null;
+                resolve();
             });
         });
     }));

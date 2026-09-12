@@ -2,6 +2,64 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.1+] - 2026-09-12
+
+Continues the `1.3.1+` line with four mobile fixes on the start screen. `$plugin->version` becomes
+`2026091200`.
+
+### Fixed
+
+- The Resume button is no longer painted before it works. `init()` binds its `#play` handler at the
+  far end of the function, behind two awaited `Promise.all` barriers that `require()` every content
+  type's AMD module, while the start screen is revealed hundreds of lines earlier. Measured on m502
+  in a 375px viewport, reading jQuery's own handler registry: the button was on screen and completely
+  inert for 8.6 s, 8.9 s and 11.1 s across three loads. A tap inside that window reached no handler at
+  all, and the item then appeared to start by itself when `init()` finally finished - one mechanism
+  producing both halves of the reported symptom, on every platform. The button is now disabled until
+  every handler is bound, and enabled again at the end of `init()`.
+- A content type whose AMD module never arrives no longer takes the page with it. The `require()` in
+  `init()` had no errback, and Moodle configures requirejs with `waitSeconds: 0`
+  (`lib/requirejs/moodle-config.js`), which disables the load timeout - so a module that stalled left
+  the promise unsettled for ever, `init()` stopped before binding any handler, and the start button
+  stayed dead silently, with nothing in the console. The errback now resolves the promise, logs the
+  error and leaves that renderer null; a broken content type fails on its own instead of everywhere.
+  The regression test below found the same shape in five more places, all fixed with it: the embed
+  view (`embed.js`), the editor's content type loader (`interactions.js`) and four call sites in
+  `report.js`, where the completion-data promise now rejects through the errback instead of hanging.
+- Tapping Resume works on iPhone. `toggleFullscreen()` called `elem.requestFullscreen()` with no
+  capability check, and Safari on iPhone implements the Fullscreen API on video elements only, so the
+  call raised a `TypeError` synchronously inside the `#play` handler - the auto-fullscreen branch runs
+  for every mobile user agent - and every statement after it, including the `navigateToAnnotation()`
+  that actually opens the item, never ran. Reproduced by removing `Element.prototype.requestFullscreen`
+  in a mobile viewport: the tap left the start screen in place and raised an unhandled rejection with
+  nothing visible on screen. The call is now feature-detected, the fullscreen control is hidden where
+  the API is absent, and the call site is wrapped so a fullscreen failure can never abort the start.
+  `embed.js` already guarded the identical call, and `mod_interactivevideo` ships the full detection
+  ladder; only this file was unguarded.
+- Keyboard focus reaches the start button. `init()` focused `#start`, which exists in neither branch of
+  `templates/canvas/startscreen.mustache` - the button is `#play` - so the call had always been a
+  silent no-op on an empty set. It now focuses the real button once it is enabled, with `preventScroll`
+  so the page does not jump.
+
+- The automatic resume no longer fakes a click on the start button. `init()` ended with
+  `$('#play').trigger('click')` whenever the URL carried `aid`, which replayed the entire click
+  handler with no user activation behind it: the fullscreen request inside it was refused by the
+  browser on every such load - the `requestFullscreen ... can only be initiated by a user gesture`
+  pair in the console came from there - and the whole automatic path depended on the button being
+  bound and enabled at that exact instant. The handler body is now a `startOrResume(isgesture)`
+  function that both entry points call, and the fullscreen attempt is gated on the gesture, so a
+  real tap still goes fullscreen on mobile and an automatic start simply does not ask.
+
+### Added
+
+- `tests/mobile_start_contract_test.php` pins all four fixes above by scanning `amd/src`: every dynamic
+  `require()` carries an errback, the Fullscreen API is never called without a capability check, the
+  start button is disabled before the content type barrier and enabled only after its handler is bound,
+  and the start screen focuses an id the template actually renders. This plugin is a fork of an upstream
+  that is re-synced often, and all four fixes live in files a sync overwrites - prose in this file does
+  not survive a merge, a failing test does. Each assertion was mutation-checked: restoring the shipped
+  bug turns exactly one test red, and nothing else.
+
 ## [1.3.1+] - 2026-09-10
 
 Merges upstream `sokunthearithmakara/moodle-mod_flexbook` up to `4b66d9d` (their 1.3.1, one fix).
