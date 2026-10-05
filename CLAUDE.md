@@ -11,11 +11,11 @@ navigable book, tracking per-learner completion and XP. It owns five tables
 (`flexbook`, `flexbook_items`, `flexbook_completion`, `flexbook_log`,
 `flexbook_settings`, `flexbook_defaults`) and its interaction types are
 separate `local_iv*` plugins shared with `mod_interactivevideo`. Supports
-Moodle **4.5 through 5.2** (`$plugin->requires = 2024100700`,
-`$plugin->supported = [405, 502]`). CI is the moodle-an-hochschulen reusable
+Moodle **4.5 through 5.3** (`$plugin->requires = 2024100700`,
+`$plugin->supported = [405, 503]`). CI is the moodle-an-hochschulen reusable
 workflow, one job per supported branch in `.github/workflows/ci.yml` —
 **update those jobs when `supported` changes**. This repo is mounted into
-m405, m501 and m502 at `mod/flexbook` (see `~/dev/moodle-dev/plugins.conf`).
+every stack its `supported` range covers (m405, m501, m502, m502b, m503, m503b) at `mod/flexbook` (see `~/dev/moodle-dev/plugins.conf`).
 
 This is a **fork** of `sokunthearithmakara/moodle-mod_flexbook` (remote
 `upstream`). Much of the tree is upstream-authored; where a fleet rule and the
@@ -52,7 +52,7 @@ its role, and none runs on the session model (Fable).
 ```sh
 mdl ci moodle-mod_flexbook                          # one leg (5.1/php8.3/pgsql), NOT the pipeline
 mdl ci moodle-mod_flexbook --branch MOODLE_405_STABLE   # the floor — run before every push
-mdl ci moodle-mod_flexbook --branch MOODLE_502_STABLE   # the ceiling — likewise
+mdl ci moodle-mod_flexbook --branch MOODLE_503_STABLE   # the ceiling — likewise
 mdl phpunit m501 mod_flexbook                       # targeted tests
 mdl grunt m501 mod/flexbook                         # rebuild amd/build (commit with src)
 ```
@@ -314,15 +314,10 @@ load at all** — see the dependency gotcha below.
 
 ## Testing notes
 
-- **Tests that load `classes/external/actions.php` must be
-  `@runTestsInSeparateProcesses`.** That class is written against the
-  unqualified `external_*` names and gets them from
-  `require_once($CFG->libdir . '/externallib.php')`, which from Moodle 4.6
-  refuses to be included by a test in the shared process. The namespaced
-  `core_external\*` classes only exist from 4.2, and `supported` starts at 405,
-  so the unqualified names could be modernised — but only in a commit that
-  also drops 4.5. Keep web-service tests in their own file so the isolation
-  cost is not paid by the rest.
+- **`classes/external/actions.php` imports the namespaced `core_external\*`
+  classes** (as of the 1.5 sync) and no longer includes `externallib.php`. The
+  web-service test files keep `@runTestsInSeparateProcesses` as a precaution;
+  keep web-service tests in their own file so that cost is not paid by the rest.
 - **`@covers` stays in docblocks, not PHP attributes,** while `supported`
   includes 405: moodle-cs on the 4.05 leg cannot see attributes and reports
   `TestCaseCovers.Missing` for every method in the file. Convert in the same
@@ -461,6 +456,24 @@ mount (any mounted plugin's bump stales a stack's test site). After the merge: `
 `mdl phpunit-init` on m502 and m502b with `master` checked out; m405 and m501 were stopped and still
 owe both.
 
+## The 1.5 sync (2026-10-04)
+
+Merged upstream `a1765b4` (their 1.5: outcomes on the start/end screen and report, recordings stored as
+log files, peerwork hooks). Version `2026100101`, `supported = [405, 503]`, release `1.5+`; the
+`mod_interactivevideo` floor is `2026100100`. Full account in `CHANGELOG.md` under `[1.5+]`. Facts a
+future sync needs:
+
+- Upstream's side of a `util.php` conflict usually undoes a fork fix (locks, `write_owned_completion_fields`,
+  `LOG_FILEAREAS`, no guest persistence): keep the fork's structure and add the new behaviour inside it.
+- Upstream's form code reads `annotationid`/`cmid` from the submitted fields; here they come from
+  `base_form::get_target_cm()`. `tests/dynamic_form_context_test.php` pins it.
+- `upload_recording` resolves the interaction from its own row and refuses guests; the log row comes from
+  `util::get_or_create_recording_log()`, under the completion lock. `recording_store::get_log_id()` is not used.
+- `outcome_source::gradable_items_for_cm()` goes through `util::get_cached_items()`: an empty list is a valid cached answer.
+- `mdl mutate --fast` cannot run on this repo (moodle-plugin-ci writes `.moodle-plugin-ci.yml` into the
+  checkout and the runner reports it as a change); mutations were run by patching and re-running `mdl ci --only phpunit`.
+- `local_ivpeerwork` is not checked out locally, so its calls here are checked only against the sibling's usage.
+
 ## Known gaps
 
 Recorded so nobody rediscovers them; none are fixed yet.
@@ -487,9 +500,9 @@ Recorded so nobody rediscovers them; none are fixed yet.
   in their own form classes with the shape this plugin's `base_form` just
   stopped using — authorise the submitted `contextid`, write the submitted id.
   Those repos are outside this one; the same fix belongs in each.
-- 20 of the 21 web service functions still return their payload as one
+- 21 of the 22 web service functions still return their payload as one
   `PARAM_RAW` scalar, so `execute_returns()` is not the allowlist the fleet
-  standard expects. Only `duplicate` is converted; copy `actions::item_structure()`.
+  standard expects. Only `duplicate` and `upload_recording` (a typed structure) are converted; copy `actions::item_structure()`.
   **`quick_edit` returns the same interaction and is held back on purpose:**
   `local_ivform/amd/src/fbmain.js` does `JSON.parse(response.data)` on it, so
   declaring the structure throws a SyntaxError there rather than degrading. The

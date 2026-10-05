@@ -32,12 +32,10 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  * course as a student, so require_login() is satisfied there and the capability check is the only
  * thing that can refuse — otherwise the test would pass for the wrong reason.
  *
- * The isolation is not optional. mod_flexbook\external\actions is written against the unqualified
- * external_* class names, which exist only once lib/externallib.php has been included, and from
- * Moodle 4.6 that file refuses to be included by a test running in the shared process. The plugin
- * supports branches both before and after core\external existed, so the unqualified names have to
- * stay; the tests that touch the class pay for it here rather than the production code paying for
- * it everywhere.
+ * The isolation is a precaution, not a requirement. mod_flexbook\external\actions imports the
+ * namespaced core_external classes, which every supported branch has, and so never reaches
+ * lib/externallib.php, the file that from Moodle 4.6 refuses to be included by a test running in
+ * the shared process.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine

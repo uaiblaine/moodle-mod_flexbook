@@ -18,6 +18,7 @@ namespace mod_flexbook;
 
 use mod_flexbook\form\base_form;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use mod_interactivevideo\local\outcome_mapping;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -167,5 +168,118 @@ final class dynamic_form_context_test extends \advanced_testcase {
 
         $this->expectException(\moodle_exception::class);
         $this->resolved_context($form);
+    }
+
+    /**
+     * Attach a one-scale outcome to an activity, the way core does when it is ticked on the form.
+     *
+     * @param \stdClass $flexbook The activity, as create_flexbook() returns it.
+     * @param string $name The outcome's full name.
+     * @return int The outcome id.
+     */
+    private function attach_outcome(\stdClass $flexbook, string $name): int {
+        $generator = $this->getDataGenerator();
+        $scale = $generator->create_scale(['scale' => 'Low,High', 'courseid' => $flexbook->courseid]);
+        $outcome = $generator->create_grade_outcome([
+            'courseid' => $flexbook->courseid,
+            'shortname' => $name,
+            'fullname' => $name,
+            'scaleid' => $scale->id,
+        ]);
+        $generator->create_grade_item([
+            'courseid' => $flexbook->courseid,
+            'itemtype' => 'mod',
+            'itemmodule' => 'flexbook',
+            'iteminstance' => $flexbook->id,
+            'itemnumber' => 1000,
+            'itemname' => $name,
+            'outcomeid' => $outcome->id,
+        ]);
+        return (int) $outcome->id;
+    }
+
+    /**
+     * The outcome section lists the outcomes of the activity the form was authorised for.
+     *
+     * annotationid and cmid are hidden fields too. Reading them would list another activity's
+     * outcomes on a form that writes to this one.
+     *
+     * @return void
+     */
+    public function test_the_outcome_section_lists_the_authorised_activitys_outcomes(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        set_config('enableoutcomes', 1);
+
+        $mine = $this->create_flexbook();
+        $victim = $this->create_flexbook();
+        $myitem = $this->create_item($mine);
+        $myoutcome = $this->attach_outcome($mine, 'Mine');
+        $theiroutcome = $this->attach_outcome($victim, 'Theirs');
+
+        $form = $this->form_with([
+            'id' => (string) $myitem->id,
+            'contextid' => (string) $mine->contextid,
+            'annotationid' => (string) $victim->id,
+            'cmid' => (string) $victim->cmid,
+        ]);
+        $form->outcome_form_fields();
+        $property = new \ReflectionProperty($form, '_form');
+        $property->setAccessible(true);
+        $mform = $property->getValue($form);
+
+        // The control: the section was built, so the absence below is the scoping and not an empty section.
+        $this->assertTrue($mform->elementExists(outcome_mapping::field_name($myoutcome, 'enabled')));
+        $this->assertFalse($mform->elementExists(outcome_mapping::field_name($theiroutcome, 'enabled')));
+    }
+
+    /**
+     * Saving collects only the authorised activity's outcomes and re-rates only that activity.
+     *
+     * process_advanced_settings() runs before process_dynamic_submission() overwrites the posted
+     * annotationid, so the posted value is still in the data it is handed.
+     *
+     * @return void
+     */
+    public function test_saving_maps_and_rerates_only_the_authorised_activity(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        set_config('enableoutcomes', 1);
+
+        $mine = $this->create_flexbook();
+        $victim = $this->create_flexbook();
+        $myitem = $this->create_item($mine);
+        $myoutcome = $this->attach_outcome($mine, 'Mine');
+        $theiroutcome = $this->attach_outcome($victim, 'Theirs');
+
+        $form = $this->form_with([
+            'id' => (string) $myitem->id,
+            'contextid' => (string) $mine->contextid,
+            'annotationid' => (string) $victim->id,
+        ]);
+        $data = (object) [
+            'id' => $myitem->id,
+            'annotationid' => $victim->id,
+            'xp' => 10,
+            'hascompletion' => 1,
+            'completiontracking' => 'manual',
+        ];
+        foreach ([$myoutcome, $theiroutcome] as $outcomeid) {
+            $data->{outcome_mapping::field_name($outcomeid, 'enabled')} = 1;
+            $data->{outcome_mapping::field_name($outcomeid, 'mode')} = outcome_mapping::MODE_FIXED;
+            $data->{outcome_mapping::field_name($outcomeid, 'level')} = 2;
+        }
+
+        $advanced = json_decode($form->process_advanced_settings($data), true);
+
+        // The control: the mapping was collected at all, so the missing key below is the scoping.
+        $this->assertArrayHasKey($myoutcome, $advanced[outcome_mapping::ADVANCED_KEY]);
+        $this->assertArrayNotHasKey($theiroutcome, $advanced[outcome_mapping::ADVANCED_KEY]);
+
+        $queued = array_map(
+            fn($task) => (int) $task->get_custom_data()->instanceid,
+            \core\task\manager::get_adhoc_tasks('\mod_interactivevideo\task\rate_outcomes')
+        );
+        $this->assertSame([(int) $mine->id], array_values($queued));
     }
 }

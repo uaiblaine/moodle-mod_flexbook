@@ -31,8 +31,8 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  * same as no event: the whole point of logging a deletion is being able to say afterwards what was
  * removed and whose it was, and by then the row is gone.
  *
- * Isolated for the reason given in external_authorisation_test: loading the external class pulls in
- * lib/externallib.php, which refuses to be included by a test in the shared process.
+ * Isolated as a precaution, like external_authorisation_test, whose docblock says why it is no
+ * longer required.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine

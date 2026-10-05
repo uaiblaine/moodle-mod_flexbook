@@ -760,6 +760,10 @@ class util extends \interactivevideo_util {
             $item->timecreated = time();
             $item->timemodified = time();
             $item->contextid = $contextid;
+            $item->advanced = \mod_interactivevideo\local\outcome_mapping::restrict_to_course(
+                $item->advanced ?? null,
+                (int) $tocourse
+            );
             $item->id = $DB->insert_record('flexbook_items', $item);
             $idmap[$oldid] = (int) $item->id;
             $newids[] = (int) $item->id;
@@ -862,6 +866,10 @@ class util extends \interactivevideo_util {
             $item->annotationid = $instanceid;
             $item->timecreated = time();
             $item->timemodified = time();
+            $item->advanced = \mod_interactivevideo\local\outcome_mapping::restrict_to_course(
+                $item->advanced ?? null,
+                (int) $courseid
+            );
             $item->id = $DB->insert_record('flexbook_items', $item);
             $idmap[$oldid] = (int) $item->id;
             $newids[] = (int) $item->id;
@@ -1166,6 +1174,7 @@ class util extends \interactivevideo_util {
      */
     public static function delete_item($id, $cmid, $contextid) {
         global $DB;
+        $deleteditem = $DB->get_record('flexbook_items', ['id' => $id], 'id, annotationid, advanced', IGNORE_MISSING);
         $DB->delete_records('flexbook_items', ['id' => $id]);
         $logs = $DB->get_records('flexbook_log', ['annotationid' => $id]);
         $fs = get_file_storage();
@@ -1182,10 +1191,19 @@ class util extends \interactivevideo_util {
                 foreach (self::LOG_FILEAREAS as $area) {
                     $fs->delete_area_files($contextid, 'mod_flexbook', $area, $log->id);
                 }
+                // Optional: local_ivpeerwork keeps reviewers' copies of a log's files outside these areas.
+                if (class_exists(\local_ivpeerwork\service::class)) {
+                    \local_ivpeerwork\service::delete_public_copies($contextid, 'mod_flexbook', (int) $log->id);
+                }
             }
             $DB->delete_records('flexbook_log', ['annotationid' => $id]);
         }
         self::invalidate_items_cache($cmid);
+
+        // An interaction that fed outcomes leaves ratings behind that no longer add up.
+        if ($deleteditem && \mod_interactivevideo\local\outcome_mapping::parse_mapping($deleteditem)) {
+            \mod_interactivevideo\local\outcome_mapping::queue_backfill('flexbook', (int) $deleteditem->annotationid);
+        }
 
         return $id;
     }
@@ -1641,12 +1659,25 @@ class util extends \interactivevideo_util {
                         'userid' => $userid,
                     ]);
                 } else {
+                    $logcontextid = \context_module::instance($cm->id)->id;
                     // Check if the log already exists.
                     $existing = $DB->get_record('flexbook_log', [
                         'annotationid' => $completion->id,
                         'userid' => $userid,
                         'completionid' => $record->id,
                     ]);
+                    if (!$existing) {
+                        /* A log made before the completion, such as one holding a recording from H5P
+                           content: use it, so there is one log for the interaction. Scoped to this
+                           activity and learner like every other log read here. */
+                        $existing = $DB->get_record_select(
+                            'flexbook_log',
+                            'annotationid = :annotationid AND userid = :userid AND cmid = :cmid AND completionid IS NULL',
+                            ['annotationid' => $completion->id, 'userid' => $userid, 'cmid' => $cm->id],
+                            '*',
+                            IGNORE_MULTIPLE
+                        );
+                    }
                     if (!$existing) {
                         $log = new \stdClass();
                         $log->userid = $userid;
@@ -1657,9 +1688,25 @@ class util extends \interactivevideo_util {
                         $log->text1 = $details;
                         $log->timemodified = time();
                         $log->completionid = $record->id;  // Store the completion id.
-                        $DB->insert_record('flexbook_log', $log);
+                        $log->id = $DB->insert_record('flexbook_log', $log);
+                        // Files of the log, such as a recording, are kept as @@PLUGINFILE@@.
+                        $encoded = \mod_interactivevideo\local\recording_store::encode_urls(
+                            $details,
+                            $logcontextid,
+                            'mod_flexbook',
+                            $log->id
+                        );
+                        if ($encoded !== $details) {
+                            $DB->set_field('flexbook_log', 'text1', $encoded, ['id' => $log->id]);
+                        }
                     } else {
-                        $existing->text1 = $details;
+                        // Files of the log, such as a recording, are kept as @@PLUGINFILE@@.
+                        $existing->text1 = \mod_interactivevideo\local\recording_store::encode_urls(
+                            $details,
+                            $logcontextid,
+                            'mod_flexbook',
+                            $existing->id
+                        );
                         $existing->timemodified = time();
                         $existing->completionid = $record->id;  // Store the completion id.
                         $DB->update_record('flexbook_log', $existing);
@@ -1713,6 +1760,30 @@ class util extends \interactivevideo_util {
             $record->gradeitem = $gradeitem;
         }
 
+        /* Rate the activity's outcomes from the stored progress, never from the request. $record holds
+           exactly the completeditems and completiondetails just committed under the lock, which are the
+           only two columns decode_progress() reads. Outside the lock for the reason the grade is: two
+           overlapping saves can leave the older one's ratings written last, the race grade_update()
+           above already has. */
+        [$outcomedetails, $outcomecompleted] = \mod_interactivevideo\local\outcome_mapping::decode_progress($record);
+        \mod_interactivevideo\local\outcome_mapping::rate_user(
+            'flexbook',
+            (int) $cm->instance,
+            (int) $userid,
+            \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cm->id),
+            $outcomedetails,
+            $outcomecompleted
+        );
+
+        // The screens showing these outcomes were rendered before this attempt, so hand
+        // back the fresh standing for them to redraw with.
+        $record->outcomes = \mod_interactivevideo\local\outcome_mapping::screen_rows(
+            'flexbook',
+            (int) $cm->instance,
+            (int) $userid,
+            \context_module::instance((int) $cm->id)
+        );
+
         // Update completion state.
         if ($updatestate) {
             $modinfo = get_fast_modinfo($courseid);
@@ -1727,6 +1798,10 @@ class util extends \interactivevideo_util {
                 $completioninfo->update_state($cminfo, COMPLETION_UNKNOWN, $userid);
                 $record->overallcomplete = $completioninfo->internal_get_state($cminfo, $userid, null);
             }
+        }
+
+        if ($type === 'peerwork' && $completionid && class_exists(\local_ivpeerwork\score::class)) {
+            \local_ivpeerwork\score::sync('flexbook', (int) $userid, (int) $completionid);
         }
 
         return $record;
@@ -1843,6 +1918,17 @@ class util extends \interactivevideo_util {
             );
         }
 
+        // The outcome column's data, read once for the whole report rather than per row.
+        // The completion table is keyed by course module id, the grade items by instance id.
+        $outcomecm = get_coursemodule_from_id('flexbook', $cmid, 0, false, IGNORE_MISSING);
+        $outcomeinstance = $outcomecm ? (int) $outcomecm->instance : 0;
+        $outcometotal = $outcomeinstance > 0
+            ? count(\mod_interactivevideo\local\outcome_mapping::get_outcome_grade_items('flexbook', $outcomeinstance))
+            : 0;
+        $outcomeratings = $outcometotal > 0
+            ? \mod_interactivevideo\local\outcome_mapping::report_ratings('flexbook', $outcomeinstance)
+            : [];
+
         $records = [];
         $rs = $DB->get_recordset_sql($sql, $params);
         foreach ($rs as $record) {
@@ -1875,6 +1961,13 @@ class util extends \interactivevideo_util {
                 } else {
                     $record->{$field} = '';
                 }
+            }
+
+            if ($outcometotal > 0) {
+                $record->outcomes = \mod_interactivevideo\local\outcome_mapping::report_row(
+                    $outcomeratings[$record->id] ?? [],
+                    $outcometotal
+                );
             }
 
             $records[$record->id] = $record;
@@ -1918,6 +2011,10 @@ class util extends \interactivevideo_util {
                 foreach ($logs as $log) {
                     foreach (self::LOG_FILEAREAS as $area) {
                         $fs->delete_area_files($contextid, 'mod_flexbook', $area, $log->id);
+                    }
+                    // Optional: local_ivpeerwork keeps reviewers' copies of a log's files outside these areas.
+                    if (class_exists(\local_ivpeerwork\service::class)) {
+                        \local_ivpeerwork\service::delete_public_copies($contextid, 'mod_flexbook', (int) $log->id);
                     }
                 }
                 $DB->delete_records('flexbook_log', ['completionid' => $recordid]);
@@ -1972,6 +2069,10 @@ class util extends \interactivevideo_util {
                     foreach (self::LOG_FILEAREAS as $area) {
                         $fs->delete_area_files($contextid, 'mod_flexbook', $area, $logid);
                     }
+                    // Reviewers' copies are the learner's files too, so an erasure takes them with it.
+                    if (class_exists(\local_ivpeerwork\service::class)) {
+                        \local_ivpeerwork\service::delete_public_copies($contextid, 'mod_flexbook', (int) $logid);
+                    }
                 }
             }
 
@@ -1992,7 +2093,9 @@ class util extends \interactivevideo_util {
      * @return string
      */
     public static function delete_progress_by_id($contextid, $recordid, $courseid, $cmid) {
-        global $CFG;
+        global $CFG, $DB;
+        // Read before the row goes: afterwards nothing says whose outcome ratings to clear.
+        $owner = $DB->get_field('flexbook_completion', 'userid', ['id' => $recordid], IGNORE_MISSING);
         $userids = self::delete_completion_row($contextid, $recordid);
 
         // Update completion state.
@@ -2005,6 +2108,15 @@ class util extends \interactivevideo_util {
             foreach ($userids as $userid) {
                 $completion->update_state($cm, null, $userid);
             }
+        }
+        // With no progress left there is no evidence for any outcome.
+        if ($owner) {
+            \mod_interactivevideo\local\outcome_mapping::clear_user(
+                'flexbook',
+                (int) $cm->instance,
+                (int) $owner,
+                \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cmid)
+            );
         }
         return 'deleted';
     }
@@ -2019,7 +2131,12 @@ class util extends \interactivevideo_util {
      * @return string
      */
     public static function delete_progress_by_ids($contextid, $recordids, $courseid, $cmid) {
-        global $CFG;
+        global $CFG, $DB;
+        // Read before the rows go: afterwards nothing says whose outcome ratings to clear.
+        $owners = array_column(
+            $DB->get_records_list('flexbook_completion', 'id', $recordids, '', 'id, userid'),
+            'userid'
+        );
         /* One lock per learner rather than one for the batch: the lock is per (course module, user),
            and holding a whole class's worth at once is neither possible nor desirable. A row whose
            learner is mid-save stops the run with locktimeout rather than being deleted
@@ -2041,6 +2158,11 @@ class util extends \interactivevideo_util {
             foreach ($userids as $userid) {
                 $completion->update_state($cm, null, $userid);
             }
+        }
+        // With no progress left there is no evidence for any outcome.
+        $items = \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cmid);
+        foreach (array_values(array_unique($owners)) as $userid) {
+            \mod_interactivevideo\local\outcome_mapping::clear_user('flexbook', (int) $cm->instance, (int) $userid, $items);
         }
         return 'deleted';
     }
@@ -2071,13 +2193,25 @@ class util extends \interactivevideo_util {
         if (!$logs) {
             return;
         }
+        $reviewedauthors = [];
+        if (class_exists(\local_ivpeerwork\score::class)) {
+            $reviewedauthors = \local_ivpeerwork\score::authors_in_logs($logs);
+        }
         $fs = get_file_storage();
         foreach ($logs as $log) {
             foreach (self::LOG_FILEAREAS as $area) {
                 $fs->delete_area_files($contextid, 'mod_flexbook', $area, $log->id);
             }
+            // Optional: local_ivpeerwork keeps reviewers' copies of a log's files outside these areas.
+            if (class_exists(\local_ivpeerwork\service::class)) {
+                \local_ivpeerwork\service::delete_public_copies($contextid, 'mod_flexbook', (int) $log->id);
+            }
         }
         $DB->delete_records('flexbook_log', $criteria);
+        // Authors reviewed in the removed logs are re-scored without those reviews.
+        foreach ($reviewedauthors as $authorid) {
+            \local_ivpeerwork\score::sync('flexbook', (int) $authorid, (int) $itemid);
+        }
     }
 
     /**
@@ -2177,6 +2311,20 @@ class util extends \interactivevideo_util {
         // Outside the lock, for the reason save_progress keeps it there: derived from committed
         // state, idempotent, and slow on a large course.
         self::push_grade_from_xp((int) $owner->cmid, $userid, $earned, $totalmax);
+
+        // The interaction no longer counts, so the outcomes it fed are recomputed from what was written.
+        $outcomecm = get_coursemodule_from_id('flexbook', (int) $owner->cmid, 0, false, IGNORE_MISSING);
+        if ($outcomecm) {
+            [$outcomedetails, $outcomecompleted] = \mod_interactivevideo\local\outcome_mapping::decode_progress($completion);
+            \mod_interactivevideo\local\outcome_mapping::rate_user(
+                'flexbook',
+                (int) $outcomecm->instance,
+                $userid,
+                \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $outcomecm->id),
+                $outcomedetails,
+                $outcomecompleted
+            );
+        }
 
         return json_encode(['id' => $id, 'itemid' => $itemid]);
     }
@@ -2333,6 +2481,8 @@ class util extends \interactivevideo_util {
                             }
                         }
                         $found = true;
+                        // The teacher's XP grades work that was waiting for it.
+                        $decoded = \mod_interactivevideo\report_helper::mark_graded($decoded);
                         $updateditemdetail = $decoded;
                     }
                     return json_encode($decoded);
@@ -2392,6 +2542,16 @@ class util extends \interactivevideo_util {
             $gradeobj->rawgrade = ($grade === null || $grade <= 0) ? null : $grade;
             grade_update('mod/flexbook', $courseid, 'mod', 'flexbook', $instanceid, 0, $gradeobj);
         }
+
+        // The override is the teacher's word on the score, so the outcomes follow it too.
+        \mod_interactivevideo\local\outcome_mapping::rate_user(
+            'flexbook',
+            (int) $instanceid,
+            (int) $userid,
+            $items,
+            $decodeddetails,
+            $completeditems
+        );
 
         return json_encode([
             'id' => $id,
@@ -2491,16 +2651,35 @@ class util extends \interactivevideo_util {
                     ['userid' => $userid, 'annotationid' => $annotationid]
                 );
             }
+            $writtenid = 0;
             if ($existingrecord) {
                 $record->id = $existingrecord->id;
                 $DB->update_record('flexbook_log', $record);
+                $writtenid = (int) $record->id;
             } else if ($lock) {
                 $record->id = $DB->insert_record('flexbook_log', $record);
+                $writtenid = (int) $record->id;
             }
             /* Falling through means there is no row to update and no lock to insert under. Inserting
                is the only operation here that can mint a duplicate, so it is the only one worth
                giving up: whoever holds the lock is writing this same pair, and the next save picks
                the row up. The record comes back without an id, which is what says so. */
+            if ($writtenid && isset($record->text1)) {
+                /* Files of the log, such as a recording, are kept as @@PLUGINFILE@@. Only for a row
+                   this call wrote (an id in the payload is the client's and names nothing), and
+                   before the lock is released, so a later save of this pair cannot land between the
+                   two writes and be overwritten by this older text. */
+                $encoded = \mod_interactivevideo\local\recording_store::encode_urls(
+                    $record->text1,
+                    (int) $contextid,
+                    'mod_flexbook',
+                    $writtenid
+                );
+                if ($encoded !== $record->text1) {
+                    $DB->set_field('flexbook_log', 'text1', $encoded, ['id' => $writtenid]);
+                    // The caller still gets the addresses, to show the files now.
+                }
+            }
         } finally {
             if ($lock) {
                 $lock->release();
@@ -2508,6 +2687,61 @@ class util extends \interactivevideo_util {
         }
 
         return $record;
+    }
+
+    /**
+     * The learner's log row for an interaction, created under the completion lock when there is none.
+     *
+     * The counterpart of {@see \mod_interactivevideo\local\recording_store::get_log_id()}, which reads
+     * and inserts without the lock: a recording uploaded while save_progress() or save_log() writes the
+     * same (user, interaction) pair would otherwise mint a second log row. The row is tied to the
+     * learner's completion record at creation, so the save_progress() that follows finds it by
+     * completionid and updates it instead of adding another. It also carries the interaction's type in
+     * char1, which save_progress() never sets on a row it updates and get_logs_by_userids() filters on,
+     * so the report can find it.
+     *
+     * Deliberately not named get_recording_log_id(): \interactivevideo_util declares that method, its
+     * first parameter is an instance id and it writes interactivevideo_log.
+     *
+     * @param int $cmid The course module id (log.cmid).
+     * @param int $userid The learner.
+     * @param int $itemid The interaction id (log.annotationid).
+     * @param int $courseid The course id, stored on a completion record created here.
+     * @return int The log id.
+     * @throws \moodle_exception When the completion lock cannot be acquired.
+     */
+    public static function get_or_create_recording_log($cmid, $userid, $itemid, $courseid = 0) {
+        global $DB;
+        $lock = self::get_completion_lock($cmid, $userid);
+        if (!$lock) {
+            throw new \moodle_exception('locktimeout', 'mod_flexbook');
+        }
+        try {
+            $existing = $DB->get_records(
+                'flexbook_log',
+                ['userid' => $userid, 'annotationid' => $itemid, 'cmid' => $cmid],
+                'id DESC',
+                'id',
+                0,
+                1
+            );
+            if ($existing) {
+                return (int) reset($existing)->id;
+            }
+            $completion = self::get_or_create_progress($cmid, $userid, $courseid, true);
+            $now = time();
+            return (int) $DB->insert_record('flexbook_log', (object) [
+                'userid' => $userid,
+                'annotationid' => $itemid,
+                'cmid' => $cmid,
+                'char1' => (string) $DB->get_field('flexbook_items', 'type', ['id' => $itemid]),
+                'completionid' => (int) $completion->id,
+                'timecreated' => $now,
+                'timemodified' => $now,
+            ]);
+        } finally {
+            $lock->release();
+        }
     }
 
     /**

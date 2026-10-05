@@ -206,4 +206,18 @@ class mod_flexbook_generator extends testing_module_generator {
         $record = (array) $record + ['flexbookid' => $instance->id];
         return $this->create_interaction($record);
     }
+
+    /**
+     * Create an interaction on an instance, with the signature the outcome tests call.
+     *
+     * The same row as create_interaction(), which owns the id derivation; this only adapts the
+     * signature, so both id columns are still taken from the course module and never from $record.
+     *
+     * @param stdClass $instance The instance returned by create_instance().
+     * @param array $record Field overrides, most usefully xp, completiontracking and advanced.
+     * @return stdClass The created interaction record.
+     */
+    public function create_item(stdClass $instance, array $record = []): stdClass {
+        return $this->create_interaction(['flexbookid' => $instance->id] + $record);
+    }
 }

@@ -2,6 +2,126 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5+] - 2026-10-04
+
+Merges upstream `sokunthearithmakara/moodle-mod_flexbook` up to `a1765b4`, their 1.5: three commits,
+`a3d278b` (editor and kid-theme layout fixes), `f1109fd` (outcomes, recordings, peer review hooks)
+and `a1765b4` (formatting). Upstream files the notes under 1.4.0, kept as released below.
+`$plugin->version` is `2026100101` (one above upstream's `2026100100`, as the sibling does); the release is `1.5+`. The dependency floor on
+`mod_interactivevideo` rises to `2026100100`, the release that ships `outcome_mapping`,
+`recording_store`, `report_helper::mark_graded()`, the `report_outcomes` AMD module and the
+`player/outcomelist` template, all of which this release calls.
+
+### Added
+
+- **Outcome rating from interactions**, as upstream describes below: an Outcomes section on the
+  scored interaction forms, ratings written to the activity's outcome grade items on every
+  progress change, a re-rating pass when a mapping or the activity's outcomes change, mappings
+  restricted on copy and import and remapped on restore, and ratings cleared on course reset.
+- **Outcomes on the start screen, the end screen and the report**, three activity settings, with
+  the screen lists redrawn from each save's response.
+- **Recordings from H5P content** are stored as files of the learner's log for the interaction
+  (`mod_flexbook_upload_recording`), and the log keeps their addresses as `@@PLUGINFILE@@` so they
+  survive a restore elsewhere.
+- **Optional `local_ivpeerwork` hooks**: an allocated reviewer may read the submission's files, the
+  reviewers' copies are removed with the log, and peer scores are resynced when work is removed.
+- The privacy metadata declares the gradebook, where the outcome ratings live.
+
+### Security
+
+- **A learner's log files are served only to that learner, to report viewers and to an allocated
+  peer reviewer.** `flexbook_pluginfile()` checked nothing beyond course access for `attachments`
+  and `text1`-`text3`, so anyone who could enter the activity could fetch another learner's
+  uploads by URL. Upstream's fix, taken as is.
+- **The interaction form's outcome section follows the activity the form was authorised for.**
+  Upstream's section, its validation, the mapping it collects and the re-rating it queues all read
+  the posted `annotationid` and `cmid`, which are hidden fields: a teacher editing an interaction
+  in their own course could list another activity's outcomes, link to its settings, store a
+  mapping to them and queue a re-rating of that activity. They now use the course module
+  `base_form` already resolves from the interaction itself. `process_advanced_settings()` matters
+  most here, because it runs before the submission's activity columns are overwritten.
+- **The recording upload is authorised against the interaction, like every other web service
+  here.** Upstream's version checked the posted context and then confirmed the interaction's
+  `cmid` column matched it; the activity and the context the file lands in now come from the
+  interaction's own instance, and the posted `contextid` and `cmid` decide nothing. Guests are
+  refused: every guest is one account, so a guest's log row and its recordings would be shared by
+  all of them.
+
+### Changed
+
+- Upstream's additions are ported into this fork's write paths rather than over them, so every
+  writer of `flexbook_completion` still holds the per-learner lock and writes only the columns it
+  computed:
+  - `save_progress()` adopts a log made before the completion row (`completionid` null) inside the
+    locked transaction, scoped to this activity and learner, and rewrites the log's file addresses
+    there. The outcome rating and the fresh screen rows are computed after the commit, outside the
+    lock, from the record just written; two overlapping saves can therefore leave the older one's
+    ratings written last, the same race `grade_update()` already has.
+  - `delete_completion_data()` keeps the lock, the XP recompute and the column-only write of
+    `details`; the outcome re-rating runs after the grade, outside the lock.
+  - `override_completion_xp()` marks pending work graded inside its locked rewrite and re-rates
+    after the grade.
+  - The progress deletions keep `delete_completion_row()` and read the owners before the rows go,
+    so their ratings can be cleared. `delete_interaction_logs()` keeps the activity in its key.
+  - `save_log()` rewrites file addresses under the lock and only on a row it wrote. An `id` in the
+    payload is the client's, and a write that falls through without the lock leaves it in place, so
+    keying the rewrite on it would have let a learner overwrite another learner's log text.
+  - The recording's log row is created under the completion lock (`get_or_create_recording_log()`),
+    tied to the learner's completion record and stamped with the interaction's type, so the save
+    that follows updates it and the report's typed log lookup finds it.
+  - `outcome_source` reads and drops the interaction list through `util::get_cached_items()` and
+    `util::invalidate_items_cache()`; its own copy treated an empty list as a cache miss.
+- The reviewers' copies of a learner's files are also removed by the privacy erasure and by the
+  per-row progress deletion, which upstream's hooks do not reach.
+- `classes/external/actions.php` takes upstream's `core_external` imports but not
+  `external_compat::load()`, which only matters below Moodle 4.2.
+
+### Declined from upstream
+
+- `requires` stays at `2024100700` and the floor at 4.5; upstream declares `[400, 503]`. `supported` rises to `[405, 503]`, so
+  Moodle 5.3 is now a target (ci.yml gains a 5.03 job and the README says so).
+- `phpunit.xml` stays deleted, as since 1.3.0.
+- Upstream's `tests/generator/lib.php`. This fork has had its own since 1.2.3, built through
+  `add_moduleinfo()`; it gains `create_item()`, the signature upstream's two new tests call.
+- `recording_store::get_log_id()`, which reads and inserts the learner's log without the lock.
+
+### Already in this fork
+
+- The `(string)` cast before decoding `details` in `delete_completion_data()` (`f1109fd`) has been
+  here since 1.2.2.
+
+## [1.4.0] - 2026-09-22
+
+Requires **Interactive Video 2.1.0** or later.
+
+### Added
+- **Outcome links survive copying safely:** An interaction copied or imported into a course
+  keeps only the outcome links that course can honour, so a pack from another site cannot
+  attach an interaction to an unrelated outcome. Backup and restore continue to remap links
+  properly. Attaching an outcome to an activity now queues a rating pass, so learners who
+  already have progress are rated without having to attempt the activity again.
+- **Outcomes on the report:** A third setting adds an outcome column to the report, showing
+  how many of the activity's outcomes each learner has been rated on. Selecting the column
+  heading opens a summary of how the learners currently in the table are spread across each
+  outcome's scale, and selecting a cell shows that learner's rating on every outcome with
+  their result on each interaction feeding it. Both modals name the interactions each
+  outcome is rated from. The heading also filters the table by rated or unrated, and the
+  footer gives the share of learners rated. Outcome short names are shown in brackets
+  throughout. The column costs one extra query for the whole report, whatever the
+  number of learners.
+- **Outcomes on the start and end screens:** Two new activity settings, in the Outcomes
+  section of the activity form, list the outcomes attached to the activity and the learner's
+  current rating on each. Where the description (start screen) or the end screen text is
+  shown, the list follows it; otherwise the screen shows the list on its own. The list is
+  redrawn as the learner completes interactions, so the end screen reflects what they just
+  earned.
+- **Outcome rating from interactions:** Same feature as Interactive Video 2.1.0. Every scored
+  interaction form gains an "Outcomes" section when the site has outcomes enabled; ratings
+  are computed from the learner's score (thresholds) or awarded as a fixed level on
+  completion, averaged across the interactions feeding each outcome, and written to the
+  activity's outcome grade items on every progress change. A mapping change queues a
+  re-rating of existing progress. Mappings survive backup and restore.
+
 ## [1.3.1+] - 2026-09-12
 
 Continues the `1.3.1+` line with four mobile fixes on the start screen. `$plugin->version` becomes
