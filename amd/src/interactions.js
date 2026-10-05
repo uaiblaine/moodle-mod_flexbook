@@ -539,11 +539,12 @@ const init = async(
         const $btn = $('#annotation-list-paste');
 
         if (!canPaste) {
-            $footer.addClass('d-none');
+            // Both d-none and d-flex use !important, so they must not coexist.
+            $footer.addClass('d-none').removeClass('d-flex');
             return;
         }
 
-        $footer.removeClass('d-none');
+        $footer.removeClass('d-none').addClass('d-flex');
         $btn.prop('disabled', false);
         $btn.addClass('btn-primary text-white').removeClass('btn-light');
         $btn.find('i').removeClass('bi-clipboard').addClass('bi-clipboard-plus');

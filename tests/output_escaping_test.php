@@ -57,7 +57,7 @@ final class output_escaping_test extends \advanced_testcase {
         $this->setAdminUser();
 
         $css = $OUTPUT->render_from_template('mod_flexbook/canvas/startscreen', [
-            'displayasstartscreen' => false,
+            'startscreendocument' => false,
             'posterimage' => self::CSS_BREAKOUT,
             'title' => 'Book',
         ]);
@@ -65,7 +65,7 @@ final class output_escaping_test extends \advanced_testcase {
         $this->assertStringContainsString('p.png&#039;)', $css);
 
         $attribute = $OUTPUT->render_from_template('mod_flexbook/canvas/startscreen', [
-            'displayasstartscreen' => false,
+            'startscreendocument' => false,
             'posterimage' => self::ATTRIBUTE_BREAKOUT,
             'title' => 'Book',
         ]);
@@ -75,7 +75,7 @@ final class output_escaping_test extends \advanced_testcase {
         /* The control. Without it the assertions above also pass on a template that stopped
            rendering the poster at all, which is the same observation as a template that escapes it. */
         $legitimate = $OUTPUT->render_from_template('mod_flexbook/canvas/startscreen', [
-            'displayasstartscreen' => false,
+            'startscreendocument' => false,
             'posterimage' => 'https://example.com/p.png?a=1&b=2',
             'title' => 'Book',
         ]);

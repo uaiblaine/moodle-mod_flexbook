@@ -7,7 +7,7 @@ Built with similar concepts and architecture as the Interactive Video plugin, Fl
 
 ## Requirements ##
 
-- **Moodle 4.5 (LTS) to 5.2.** Declared in `version.php` as `$plugin->supported = [405, 502]`.
+- **Moodle 4.5 (LTS) to 5.3.** Declared in `version.php` as `$plugin->supported = [405, 503]`.
 - **PHP 8.1 or later**, which is the minimum for Moodle 4.5 anyway. The plugin will not load at all
   on PHP 7.4: its `util` class overrides `interactivevideo_util::copy_item()` with a `mixed` return
   type, which PHP only reserves from 8.0 and otherwise reads as a class name.
