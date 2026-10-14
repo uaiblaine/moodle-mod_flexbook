@@ -92,6 +92,17 @@ load at all** — see the dependency gotcha below.
   because the parent declares near-identical names whose positional parameters
   mean different things.
 
+- **The server-graded item helpers are inherited, not copied.**
+  `project_items_for_viewer()`, `project_item_for_viewer()`,
+  `get_items_for_viewer()`, `get_contenttype_handler()` and
+  `is_server_graded_type()` come from the parent and dispatch through `static::`
+  into this class's `get_items()`, `get_all_activitytypes_unfiltered()`,
+  `enabled_types_config()` and `item_edit_capability()` overrides. Its own
+  `record_graded_completion()` (keyed by course module id) and the private
+  `commit_item_completion()` it shares with `save_progress()` are copies, as
+  everything else here is. Contract: `docs/server-graded-items.md`, and the
+  parent's document of the same name.
+
 - **`mod_interactivevideo` is a load-time dependency, not just a declared
   one.** `classes/util.php:20` does `require_once` on its `locallib.php` and
   the class extends `interactivevideo_util`, so nothing under `classes/` can be

@@ -245,6 +245,7 @@ $string['savedasdefaults'] = 'Os padrões foram atualizados com sucesso.';
 $string['savelocktimeout'] = 'Não foi possível salvar sua alteração porque outra alteração nos mesmos dados ainda está em andamento. Tente novamente em instantes.';
 $string['selectinteractiontypefor'] = 'Selecione um tipo de interação para "{$a}"';
 $string['selecttype'] = 'Selecionar tipo';
+$string['servergradeditem'] = 'Esta interação é avaliada pelo servidor, então sua conclusão não pode ser salva pelo navegador.';
 $string['setasdefault'] = 'Definir como padrão para este curso';
 $string['setdefaultnothingselected'] = 'Selecione uma ou mais interações para definir como padrão.';
 $string['settings'] = 'Configurações';

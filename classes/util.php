@@ -203,7 +203,7 @@ class util extends \interactivevideo_util {
      */
     public static function resolve_item_context($itemid) {
         global $DB;
-        $item = $DB->get_record('flexbook_items', ['id' => $itemid], 'id, annotationid, cmid', MUST_EXIST);
+        $item = $DB->get_record('flexbook_items', ['id' => $itemid], 'id, annotationid, cmid, type', MUST_EXIST);
         [$cm, $context] = self::resolve_instance_context($item->annotationid);
         return [$item, $cm, $context];
     }
@@ -422,12 +422,14 @@ class util extends \interactivevideo_util {
      *
      * @param int $cmid The course module id.
      * @return array Keys: items (map of item id => configured xp), reachable (ids of those whose
-     *               content type this site may use) and threshold (required percent).
+     *               content type this site may use), threshold (required percent) and types (map of
+     *               item id => the interaction's type).
      */
     public static function get_completion_inputs($cmid) {
         global $DB;
         $map = [];
         $reachable = [];
+        $types = [];
         $usablebytype = [];
         foreach (self::get_cached_items($cmid) as $item) {
             $item = (array) $item;
@@ -439,6 +441,7 @@ class util extends \interactivevideo_util {
 
             // Memoised per type: this runs on the save path, once per trackable interaction.
             $type = (string) ($item['type'] ?? '');
+            $types[$id] = $type;
             if (!array_key_exists($type, $usablebytype)) {
                 $usablebytype[$type] = self::type_is_usable($type);
             }
@@ -451,7 +454,7 @@ class util extends \interactivevideo_util {
         if ($cm) {
             $threshold = (int) $DB->get_field('flexbook', 'completionpercentage', ['id' => $cm->instance]);
         }
-        return ['items' => $map, 'reachable' => $reachable, 'threshold' => $threshold];
+        return ['items' => $map, 'reachable' => $reachable, 'threshold' => $threshold, 'types' => $types];
     }
 
     /**
@@ -651,6 +654,27 @@ class util extends \interactivevideo_util {
      */
     public static function get_all_activitytypes($fromview = false) {
         return self::build_activitytypes($fromview, true);
+    }
+
+    /**
+     * The capability whose holders receive interaction rows as stored rather than projected.
+     *
+     * The parent's projection helpers (project_items_for_viewer() and its siblings) read it through
+     * static::, so they decide by this module's capability.
+     *
+     * @return string The capability name.
+     */
+    protected static function item_edit_capability(): string {
+        return 'mod/flexbook:edit';
+    }
+
+    /**
+     * The component whose strings the parent's inherited refusals are worded in.
+     *
+     * @return string
+     */
+    protected static function lang_component(): string {
+        return 'mod_flexbook';
     }
 
     /**
@@ -1753,7 +1777,8 @@ class util extends \interactivevideo_util {
      * @param int $courseid Ignored for storage. The course is resolved from the course module.
      * @return \stdClass The updated progress record.
      * @throws \invalid_parameter_exception When the completion details name no gradable interaction.
-     * @throws \moodle_exception When the learner's completion lock cannot be acquired.
+     * @throws \moodle_exception When the interaction's content type is server-graded, or the learner's
+     *      completion lock cannot be acquired.
      */
     public static function save_progress(
         $cmid,
@@ -1771,14 +1796,9 @@ class util extends \interactivevideo_util {
         $updatestate = true,
         $courseid = 0
     ) {
-        global $DB, $CFG;
-        $decodearray = function ($value): array {
-            $decoded = json_decode((string) $value);
-            return is_array($decoded) ? $decoded : [];
-        };
         $completion = json_decode((string) $completiondetails);
         $completionid = is_object($completion) && isset($completion->id) ? $completion->id : null;
-        $completeditems = json_encode(array_values($decodearray($completeditems)));
+        $completeditems = json_encode(array_values(self::decode_json_list($completeditems)));
 
         // If guess user, save progress in the session; otherwise in the database.
         if ($userid == 1 || isguestuser()) {
@@ -1796,7 +1816,7 @@ class util extends \interactivevideo_util {
             ];
             $currentprogress = $cache->get($cmid);
             if ($currentprogress && $completionid !== null) {
-                $cdetails = $decodearray($currentprogress['completiondetails'] ?? '[]');
+                $cdetails = self::decode_json_list($currentprogress['completiondetails'] ?? '[]');
                 // Remove the detail item with the same id.
                 $cdetails = array_filter($cdetails, function ($item) use ($completionid) {
                     $item = json_decode($item);
@@ -1818,14 +1838,64 @@ class util extends \interactivevideo_util {
 
         // Everything the write depends on comes from the course module, not from the request.
         $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, MUST_EXIST);
-        $courseid = (int) $cm->course;
 
-        /* The toggled interaction must be a real, gradable interaction of THIS activity. Without
-           this check the client can invent ids, inflating completeditems, the percentage and the XP. */
-        $completioninputs = self::get_completion_inputs($cmid);
-        $completionitems = $completioninputs['items'];
         $toggledid = (string) (int) $completion->id;
-        if (!isset($completionitems[$toggledid])) {
+        $completioninputs = self::require_gradable_item($cmid, $toggledid);
+
+        /* A server-graded type's grader records its completions through record_graded_completion().
+           From the browser, a mark-done would award XP the server never judged and an un-mark would
+           discard a grade it did, so neither is accepted; nor is a save for a type with no handler,
+           which nothing can vouch is not a grading one switched off. Unlike mod_interactivevideo's,
+           the completion items here keep disabled types, so this is the only guard. The type comes
+           from the stored row; the posted annotationtype only labels the log row. */
+        self::require_client_writable_type($completioninputs['types'][$toggledid]);
+
+        /* Never trust the XP the client attached to the interaction: clamp it to what the interaction
+           is configured to be worth. A detail without one is left alone, because sum_completed_xp()
+           credits such a detail the configured worth, as it does a legacy one. */
+        if (isset($completion->xp)) {
+            $completion = self::clamp_completion_detail($completion, $completioninputs['items'][$toggledid]);
+        }
+
+        return self::commit_item_completion(
+            $cmid,
+            $userid,
+            $completion,
+            (bool) $markdone,
+            (string) $type,
+            (string) $details,
+            (bool) $completed,
+            (bool) $updatestate,
+            $completioninputs,
+            $cm
+        );
+    }
+
+    /**
+     * A JSON list column decoded, or an empty list when it does not hold one.
+     *
+     * @param mixed $value The stored or posted JSON.
+     * @return array
+     */
+    private static function decode_json_list($value): array {
+        $decoded = json_decode((string) $value);
+        return is_array($decoded) ? $decoded : [];
+    }
+
+    /**
+     * The completion inputs of an activity, once an interaction is known to be one of its gradable ones.
+     *
+     * Without this check the client can invent ids, inflating completeditems, the percentage and the XP;
+     * record_graded_completion() relies on it to refuse an interaction of another activity.
+     *
+     * @param int $cmid The course module id.
+     * @param string $itemid The interaction id, as a string of its integer value.
+     * @return array What get_completion_inputs() returns, with the interaction among its items.
+     * @throws \invalid_parameter_exception When the interaction is not a gradable one of this activity.
+     */
+    private static function require_gradable_item($cmid, string $itemid): array {
+        $completioninputs = self::get_completion_inputs($cmid);
+        if (!isset($completioninputs['items'][$itemid])) {
             /* Before refusing, ask the database. This list is served from a cache that content types
                in other plugins can leave behind — several create interactions from their own forms
                without invalidating — and refusing on a stale copy would tell a learner their answer
@@ -1833,19 +1903,73 @@ class util extends \interactivevideo_util {
                is the rare case, not on the save. */
             self::invalidate_items_cache($cmid);
             $completioninputs = self::get_completion_inputs($cmid);
-            $completionitems = $completioninputs['items'];
-            if (!isset($completionitems[$toggledid])) {
+            if (!isset($completioninputs['items'][$itemid])) {
                 throw new \invalid_parameter_exception('unknown or non-gradable interaction id');
             }
         }
+        return $completioninputs;
+    }
 
-        // Never trust the XP the client attached to the interaction: clamp it to what the
-        // interaction is actually configured to be worth.
-        $itemmaxxp = $completionitems[$toggledid];
-        if (isset($completion->xp)) {
-            $completion->xp = max(0, min((float) $completion->xp, $itemmaxxp));
-            $completiondetails = json_encode($completion);
+    /**
+     * Bound a completion detail's XP to the interaction's maximum, and keep its percent and report view in step.
+     *
+     * The same rule as mod_interactivevideo's for a scored interaction: the report view embeds the XP as
+     * display text, so a clamped value is patched into it.
+     *
+     * @param \stdClass $detail The completion detail.
+     * @param float $max The XP the interaction is configured to be worth.
+     * @return \stdClass The constrained detail.
+     */
+    private static function clamp_completion_detail(\stdClass $detail, float $max): \stdClass {
+        $originalxp = isset($detail->xp) ? (float) $detail->xp : 0.0;
+        $detail->xp = min(max($originalxp, 0.0), $max);
+        $detail->percent = $max > 0 ? ($detail->xp / $max) : 0;
+        if ($detail->xp !== $originalxp && isset($detail->reportView)) {
+            $detail->reportView = \mod_interactivevideo\report_helper::patch_report_view_xp($detail->reportView, $detail->xp);
         }
+        return $detail;
+    }
+
+    /**
+     * Write one interaction's completion for a user: the part save_progress() and record_graded_completion() share.
+     *
+     * Everything from the completion lock on: the merge into the learner's row, the log row, then the
+     * grade, the outcomes and the activity completion state. The detail has already been constrained by
+     * the caller; nothing here reads the request.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The user whose completion is written.
+     * @param \stdClass $completion The constrained completion detail; its id names the interaction.
+     * @param bool $markdone True to mark the interaction done, false to un-mark it.
+     * @param string $type What the log row's char1 records.
+     * @param string $details What the log row's text1 holds.
+     * @param bool|null $completed Whether the activity counts as complete when it sets no threshold, or
+     *      null to derive it from every reachable interaction being completed.
+     * @param bool $updatestate Whether to update core's activity completion state.
+     * @param array $completioninputs What require_gradable_item() returned for the interaction.
+     * @param \stdClass $cm The activity's course module.
+     * @return \stdClass The updated progress record.
+     * @throws \moodle_exception When the completion lock cannot be acquired.
+     */
+    private static function commit_item_completion(
+        $cmid,
+        $userid,
+        \stdClass $completion,
+        bool $markdone,
+        string $type,
+        string $details,
+        ?bool $completed,
+        bool $updatestate,
+        array $completioninputs,
+        \stdClass $cm
+    ): \stdClass {
+        global $DB, $CFG;
+
+        $courseid = (int) $cm->course;
+        $completionitems = $completioninputs['items'];
+        $toggledid = (string) (int) $completion->id;
+        $completionid = $completion->id;
+        $completiondetails = json_encode($completion);
 
         $lock = self::get_completion_lock($cmid, $userid);
         if (!$lock) {
@@ -1866,7 +1990,8 @@ class util extends \interactivevideo_util {
                snapshot. Overlapping or stale requests would otherwise drop previously-completed
                items from the completion while their flexbook_log rows survive, leaving log entries
                with no matching completion. */
-            $storeditems = array_values(array_filter($decodearray($record->completeditems), function ($itemid) use ($toggledid) {
+            $storeditems = self::decode_json_list($record->completeditems);
+            $storeditems = array_values(array_filter($storeditems, function ($itemid) use ($toggledid) {
                 return (string) $itemid !== $toggledid;
             }));
             if ($markdone) {
@@ -1876,7 +2001,7 @@ class util extends \interactivevideo_util {
 
             // Remove the detail item with the same id. A stored entry that no longer decodes is
             // dropped rather than allowed to abort the save.
-            $cdetails = array_filter($decodearray($record->completiondetails), function ($item) use ($toggledid) {
+            $cdetails = array_filter(self::decode_json_list($record->completiondetails), function ($item) use ($toggledid) {
                 $item = json_decode($item);
                 return is_object($item) && isset($item->id) && (string) (int) $item->id !== $toggledid;
             });
@@ -1905,9 +2030,14 @@ class util extends \interactivevideo_util {
                preserve the original completion instant once it has been reached: reports depend
                on it. */
             $threshold = $completioninputs['threshold'];
+            if ($completed === null) {
+                // A grader has no client snapshot to offer, so without a threshold complete means every reachable one.
+                $completed = !empty($completioninputs['reachable'])
+                    && !array_diff($completioninputs['reachable'], array_map('strval', $storeditems));
+            }
             $iscomplete = $threshold > 0
                 ? $record->completionpercentage >= $threshold
-                : (bool) $completed;
+                : $completed;
             if ($iscomplete) {
                 if (empty($record->timecompleted)) {
                     $record->timecompleted = time();
@@ -2088,6 +2218,74 @@ class util extends \interactivevideo_util {
         }
 
         return $record;
+    }
+
+    /**
+     * Record a completion a server-graded content type has judged: the trusted twin of save_progress().
+     *
+     * Overrides the parent's, whose body writes mod_interactivevideo's tables; keyed, as save_progress()
+     * here is, by course module id. PHP only, never a web service: the caller is the content type's own
+     * grader, which has checked the learner may answer and has scored the answer itself, so the detail is
+     * taken as given apart from its id and its XP. What is still checked here is what the caller cannot
+     * be trusted to have got right: the interaction must be a gradable one of this activity and of a
+     * server-graded type, and its XP is clamped to what the interaction is worth, the percent recomputed
+     * from it and the report view patched to match. From there it is save_progress()'s own write, through
+     * the same function. See docs/server-graded-items.md.
+     *
+     * @param int $cmid The flexbook course module id.
+     * @param int $userid The learner whose completion this is; never a guest.
+     * @param int $itemid The interaction id.
+     * @param array $detail The completion detail: xp, and any of reportView, duration, timecompleted
+     *      and the type's own keys. id and hasDetails are set here; a missing xp counts as 0.
+     * @param string $logdetails What the learner's log row for the interaction holds (its text1).
+     * @param bool $markdone True to record the completion, false to withdraw it with its log row.
+     * @param bool $replace Accepted for the parent's signature. Every write here already replaces the
+     *      interaction's previous detail and recomputes the total, with no floor, so a lower retake lowers it.
+     * @return \stdClass The updated progress record, as save_progress() returns it.
+     * @throws \coding_exception For a guest, or for an interaction whose content type is not server-graded.
+     * @throws \invalid_parameter_exception When the interaction is not a gradable one of this activity.
+     * @throws \moodle_exception When the completion lock cannot be acquired.
+     */
+    public static function record_graded_completion(
+        int $cmid,
+        int $userid,
+        int $itemid,
+        array $detail,
+        string $logdetails,
+        bool $markdone = true,
+        bool $replace = false
+    ): \stdClass {
+        if ($userid <= 1 || isguestuser($userid)) {
+            throw new \coding_exception('record_graded_completion() records a real user\'s completion');
+        }
+
+        $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, MUST_EXIST);
+        $toggledid = (string) $itemid;
+        $completioninputs = self::require_gradable_item($cmid, $toggledid);
+        $type = $completioninputs['types'][$toggledid];
+        if (!self::is_server_graded_type($type)) {
+            throw new \coding_exception("Interaction {$itemid} is not of a server-graded content type");
+        }
+
+        $completion = (object) $detail;
+        $completion->id = $itemid;
+        // Always true, so that withdrawing a completion removes the log row recording it.
+        $completion->hasDetails = true;
+        // The clamp reads a missing XP as 0, so sum_completed_xp() never credits the worth to a grader that sent none.
+        $completion = self::clamp_completion_detail($completion, $completioninputs['items'][$toggledid]);
+
+        return self::commit_item_completion(
+            $cmid,
+            $userid,
+            $completion,
+            $markdone,
+            $type,
+            $logdetails,
+            null,
+            true,
+            $completioninputs,
+            $cm
+        );
     }
 
     /**

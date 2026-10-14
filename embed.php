@@ -99,7 +99,10 @@ $PAGE->requires->js(
     true
 );
 
-$annotation = (array) mod_flexbook\util::get_item($id, $modulecontext->id);
+$annotation = (array) mod_flexbook\util::project_item_for_viewer(
+    mod_flexbook\util::get_item($id, $modulecontext->id),
+    $modulecontext
+);
 $annotation['prop'] = json_encode($contenttype);
 $annotation['displayoptions'] = 'inline';
 $annotation['completed'] = false;

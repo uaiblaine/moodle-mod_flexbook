@@ -218,11 +218,12 @@ final class replica_and_locks_test extends \advanced_testcase {
             }
         }
 
-        // The sound hint: a markdone can only move towards complete.
+        // The sound hint: a markdone can only move towards complete. save_progress() and
+        // record_graded_completion() both write through commit_item_completion().
         $util = file_get_contents(__DIR__ . '/../classes/util.php');
         $this->assertStringContainsString(
             '$markdone ? COMPLETION_COMPLETE : COMPLETION_UNKNOWN',
-            $this->body($util, 'save_progress')
+            $this->body($util, 'commit_item_completion')
         );
     }
 
