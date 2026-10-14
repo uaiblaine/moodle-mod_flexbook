@@ -23,14 +23,16 @@ defined('MOODLE_INTERNAL') || die();
 global $CFG;
 require_once($CFG->dirroot . '/mod/flexbook/lib.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
+require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/servergraded_contenttype.php');
 
 /**
  * Tests for the getcontent fragment callback.
  *
- * The interaction type in these fixtures is one no content type provides, so the callback takes its
- * "no handler for this row" branch and answers with the arguments it built. That is what makes the
- * rebuild observable: the payload comes back as JSON, and every value in it can be compared against
- * the row and against what the request tried to substitute.
+ * The interaction type in these fixtures is the test-only fbtestfixture_graded, whose get_content()
+ * answers with the arguments it was handed. That is what makes the rebuild observable: the payload
+ * comes back as JSON, and every value in it can be compared against the row and against what the
+ * request tried to substitute. A type no content type provides would not do: a learner gets nothing
+ * for such a row.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
@@ -43,11 +45,11 @@ final class fragment_getcontent_test extends \advanced_testcase {
     /** @var \stdClass The activity under test. */
     private $flexbook;
 
-    /** @var \stdClass An interaction whose type has no registered handler. */
+    /** @var \stdClass An interaction of the fixture type, which echoes its arguments. */
     private $item;
 
     /**
-     * One activity with one interaction of an unhandled type.
+     * One activity with one interaction of the fixture type.
      *
      * @return void
      */
@@ -56,8 +58,13 @@ final class fragment_getcontent_test extends \advanced_testcase {
         $this->resetAfterTest();
 
         $this->flexbook = $this->create_flexbook();
+        set_config(
+            'enablecontenttypes',
+            get_config('mod_flexbook', 'enablecontenttypes') . ',fbtestfixture_graded',
+            'mod_flexbook'
+        );
         $this->item = $this->create_item($this->flexbook, [
-            'type' => 'fixturetype',
+            'type' => 'testgraded',
             'content' => 'stored',
             'contentid' => 42,
         ]);

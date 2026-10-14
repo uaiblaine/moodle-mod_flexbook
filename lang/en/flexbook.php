@@ -245,6 +245,7 @@ $string['savedasdefaults'] = 'Defaults have been updated successfully.';
 $string['savelocktimeout'] = 'Your change could not be saved because another change to the same data is still in progress. Please try again in a moment.';
 $string['selectinteractiontypefor'] = 'Select an interaction type for "{$a}"';
 $string['selecttype'] = 'Select type';
+$string['servergradeditem'] = 'This interaction is graded by the server, so its completion cannot be saved from the browser.';
 $string['setasdefault'] = 'Set as defaults for this course';
 $string['setdefaultnothingselected'] = 'Select one or more interactions to set as defaults.';
 $string['settings'] = 'Settings';

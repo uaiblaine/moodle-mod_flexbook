@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5++++++] - 2026-10-15
+
+Server-graded interactions, as in `mod_interactivevideo` 2026101500, which is now the dependency
+floor. Version `2026101500`.
+
+### Added
+
+- **A content type can keep fields of its interactions away from learners.** Its `learner_item()`
+  decides what of each interaction a viewer without `mod/flexbook:edit` receives, on the player's
+  `annotations` block, the embed page and the arguments its `get_content()` is rendered with; editors
+  still receive the whole interaction. Interactions whose content type is not enabled are left out
+  for learners, who were never shown them.
+- **A content type can grade on the server.** One that declares `$servergraded` has every completion
+  save from the browser refused, marking done and un-marking alike, and records completions through
+  `\mod_flexbook\util::record_graded_completion()`, keyed by course module id, which writes the
+  completion, the XP (clamped to the interaction's), the log row, the grade, the outcomes and the
+  completion state exactly as a save does. No content type uses it yet. Developer contract:
+  `docs/server-graded-items.md`.
+
+### Changed
+
+- **The browser can no longer save the completion, the log row or a recording of a server-graded
+  interaction, or of one whose content type is not enabled.** Interactions of a disabled type used to
+  accept a completion save.
+- **A clamped XP no longer leaves the completion's percent and report text behind.** When a saved
+  completion claims more XP than the interaction is worth, its percent is recomputed and the XP shown
+  in the report is the clamped one, as in `mod_interactivevideo`.
+
 ## [1.5+++++] - 2026-10-14
 
 - The delete icon in a report cell is a labelled link marked `iv-report-cell-action`, and the cell is

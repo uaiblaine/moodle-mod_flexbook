@@ -460,8 +460,8 @@ if (!empty($cm->customdata['posterimage'])) {
     $datafortemplate['posterimage'] = clean_param($cm->customdata['posterimage'], PARAM_URL);
 }
 
-// Items.
-$items = mod_flexbook\util::get_items($cm->id, $modulecontext->id);
+// Items, as the content types let this viewer receive them.
+$items = mod_flexbook\util::get_items_for_viewer($cm->id, $modulecontext);
 
 $datafortemplate['containers'] = [
     ['id' => 'sequence', 'content' => $moduleinstance->sequence],

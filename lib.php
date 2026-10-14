@@ -945,6 +945,9 @@ function flexbook_reset_userdata($data) {
  * contentid taken from the request let any learner render any content bank item on the site by
  * naming its id alongside an interaction they could legitimately see.
  *
+ * For a viewer without mod/flexbook:edit the row goes through its content type's learner_item() first,
+ * and such a viewer gets an empty string for a row whose type no enabled content type declares.
+ *
  * @param array $arg The arguments.
  * @return string The content.
  */
@@ -963,6 +966,12 @@ function flexbook_output_fragment_getcontent($arg) {
     require_capability('mod/flexbook:view', $modulecontext);
 
     $wantseditmode = !empty($arg['editmode']);
+    $type = (string) $item->type;
+    // A content type's get_content() sees what the payloads would send this viewer, never more.
+    $item = \mod_flexbook\util::project_item_for_viewer($item, $modulecontext);
+    if ($item === null) {
+        return '';
+    }
     $arg = (array) $item;
     $arg['plugin'] = 'flexbook';
     if (empty($arg['contextid'])) {
@@ -982,7 +991,7 @@ function flexbook_output_fragment_getcontent($arg) {
             $classmap[(string) $activitytype['name']] = (string) $activitytype['class'];
         }
     }
-    $class = $classmap[$item->type] ?? '';
+    $class = $classmap[$type] ?? '';
     if ($class === '' || !class_exists($class)) {
         return json_encode($arg);
     }
