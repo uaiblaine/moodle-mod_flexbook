@@ -440,8 +440,6 @@ class mod_flexbook_mod_form extends moodleform_mod {
      * @return void
      */
     protected function apply_course_settings(&$defaultvalues) {
-        global $DB;
-
         $sitedefaults = flexbook_get_site_default_form_values();
         $skipkeys = [
             'courseid', 'contextid', 'id', 'grade', 'gradepass', 'gradecat',
@@ -457,14 +455,7 @@ class mod_flexbook_mod_form extends moodleform_mod {
 
         if (get_config('mod_flexbook', 'enablecoursesettings')) {
             $courseid = $this->get_course()->id;
-            $cache = \cache::make('mod_flexbook', 'fb_settings');
-            $settings = $cache->get($courseid);
-            if (!$settings) {
-                $settings = $DB->get_record('flexbook_settings', ['courseid' => $courseid]);
-                if ($settings) {
-                    $cache->set($courseid, $settings);
-                }
-            }
+            $settings = \mod_flexbook\util::get_course_settings($courseid);
             if ($settings) {
                 $displayoptions = json_decode($settings->displayoptions ?? '', true) ?: [];
                 $scalars = [

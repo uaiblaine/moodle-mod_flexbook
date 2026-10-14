@@ -48,6 +48,14 @@ class util extends \interactivevideo_util {
     public const LOG_LOCK_WAIT = 2;
 
     /**
+     * Seconds to wait for the sequence lock or the course defaults lock before giving up.
+     *
+     * Their holders read one row and write it back, so contention is sub-second; the editor's
+     * request fails with savelocktimeout rather than pinning a worker behind a stuck holder.
+     */
+    public const EDIT_LOCK_WAIT = 5;
+
+    /**
      * The completion columns that are written without the completion lock.
      *
      * save_interaction_data() sets these three, one column each, and deliberately does not take the
@@ -255,10 +263,47 @@ class util extends \interactivevideo_util {
         $cache = \cache::make('mod_flexbook', 'fb_items');
         $items = $cache->get($cmid);
         if ($items === false) {
-            $items = array_values($DB->get_records('flexbook_items', ['cmid' => $cmid]));
+            /* From the primary, because the entry has no TTL: a replica that has not yet seen an
+               interaction just added would publish the shorter list until the next edit. */
+            $items = self::read_from_primary(
+                function () use ($DB, $cmid) {
+                    return array_values($DB->get_records('flexbook_items', ['cmid' => $cmid]));
+                },
+                'flexbook_items'
+            );
             $cache->set($cmid, $items);
         }
         return (array) $items;
+    }
+
+    /**
+     * The course-level default settings of this activity, cache-first.
+     *
+     * Overrides the parent's method of the same name, whose argument means the same thing but which
+     * reads interactivevideo_settings. The read goes to the primary because what it returns is
+     * published into fb_settings, which has no TTL. A course without a row is not cached: the restore
+     * step inserts one without touching the cache, and a cached absence would hide it.
+     *
+     * @param int $courseid The course id.
+     * @return \stdClass|false The settings row, or false when the course has none.
+     */
+    public static function get_course_settings($courseid) {
+        global $DB;
+        $cache = \cache::make('mod_flexbook', 'fb_settings');
+        $settings = $cache->get($courseid);
+        if (!$settings) {
+            $settings = self::read_from_primary(
+                function () use ($DB, $courseid) {
+                    return $DB->get_record('flexbook_settings', ['courseid' => $courseid]);
+                },
+                'flexbook_settings'
+            );
+            if ($settings) {
+                $cache->set($courseid, $settings);
+            }
+        }
+        // A copy, so a caller editing the result cannot corrupt the statically accelerated entry.
+        return $settings ? (object) (array) $settings : false;
     }
 
     /**
@@ -370,7 +415,7 @@ class util extends \interactivevideo_util {
      * @param array $completionitems Map of item id => configured xp, from get_completion_inputs().
      * @return float The total earned XP.
      */
-    protected static function sum_completed_xp(array $details, array $completeditems, array $completionitems) {
+    public static function sum_completed_xp(array $details, array $completeditems, array $completionitems) {
         $completeditems = array_map('strval', $completeditems);
         $earned = 0;
         foreach ($details as $detail) {
@@ -429,8 +474,10 @@ class util extends \interactivevideo_util {
      * @return \stdClass The completion record.
      */
     public static function get_or_create_progress($cmid, $userid, $courseid = 0, $lockheld = false) {
-        global $DB;
-        $record = $DB->get_record('flexbook_completion', ['cmid' => $cmid, 'userid' => $userid]);
+        /* Both reads from the primary, because the answer decides whether to insert. The lock
+           serialises the writers, but a replica that is behind reports no row for a learner who
+           already has one, and the create path then mints the duplicate the lock exists to prevent. */
+        $record = self::read_progress_from_primary($cmid, $userid);
         if ($record) {
             return $record;
         }
@@ -440,7 +487,7 @@ class util extends \interactivevideo_util {
         $lock = self::get_completion_lock($cmid, $userid);
         try {
             // Re-check inside the lock: another request may have created it meanwhile.
-            $record = $DB->get_record('flexbook_completion', ['cmid' => $cmid, 'userid' => $userid]);
+            $record = self::read_progress_from_primary($cmid, $userid);
             if (!$record) {
                 $record = self::create_progress($cmid, $userid, $courseid);
             }
@@ -450,6 +497,35 @@ class util extends \interactivevideo_util {
             }
         }
         return $record;
+    }
+
+    /**
+     * The completion row of one learner in one activity, read from the primary database.
+     *
+     * For every caller whose answer decides a write. Duplicate rows, which replica lag made before
+     * these reads were routed, are tolerated here and merged by \mod_flexbook\completion_reconciler:
+     * the oldest row is the one the reconciler keeps, so it is the one returned.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The user id.
+     * @return \stdClass|false The completion record, or false when there is none.
+     */
+    public static function read_progress_from_primary($cmid, $userid) {
+        global $DB;
+        return self::read_from_primary(
+            function () use ($DB, $cmid, $userid) {
+                $records = $DB->get_records(
+                    'flexbook_completion',
+                    ['cmid' => $cmid, 'userid' => $userid],
+                    'id ASC',
+                    '*',
+                    0,
+                    1
+                );
+                return $records ? reset($records) : false;
+            },
+            'flexbook_completion'
+        );
     }
 
     /**
@@ -676,6 +752,48 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Rewrite an activity's interaction sequence under its own lock.
+     *
+     * Every writer of flexbook.sequence goes through here. Two editors adding interactions at once
+     * each read the sequence, add their id and write it back, and without the lock the second write
+     * drops the first id: the interaction exists but is missing from the book. The read comes from
+     * the primary for the same reason — a lagging replica is just another way to read a sequence
+     * that predates the previous holder's write. Only the one column is written, so nothing else
+     * on the row read here can be put back.
+     *
+     * @param int $instanceid The flexbook instance id.
+     * @param callable $modify Receives the current ids as a list of strings and returns the new list.
+     * @return string|null The sequence written, or null when the instance does not exist.
+     * @throws \moodle_exception When the sequence lock cannot be acquired.
+     */
+    public static function modify_sequence($instanceid, callable $modify) {
+        global $DB;
+        $instanceid = (int) $instanceid;
+        $lockfactory = \core\lock\lock_config::get_lock_factory('mod_flexbook_sequence');
+        $lock = $lockfactory->get_lock("sequence_{$instanceid}", self::EDIT_LOCK_WAIT);
+        if (!$lock) {
+            throw new \moodle_exception('savelocktimeout', 'mod_flexbook');
+        }
+        try {
+            $current = self::read_from_primary(
+                function () use ($DB, $instanceid) {
+                    return $DB->get_field('flexbook', 'sequence', ['id' => $instanceid]);
+                },
+                'flexbook'
+            );
+            if ($current === false) {
+                return null;
+            }
+            $sequence = array_values(array_filter(explode(',', (string) $current)));
+            $sequence = implode(',', $modify($sequence));
+            $DB->set_field('flexbook', 'sequence', $sequence, ['id' => $instanceid]);
+            return $sequence;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
      * Append imported item ids to a flexbook instance sequence.
      *
      * @param int $instanceid The flexbook instance id (annotationid).
@@ -684,25 +802,20 @@ class util extends \interactivevideo_util {
      * @return string The updated sequence string.
      */
     public static function append_to_sequence($instanceid, array $newids, $afterid = 0) {
-        global $DB;
         if (empty($newids)) {
             return '';
         }
-        $flexbook = $DB->get_record('flexbook', ['id' => $instanceid]);
-        if (!$flexbook) {
-            return '';
-        }
-        $sequence = array_values(array_filter(explode(',', (string) $flexbook->sequence)));
-        if ($afterid && ($index = array_search((string) $afterid, $sequence)) !== false) {
-            array_splice($sequence, $index + 1, 0, $newids);
-        } else {
-            foreach ($newids as $newid) {
-                $sequence[] = $newid;
+        $sequence = self::modify_sequence($instanceid, function (array $sequence) use ($newids, $afterid) {
+            if ($afterid && ($index = array_search((string) $afterid, $sequence)) !== false) {
+                array_splice($sequence, $index + 1, 0, $newids);
+            } else {
+                foreach ($newids as $newid) {
+                    $sequence[] = $newid;
+                }
             }
-        }
-        $flexbook->sequence = implode(',', $sequence);
-        $DB->update_record('flexbook', $flexbook);
-        return $flexbook->sequence;
+            return $sequence;
+        });
+        return $sequence ?? '';
     }
 
     /**
@@ -1176,7 +1289,14 @@ class util extends \interactivevideo_util {
         global $DB;
         $deleteditem = $DB->get_record('flexbook_items', ['id' => $id], 'id, annotationid, advanced', IGNORE_MISSING);
         $DB->delete_records('flexbook_items', ['id' => $id]);
-        $logs = $DB->get_records('flexbook_log', ['annotationid' => $id]);
+        /* From the primary: the rows all go below whatever this says, but the files of a log the
+           replica has not seen would stay behind with nothing pointing at them. */
+        $logs = self::read_from_primary(
+            function () use ($DB, $id) {
+                return $DB->get_records('flexbook_log', ['annotationid' => $id]);
+            },
+            'flexbook_log'
+        );
         $fs = get_file_storage();
         // Delete files.
         $fs->delete_area_files($contextid, 'mod_flexbook', 'content', $id);
@@ -1246,11 +1366,7 @@ class util extends \interactivevideo_util {
         }
 
         // Handle sequence insertion.
-        $flexbook = $DB->get_record('flexbook', ['id' => $item->annotationid]);
-        if ($flexbook) {
-            $sequence = explode(',', $flexbook->sequence);
-            $sequence = array_filter($sequence); // Remove empty values.
-
+        self::modify_sequence($item->annotationid, function (array $sequence) use ($item, $anchorid) {
             if (self::is_global_item($item)) {
                 // Global interactions are always pinned at the top of the sequence.
                 array_unshift($sequence, $item->id);
@@ -1261,10 +1377,8 @@ class util extends \interactivevideo_util {
                 // Append to end.
                 $sequence[] = $item->id;
             }
-
-            $flexbook->sequence = implode(',', $sequence);
-            $DB->update_record('flexbook', $flexbook);
-        }
+            return $sequence;
+        });
 
         self::invalidate_items_cache($item->cmid);
 
@@ -1419,7 +1533,10 @@ class util extends \interactivevideo_util {
             return [$progress, $new];
         }
 
-        $record = $DB->get_record('flexbook_completion', ['cmid' => $cmid, 'userid' => $userid]);
+        /* From the primary: the player resumes from this row and the next save merges into what it
+           shows, so a copy from before the learner's last save would hand back work already done as
+           undone. */
+        $record = self::read_progress_from_primary($cmid, $userid);
         if ($record) {
             return [$record, false];
         }
@@ -1443,7 +1560,7 @@ class util extends \interactivevideo_util {
 
                The learner gets a record with no id, which says there is nothing to attach to yet —
                the first save_progress() creates the row under the lock, properly. */
-            $record = $DB->get_record('flexbook_completion', ['cmid' => $cmid, 'userid' => $userid]);
+            $record = self::read_progress_from_primary($cmid, $userid);
             if (!$record) {
                 $record = self::transient_progress($cmid, $userid, (int) $courseid);
             }
@@ -1580,7 +1697,8 @@ class util extends \interactivevideo_util {
 
         try {
             // We already hold the lock, so the create path must not try to take it again — the
-            // configured lock factory may not be reentrant.
+            // configured lock factory may not be reentrant. The row merged and written back below is
+            // read from the primary there, before the transaction opens.
             $record = self::get_or_create_progress($cmid, $userid, $courseid, true);
 
             // Keep the completion update and the log writes atomic so the two tables can never
@@ -1660,22 +1778,18 @@ class util extends \interactivevideo_util {
                     ]);
                 } else {
                     $logcontextid = \context_module::instance($cm->id)->id;
-                    // Check if the log already exists.
-                    $existing = $DB->get_record('flexbook_log', [
-                        'annotationid' => $completion->id,
-                        'userid' => $userid,
-                        'completionid' => $record->id,
-                    ]);
+                    // Check if the log already exists. Inside the transaction, so on the primary.
+                    $existing = self::newest_log(
+                        'annotationid = :annotationid AND userid = :userid AND completionid = :completionid',
+                        ['annotationid' => $completion->id, 'userid' => $userid, 'completionid' => $record->id]
+                    );
                     if (!$existing) {
                         /* A log made before the completion, such as one holding a recording from H5P
                            content: use it, so there is one log for the interaction. Scoped to this
                            activity and learner like every other log read here. */
-                        $existing = $DB->get_record_select(
-                            'flexbook_log',
+                        $existing = self::newest_log(
                             'annotationid = :annotationid AND userid = :userid AND cmid = :cmid AND completionid IS NULL',
-                            ['annotationid' => $completion->id, 'userid' => $userid, 'cmid' => $cm->id],
-                            '*',
-                            IGNORE_MULTIPLE
+                            ['annotationid' => $completion->id, 'userid' => $userid, 'cmid' => $cm->id]
                         );
                     }
                     if (!$existing) {
@@ -1795,7 +1909,19 @@ class util extends \interactivevideo_util {
                    passed because this can be a teacher saving on a learner's behalf, and the
                    unqualified call updated whoever was logged in. */
                 $completioninfo = new \completion_info(get_course($courseid));
-                $completioninfo->update_state($cminfo, COMPLETION_UNKNOWN, $userid);
+                /* The plugin's rules route their own reads; this is for core's read of the stored
+                   state it compares against, which only 5.2 can pin from outside the statement.
+                   grade_update() above can outlast the write-stamp on a large course, hence here. */
+                if (self::uses_read_replica()) {
+                    self::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
+                }
+                /* A markdone can only move a rule towards complete, so update_state may take its early
+                   exit. The percentage counts stored items against a denominator the save does not touch,
+                   reachend reads a column this path never clears, and the content types' presence rules
+                   (local_ivquiz's completeexitquiz among them) look for a detail entry that the save
+                   replaces rather than removes. Un-marking can regress and says so. A grade drop is
+                   re-derived by core from grade_update() itself. */
+                $completioninfo->update_state($cminfo, $markdone ? COMPLETION_COMPLETE : COMPLETION_UNKNOWN, $userid);
                 $record->overallcomplete = $completioninfo->internal_get_state($cminfo, $userid, null);
             }
         }
@@ -1995,7 +2121,15 @@ class util extends \interactivevideo_util {
      */
     protected static function delete_completion_row($contextid, $recordid) {
         global $DB;
-        $owner = $DB->get_record('flexbook_completion', ['id' => $recordid], 'cmid, userid');
+        /* Every read here decides what is deleted, so all come from the primary: a row the replica
+           has not seen yet would be deleted without its owner's lock, and logs it has not seen would
+           keep their files and their personal data past an approved erasure. */
+        $owner = self::read_from_primary(
+            function () use ($DB, $recordid) {
+                return $DB->get_record('flexbook_completion', ['id' => $recordid], 'cmid, userid');
+            },
+            'flexbook_completion'
+        );
         $lock = null;
         if ($owner) {
             $lock = self::get_completion_lock($owner->cmid, $owner->userid);
@@ -2005,7 +2139,12 @@ class util extends \interactivevideo_util {
         }
         try {
             $DB->delete_records('flexbook_completion', ['id' => $recordid]);
-            $logs = $DB->get_records('flexbook_log', ['completionid' => $recordid], 'id', 'id, userid');
+            $logs = self::read_from_primary(
+                function () use ($DB, $recordid) {
+                    return $DB->get_records('flexbook_log', ['completionid' => $recordid], 'id', 'id, userid');
+                },
+                'flexbook_log'
+            );
             if ($logs) {
                 $fs = get_file_storage();
                 foreach ($logs as $log) {
@@ -2055,12 +2194,18 @@ class util extends \interactivevideo_util {
             /* The files first, and by the ids of the rows about to go: every one of them is stored
                under its log row's id, so once the row is deleted nothing can find the file again.
                Erasing the rows alone left the learner's uploads and editor content on disk with no
-               record pointing at them — the opposite of what the request asked for. */
-            $logids = $DB->get_fieldset_select(
-                'flexbook_log',
-                'id',
-                'cmid = :cmid AND userid = :userid',
-                ['cmid' => $cmid, 'userid' => $userid]
+               record pointing at them — the opposite of what the request asked for. From the primary,
+               or a log the replica has not seen keeps its files once its row is gone. */
+            $logids = self::read_from_primary(
+                function () use ($DB, $cmid, $userid) {
+                    return $DB->get_fieldset_select(
+                        'flexbook_log',
+                        'id',
+                        'cmid = :cmid AND userid = :userid',
+                        ['cmid' => $cmid, 'userid' => $userid]
+                    );
+                },
+                'flexbook_log'
             );
             if ($logids) {
                 $contextid = \context_module::instance($cmid)->id;
@@ -2094,9 +2239,18 @@ class util extends \interactivevideo_util {
      */
     public static function delete_progress_by_id($contextid, $recordid, $courseid, $cmid) {
         global $CFG, $DB;
-        // Read before the row goes: afterwards nothing says whose outcome ratings to clear.
-        $owner = $DB->get_field('flexbook_completion', 'userid', ['id' => $recordid], IGNORE_MISSING);
+        // Read before the row goes, and from the primary: afterwards nothing says whose outcome ratings to clear.
+        $owner = self::read_from_primary(
+            function () use ($DB, $recordid) {
+                return $DB->get_field('flexbook_completion', 'userid', ['id' => $recordid], IGNORE_MISSING);
+            },
+            'flexbook_completion'
+        );
         $userids = self::delete_completion_row($contextid, $recordid);
+        // The row's own learner, whether or not they had logs: their activity completion read this row.
+        if ($owner) {
+            $userids = array_values(array_unique(array_merge($userids, [(int) $owner])));
+        }
 
         // Update completion state.
         $cm = get_coursemodule_from_id('flexbook', $cmid);
@@ -2106,6 +2260,11 @@ class util extends \interactivevideo_util {
             $course->id = $courseid;
             $completion = new \completion_info($course);
             foreach ($userids as $userid) {
+                /* Re-armed per user: the plugin's rules route their own reads, this is for core's read
+                   of the stored state it compares against. */
+                if (self::uses_read_replica()) {
+                    self::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
+                }
                 $completion->update_state($cm, null, $userid);
             }
         }
@@ -2132,9 +2291,14 @@ class util extends \interactivevideo_util {
      */
     public static function delete_progress_by_ids($contextid, $recordids, $courseid, $cmid) {
         global $CFG, $DB;
-        // Read before the rows go: afterwards nothing says whose outcome ratings to clear.
+        // Read before the rows go, and from the primary: afterwards nothing says whose outcome ratings to clear.
         $owners = array_column(
-            $DB->get_records_list('flexbook_completion', 'id', $recordids, '', 'id, userid'),
+            self::read_from_primary(
+                function () use ($DB, $recordids) {
+                    return $DB->get_records_list('flexbook_completion', 'id', $recordids, '', 'id, userid');
+                },
+                'flexbook_completion'
+            ),
             'userid'
         );
         /* One lock per learner rather than one for the batch: the lock is per (course module, user),
@@ -2146,7 +2310,8 @@ class util extends \interactivevideo_util {
         foreach ($recordids as $recordid) {
             $userids = array_merge($userids, self::delete_completion_row($contextid, $recordid));
         }
-        $userids = array_values(array_unique($userids));
+        // Every row's own learner too, whether or not they had logs.
+        $userids = array_values(array_unique(array_map('intval', array_merge($userids, $owners))));
 
         // Update completion state.
         $cm = get_coursemodule_from_id('flexbook', $cmid);
@@ -2156,6 +2321,11 @@ class util extends \interactivevideo_util {
             $course->id = $courseid;
             $completion = new \completion_info($course);
             foreach ($userids as $userid) {
+                /* Re-armed per user: the plugin's rules route their own reads, this is for core's read
+                   of the stored state it compares against. */
+                if (self::uses_read_replica()) {
+                    self::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
+                }
                 $completion->update_state($cm, null, $userid);
             }
         }
@@ -2189,7 +2359,13 @@ class util extends \interactivevideo_util {
             $cmid = $cm->id;
         }
         $criteria = ['userid' => $userid, 'annotationid' => $itemid, 'cmid' => $cmid];
-        $logs = $DB->get_records('flexbook_log', $criteria);
+        // From the primary: a log the replica has not seen would lose its row and keep its files.
+        $logs = self::read_from_primary(
+            function () use ($DB, $criteria) {
+                return $DB->get_records('flexbook_log', $criteria);
+            },
+            'flexbook_log'
+        );
         if (!$logs) {
             return;
         }
@@ -2244,7 +2420,13 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('locktimeout', 'mod_flexbook');
         }
         try {
-            $completion = $DB->get_record('flexbook_completion', ['id' => $id]);
+            // From the primary: the lock orders the writers, only the primary has the last one's commit.
+            $completion = self::read_from_primary(
+                function () use ($DB, $id) {
+                    return $DB->get_record('flexbook_completion', ['id' => $id], '*', MUST_EXIST);
+                },
+                'flexbook_completion'
+            );
             $completeditems = json_decode($completion->completeditems);
             if (!is_array($completeditems)) {
                 $completeditems = [];
@@ -2341,7 +2523,7 @@ class util extends \interactivevideo_util {
      * @param float $totalmax The XP the activity's gradable interactions are worth in total.
      * @return void
      */
-    protected static function push_grade_from_xp($cmid, $userid, $earned, $totalmax) {
+    public static function push_grade_from_xp($cmid, $userid, $earned, $totalmax) {
         global $CFG;
         require_once($CFG->libdir . '/gradelib.php');
 
@@ -2433,7 +2615,13 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('locktimeout', 'mod_flexbook');
         }
         try {
-            $record = $DB->get_record('flexbook_completion', ['id' => $id]);
+            // From the primary: the lock orders the writers, only the primary has the last one's commit.
+            $record = self::read_from_primary(
+                function () use ($DB, $id) {
+                    return $DB->get_record('flexbook_completion', ['id' => $id]);
+                },
+                'flexbook_completion'
+            );
             if (!$record) {
                 return json_encode(['error' => 'Completion record not found']);
             }
@@ -2631,11 +2819,7 @@ class util extends \interactivevideo_util {
                     $record->completionid = (int) self::get_or_create_progress($cmid, $userid, 0, true)->id;
                 } else {
                     // Without the lock, read what is there rather than create a competing row.
-                    $existingcompletion = $DB->get_record(
-                        'flexbook_completion',
-                        ['cmid' => $cmid, 'userid' => $userid],
-                        'id'
-                    );
+                    $existingcompletion = self::read_progress_from_primary($cmid, $userid);
                     $record->completionid = $existingcompletion ? (int) $existingcompletion->id : 0;
                 }
             }
@@ -2645,10 +2829,16 @@ class util extends \interactivevideo_util {
                 /* The key stays (userid, annotationid). Adding completionid to it would separate a
                    draft written before the completion row existed from the save that follows it,
                    and the content types' resume paths read back the one row this replace exists to
-                   keep overwriting. */
-                $existingrecord = $DB->get_record(
-                    'flexbook_log',
-                    ['userid' => $userid, 'annotationid' => $annotationid]
+                   keep overwriting. From the primary, because a replica that has not seen the row
+                   makes this insert a second one. */
+                $existingrecord = self::read_from_primary(
+                    function () use ($DB, $userid, $annotationid) {
+                        return self::newest_log(
+                            'userid = :userid AND annotationid = :annotationid',
+                            ['userid' => $userid, 'annotationid' => $annotationid]
+                        );
+                    },
+                    'flexbook_log'
                 );
             }
             $writtenid = 0;
@@ -2690,6 +2880,23 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * The newest log row matching a condition, or false.
+     *
+     * Merged completion rows can leave several logs for one (learner, interaction), and a get_record()
+     * on them warns and returns whichever the database likes. The most recently modified row (highest
+     * id on a tie) is the one a replace should update, so later saves converge on it and nothing is deleted.
+     *
+     * @param string $select SQL condition on flexbook_log.
+     * @param array $params Named parameters of the condition.
+     * @return \stdClass|false The row, or false when none matches.
+     */
+    public static function newest_log(string $select, array $params) {
+        global $DB;
+        $rows = $DB->get_records_select('flexbook_log', $select, $params, 'timemodified DESC, id DESC', '*', 0, 1);
+        return $rows ? reset($rows) : false;
+    }
+
+    /**
      * The learner's log row for an interaction, created under the completion lock when there is none.
      *
      * The counterpart of {@see \mod_interactivevideo\local\recording_store::get_log_id()}, which reads
@@ -2717,13 +2924,19 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('locktimeout', 'mod_flexbook');
         }
         try {
-            $existing = $DB->get_records(
-                'flexbook_log',
-                ['userid' => $userid, 'annotationid' => $itemid, 'cmid' => $cmid],
-                'id DESC',
-                'id',
-                0,
-                1
+            // From the primary: this decides between reusing the row and inserting another.
+            $existing = self::read_from_primary(
+                function () use ($DB, $userid, $itemid, $cmid) {
+                    return $DB->get_records(
+                        'flexbook_log',
+                        ['userid' => $userid, 'annotationid' => $itemid, 'cmid' => $cmid],
+                        'timemodified DESC, id DESC',
+                        'id',
+                        0,
+                        1
+                    );
+                },
+                'flexbook_log'
             );
             if ($existing) {
                 return (int) reset($existing)->id;
@@ -2779,7 +2992,20 @@ class util extends \interactivevideo_util {
         }
         $sql = "SELECT * FROM {flexbook_log} WHERE {$where} ORDER BY
         timecreated DESC";
-        $records = $DB->get_records_sql($sql, $params);
+        /* A read of one user's logs is a resume, and what they submitted a moment ago has to be there or
+           the content type redraws it unanswered — and the next save starts from that. That holds for a
+           teacher saving on the learner's behalf as much as for the learner. Only a read across several
+           users is a report, a view of the past that can take the replica's copy. */
+        if (count($userids) === 1) {
+            $records = self::read_from_primary(
+                function () use ($DB, $sql, $params) {
+                    return $DB->get_records_sql($sql, $params);
+                },
+                'flexbook_log'
+            );
+        } else {
+            $records = $DB->get_records_sql($sql, $params);
+        }
         foreach ($records as $record) {
             $record->formattedtimecreated = userdate($record->timecreated, get_string('strftimedatetime', 'langconfig'));
             $record->formattedtimemodified = userdate($record->timemodified, get_string('strftimedatetime', 'langconfig'));
@@ -2859,15 +3085,37 @@ class util extends \interactivevideo_util {
             }
             $record->timecreated = time();
             $record->timemodified = time();
-            $existingrecord = $DB->get_record('flexbook_defaults', [
-                'type' => $record->type,
-                'courseid' => $record->courseid,
-            ], 'id', IGNORE_MISSING);
-            if ($existingrecord) {
-                $record->id = $existingrecord->id;
-                $DB->update_record('flexbook_defaults', $record);
-            } else {
-                $record->id = $DB->insert_record('flexbook_defaults', $record);
+
+            /* Check-then-insert with no unique index behind it, so two saves of the same type would
+               both insert: serialised per (course, type), with the check read from the primary. */
+            $lock = \core\lock\lock_config::get_lock_factory('mod_flexbook_defaults')
+                ->get_lock("defaults_{$record->courseid}_" . sha1((string) $record->type), self::EDIT_LOCK_WAIT);
+            if (!$lock) {
+                throw new \moodle_exception('savelocktimeout', 'mod_flexbook');
+            }
+            try {
+                $existingrecord = self::read_from_primary(
+                    function () use ($DB, $record) {
+                        $rows = $DB->get_records(
+                            'flexbook_defaults',
+                            ['type' => $record->type, 'courseid' => $record->courseid],
+                            'id ASC',
+                            'id',
+                            0,
+                            1
+                        );
+                        return $rows ? reset($rows) : false;
+                    },
+                    'flexbook_defaults'
+                );
+                if ($existingrecord) {
+                    $record->id = $existingrecord->id;
+                    $DB->update_record('flexbook_defaults', $record);
+                } else {
+                    $record->id = $DB->insert_record('flexbook_defaults', $record);
+                }
+            } finally {
+                $lock->release();
             }
             $saved[] = $record;
         }

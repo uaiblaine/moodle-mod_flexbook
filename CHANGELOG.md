@@ -2,6 +2,55 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5++] - 2026-10-13
+
+Read-replica and lock fixes. On a site with `$CFG->dboptions['readonly']`, core sends a table's
+reads to the primary only after a write to it in the same request, so a read that decides a write
+could still be answered by a replica that had not seen the previous request's commit. Version
+`2026101300`.
+
+### Fixed
+
+- **Every read that decides a write, or is published into a cache, now goes to the primary**
+  (`read_from_primary()` inherited from `mod_interactivevideo`): the completion lookups that choose
+  between insert and update (`get_or_create_progress`, `get_progress`, `save_log`), the in-lock
+  re-reads of `delete_completion_data` and `override_completion_xp`, the log lookups of `save_log`
+  and `get_or_create_recording_log`, the learner's own log read on resume, the reads that decide
+  what a deletion removes (completion rows, logs and their files, the privacy erasure's user list,
+  the bulk progress delete), and the reads behind the `fb_items` and `fb_settings` caches, which
+  have no TTL.
+- **Course settings are read in one place**, `util::get_course_settings()`, used by the activity
+  form and the course settings form; the form no longer edits the cached object in place, and a
+  course without settings is not cached, so a restored row is seen at once.
+- **The interaction sequence is written under a per-activity lock**, read from the primary inside
+  it, and written as the one column: two editors adding interactions at once no longer drop one of
+  them from the book, and the write no longer puts back the rest of the activity row as it was
+  read. A busy lock refuses with `savelocktimeout`.
+- **Course interaction defaults are saved under a per-(course, type) lock**, so two saves cannot
+  insert two rows for one type; rows already duplicated are tolerated, the oldest updated.
+- **Core's activity-completion re-derivation is pinned to the primary** before every
+  `update_state()` on Moodle 5.2+, and a markdone passes `COMPLETION_COMPLETE` so core can skip a
+  derivation that cannot change anything. Deleting a progress record re-derives its owner's
+  completion even when they had no log rows.
+
+### Added
+
+- **A nightly task merges duplicate completion rows** (`\mod_flexbook\task\reconcile_completion`,
+  `\mod_flexbook\completion_reconciler`) that replica lag created: items, details and logs move to
+  the oldest row, XP and the percentage are recomputed, the earliest completion and reached-the-end
+  instants are kept, under the learner's completion lock.
+- **The reconciler isolates each pair** (a pair that throws is reported as `[FAIL]`, counted as
+  `failed` and the run goes on), stamps `timecompleted` when the union of two below-threshold rows
+  reaches the threshold, keeps the earliest `timeended` of the pair whichever row holds it, re-rates
+  the activity's outcomes from the merged row. No log is deleted: logs are repointed to the
+  survivor, and the readers that expect one log per (learner, interaction) take the newest
+  deterministically (`util::newest_log()`), so a replace converges on it without a warning.
+- **A reorder in the editor merges** with what the activity holds instead of replacing it: an
+  interaction added after the editor loaded is kept (appended, globals first), a posted id that no
+  longer exists is dropped, and an id that belongs to another activity is still refused.
+- **A read of one user's logs goes to the primary** for any caller, so a teacher saving on a
+  learner's behalf resumes from the same row the save will update.
+
 ## [1.5+] - 2026-10-04
 
 Merges upstream `sokunthearithmakara/moodle-mod_flexbook` up to `a1765b4`, their 1.5: three commits,

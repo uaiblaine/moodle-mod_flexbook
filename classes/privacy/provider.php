@@ -309,7 +309,14 @@ class provider implements
                 SELECT DISTINCT userid
                   FROM {flexbook_log}
                  WHERE cmid = :logcmid";
-        $userids = $DB->get_fieldset_sql($sql, ['cmid' => $context->instanceid, 'logcmid' => $context->instanceid]);
+        // From the primary: a learner the replica has not seen yet would keep their data past the erasure.
+        $userids = \mod_flexbook\util::read_from_primary(
+            function () use ($DB, $sql, $context) {
+                return $DB->get_fieldset_sql($sql, ['cmid' => $context->instanceid, 'logcmid' => $context->instanceid]);
+            },
+            'flexbook_completion',
+            'flexbook_log'
+        );
         foreach ($userids as $userid) {
             \mod_flexbook\util::delete_user_data_for_cm($context->instanceid, $userid);
         }

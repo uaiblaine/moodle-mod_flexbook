@@ -358,38 +358,54 @@ class actions extends external_api {
             fn($id) => $id > 0
         );
 
-        // Validate that every ID actually belongs to this flexbook instance.
-        if (!empty($ids)) {
-            [$insql, $inparams] = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED);
-            $inparams['cmid'] = $cm->id;
-            $records = $DB->get_records_select(
-                'flexbook_items',
-                "id $insql AND cmid = :cmid",
-                $inparams,
-                '',
-                'id, timestamp'
+        /* The posted order is merged with what the activity holds, not stored whole: an interaction added
+           after the editor loaded (by an import or a second editor) is absent from the post and would
+           otherwise leave the book. What the lock does is keep this write out of another writer's
+           read-modify-write. A posted id that exists nowhere is an interaction deleted since the editor
+           loaded, and is dropped; one that exists in another activity is a forgery and is refused. */
+        $sequence = util::modify_sequence($instanceid, function () use ($DB, $ids, $cm) {
+            // From the primary, or an interaction added a moment ago is dropped from the book.
+            [$records, $foreignids] = util::read_from_primary(
+                function () use ($DB, $ids, $cm) {
+                    $own = $DB->get_records('flexbook_items', ['cmid' => $cm->id], 'id ASC', 'id, timestamp');
+                    $unknown = array_diff($ids, array_map('intval', array_keys($own)));
+                    $foreign = [];
+                    if ($unknown) {
+                        [$insql, $inparams] = $DB->get_in_or_equal($unknown, SQL_PARAMS_NAMED);
+                        $foreign = $DB->get_fieldset_select('flexbook_items', 'id', "id $insql", $inparams);
+                    }
+                    return [$own, $foreign];
+                },
+                'flexbook_items'
             );
-            if (count($records) !== count($ids)) {
+            if ($foreignids) {
                 throw new \moodle_exception('invalidsequence', 'mod_flexbook');
             }
 
+            $ordered = [];
+            foreach ($ids as $id) {
+                if (isset($records[$id])) {
+                    $ordered[$id] = $id;
+                }
+            }
+            // Interactions the editor did not know about follow, in creation order.
+            foreach (array_keys($records) as $id) {
+                $ordered[(int) $id] = (int) $id;
+            }
+
             // Global interactions (timestamp < 0) are always pinned to the top,
-            // preserving their submitted relative order; sequential items follow.
+            // preserving their relative order; sequential items follow.
             $globalids = [];
             $sequentialids = [];
-            foreach ($ids as $id) {
+            foreach ($ordered as $id) {
                 if (util::is_global_item($records[$id])) {
                     $globalids[] = $id;
                 } else {
                     $sequentialids[] = $id;
                 }
             }
-            $ids = array_merge($globalids, $sequentialids);
-        }
-
-        $sequence = implode(',', $ids);
-
-        $DB->set_field('flexbook', 'sequence', $sequence, ['id' => $instanceid]);
+            return array_merge($globalids, $sequentialids);
+        }) ?? '';
 
         return ['status' => 'success', 'data' => $sequence];
     }
@@ -684,6 +700,10 @@ class actions extends external_api {
                     if ($cminfo->completion > 1) {
                         require_once($CFG->dirroot . '/lib/completionlib.php');
                         $completion = new \completion_info(get_course($courseid));
+                        // For core's read of the stored state it compares against; the rules route their own.
+                        if (util::uses_read_replica()) {
+                            util::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
+                        }
                         $completion->update_state($cminfo, COMPLETION_UNKNOWN, $record->userid);
                         $overallcomplete = $completion->internal_get_state($cminfo, $record->userid, null);
                     }
@@ -806,8 +826,19 @@ class actions extends external_api {
         if (empty($ids)) {
             throw new \moodle_exception('invalidrecord', 'error');
         }
+        /* The rows deleted, and whose events are raised, are decided by these reads, so they come
+           from the primary: a row the replica has not seen yet must not be refused as missing. */
+        $completions = util::read_from_primary(
+            function () use ($DB, $ids) {
+                return $DB->get_records_list('flexbook_completion', 'id', $ids);
+            },
+            'flexbook_completion'
+        );
         foreach ($ids as $id) {
-            $completion = $DB->get_record('flexbook_completion', ['id' => $id], '*', MUST_EXIST);
+            if (!isset($completions[$id])) {
+                throw new \dml_missing_record_exception('flexbook_completion');
+            }
+            $completion = $completions[$id];
             /* Each record must belong to the activity that was authorised. Without this the
                capability held here would reach every completion row on the site, since the ids are
                named by the caller and nothing tied them to this course module. */
@@ -821,8 +852,8 @@ class actions extends external_api {
             }
         }
 
-        // Read the owners before the rows go: afterwards there is nothing left to attribute to.
-        $owners = $DB->get_records_list('flexbook_completion', 'id', $ids, '', 'id, userid');
+        // The owners, kept before the rows go: afterwards there is nothing left to attribute to.
+        $owners = $completions;
 
         if (count($ids) == 1) {
             util::delete_progress_by_id($context->id, $ids[0], $cm->course, $cm->id);
