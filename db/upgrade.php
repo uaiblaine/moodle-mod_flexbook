@@ -75,6 +75,28 @@ function xmldb_flexbook_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026090500, 'flexbook');
     }
 
+    if ($oldversion < 2026101400) {
+        // The scheduled reconciler walks the rows created since its last run by (timecreated, id).
+        $table = new xmldb_table('flexbook_completion');
+        $index = new xmldb_index('timecreatedid', XMLDB_INDEX_NOTUNIQUE, ['timecreated', 'id']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+
+        upgrade_mod_savepoint(true, 2026101400, 'flexbook');
+    }
+
+    if ($oldversion < 2026101401) {
+        // Every learner lookup, the reconciler's probe included, filters on (cmid, userid).
+        $table = new xmldb_table('flexbook_completion');
+        $pairindex = new xmldb_index('cmiduserid', XMLDB_INDEX_NOTUNIQUE, ['cmid', 'userid']);
+        if (!$dbman->index_exists($table, $pairindex)) {
+            $dbman->add_index($table, $pairindex);
+        }
+
+        upgrade_mod_savepoint(true, 2026101401, 'flexbook');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing.
     // Say so while the administrator is looking at the upgrade output.
     flexbook_report_unactivated_contenttypes($OUTPUT);

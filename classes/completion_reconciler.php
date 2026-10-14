@@ -16,6 +16,8 @@
 
 namespace mod_flexbook;
 
+use stdClass;
+
 /**
  * Merges duplicate flexbook_completion rows for one (course module, user).
  *
@@ -29,85 +31,765 @@ namespace mod_flexbook;
  * Only the duplicates are repaired. The sibling's second pass — putting back items whose detail
  * survived a lost write — answers a race this plugin closed differently, and is not ported.
  *
+ * Activity completion is always re-derived after a merge, as a learner's save would; unlike
+ * mod_interactivevideo's command line, which makes that opt-in, there is no switch for it here.
+ *
+ * Every pair key here is flexbook_completion's own: cmid is a course_modules.id, as it is in
+ * flexbook_log, never an instance id.
+ *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class completion_reconciler {
+    /** @var int Seconds the watermark is moved back by, for clock skew and transactions in flight when it was taken. */
+    public const WATERMARK_OVERLAP = DAYSECS;
+
+    /** @var int How old the last full sweep may get before the scheduled run makes a full one. */
+    public const FULL_SWEEP_INTERVAL = WEEKSECS;
+
+    /** @var int Rows of the completion table per window; 1000 to 2000 measured cheapest per row on block_feedback_tracker. */
+    public const WINDOW_SIZE = 1000;
+
+    /** @var int Windows the scheduled run reads at most, whatever the clock says. */
+    public const MAX_WINDOWS_PER_RUN = 500;
+
+    /** @var int Seconds the scheduled run works before it stops and leaves a cursor for the next. */
+    public const TASK_TIME_LIMIT = 900;
+
+    /** @var int Learners the retry list keeps at most; the most recently added survive. */
+    public const RETRY_CAP = 500;
+
+    /** @var int Scheduled runs a learner is retried in before the list lets go of them. */
+    public const RETRY_ATTEMPTS = 5;
+
     /**
-     * Find every (course module, user) with more than one completion row and merge each.
+     * Merge every duplicate pair, or those of one course module, in one unbounded full run.
      *
-     * The scan is not routed to the primary: a stale scan only postpones a merge to the next run,
-     * because the rows acted on are re-read from the primary under the learner's lock.
+     * The windows are not routed to the primary: a stale window only postpones a merge to the next
+     * run, because the rows acted on are re-read from the primary under the learner's lock.
      *
      * @param int $cmidfilter Limit to one course module id (0 = every activity).
      * @param bool $dryrun When true, report what would be merged and write nothing.
      * @param callable|null $report Called as $report(string $message) for each pair handled.
-     * @return array Summary keys: pairs (found), deduped (rows removed), skipped (lock busy), failed (threw).
+     * @return array The summary {@see self::reconcile()} returns.
      */
     public static function run($cmidfilter = 0, $dryrun = false, ?callable $report = null): array {
-        global $DB;
+        return self::reconcile([
+            'cmids' => $cmidfilter > 0 ? [(int) $cmidfilter] : null,
+            'dryrun' => (bool) $dryrun,
+        ], $report);
+    }
 
-        $where = '';
-        $params = [];
-        if ($cmidfilter > 0) {
-            $where = 'WHERE cmid = :cmid';
-            $params['cmid'] = (int) $cmidfilter;
+    /**
+     * The scheduled run: incremental from the watermark, bounded, resumable, retrying what failed.
+     *
+     * Each run first retries the learners earlier runs failed or skipped (the reconcile_retry list),
+     * within the same time limit as the rest of the run, then looks only at completion rows created
+     * since the start of the last completed run, less WATERMARK_OVERLAP; a full sweep is made instead
+     * when the last one is older than FULL_SWEEP_INTERVAL. The cursor is stored after every window,
+     * with the failures of the windows it has moved past added to the retry list, so a run that dies
+     * resumes there and loses nothing; a run stopped by the time limit or the window cap leaves it
+     * too. The watermark moves, to the start time of the run that began the period, only when a
+     * period is finished.
+     *
+     * @param callable|null $report Called as $report(string $message).
+     * @param callable|null $clock Returns the current unix time; time() when null.
+     * @param int $timelimit Seconds to work before stopping (0 = no limit).
+     * @param int $maxwindows Windows to read before stopping (0 = no cap).
+     * @param int $windowsize Rows per window.
+     * @return array The summary {@see self::reconcile()} returns, plus full (bool), since (int) and
+     *      retried (learners taken off the retry list).
+     */
+    public static function run_scheduled(
+        ?callable $report = null,
+        ?callable $clock = null,
+        int $timelimit = self::TASK_TIME_LIMIT,
+        int $maxwindows = self::MAX_WINDOWS_PER_RUN,
+        int $windowsize = self::WINDOW_SIZE
+    ): array {
+        $clock = $clock ?? 'time';
+        $now = (int) $clock();
+        $state = json_decode((string) get_config('mod_flexbook', 'reconcile_cursor'), true);
+        if (is_array($state) && isset($state['start'], $state['since'], $state['t'], $state['id'])) {
+            $start = (int) $state['start'];
+            $since = (int) $state['since'];
+            $full = !empty($state['full']);
+            $resume = ['t' => (int) $state['t'], 'id' => (int) $state['id']];
+        } else {
+            $start = $now;
+            $lastrun = (int) get_config('mod_flexbook', 'reconcile_lastrun');
+            $lastfull = (int) get_config('mod_flexbook', 'reconcile_lastfull');
+            $full = $lastrun === 0 || $lastfull <= $now - self::FULL_SWEEP_INTERVAL;
+            $since = $full ? 0 : self::since_watermark();
+            $resume = null;
         }
 
-        // Collected first: the merges below delete from the table the recordset reads.
-        $pairs = [];
-        $recordset = $DB->get_recordset_sql(
-            "SELECT cmid, userid
-               FROM {flexbook_completion}
-               $where
-           GROUP BY cmid, userid
-             HAVING COUNT(1) > 1",
-            $params
-        );
-        foreach ($recordset as $pair) {
-            $pairs[] = $pair;
-        }
-        $recordset->close();
+        // One budget for the retries and the walk: the retry list must not push a run past its limit.
+        $deadline = $timelimit > 0 ? $now + $timelimit : 0;
+        $late = function () use ($clock, $deadline) {
+            return $deadline > 0 && (int) $clock() >= $deadline;
+        };
 
-        $summary = ['pairs' => count($pairs), 'deduped' => 0, 'skipped' => 0, 'failed' => 0];
-        foreach ($pairs as $pair) {
-            // One learner's bad row must not leave every later pair unmerged until the next run.
-            try {
-                $removed = self::merge_pair((int) $pair->cmid, (int) $pair->userid, (bool) $dryrun, $report);
-            } catch (\Throwable $e) {
-                $summary['failed']++;
-                if ($report) {
-                    $report(sprintf(
-                        '[FAIL] cmid=%d userid=%d  %s: %s',
-                        $pair->cmid,
-                        $pair->userid,
-                        get_class($e),
-                        $e->getMessage()
-                    ));
+        $retried = 0;
+        $retry = self::process_retries(self::read_retry_list(), $report, $retried, $late);
+        self::write_retry_list($retry);
+
+        $period = ['start' => $start, 'since' => $since, 'full' => $full];
+        $queued = 0;
+        $summary = self::reconcile([
+            'since' => $since,
+            'until' => $start,
+            'deadline' => $deadline,
+            'maxwindows' => $maxwindows,
+            'windowsize' => $windowsize,
+            'clock' => $clock,
+            'resume' => $resume,
+            // The failures of the windows a cursor has moved past are stored with it, or a run killed
+            // after them would resume beyond learners nothing remembers.
+            'checkpoint' => function (array $cursor, array $failed) use ($period, $retry, &$queued) {
+                if (count($failed) !== $queued) {
+                    self::write_retry_list(self::merge_retry_lists($retry, $failed));
+                    $queued = count($failed);
                 }
+                set_config('reconcile_cursor', json_encode($period + $cursor), 'mod_flexbook');
+            },
+        ], $report);
+
+        self::write_retry_list(self::merge_retry_lists($retry, $summary['retry']));
+        if ($summary['stopped']) {
+            set_config('reconcile_cursor', json_encode($period + $summary['cursor']), 'mod_flexbook');
+        } else {
+            unset_config('reconcile_cursor', 'mod_flexbook');
+            set_config('reconcile_lastrun', $start, 'mod_flexbook');
+            if ($full) {
+                set_config('reconcile_lastfull', $start, 'mod_flexbook');
+            }
+        }
+        $summary['full'] = $full;
+        $summary['since'] = $since;
+        $summary['retried'] = $retried;
+        return $summary;
+    }
+
+    /**
+     * The stored retry list.
+     *
+     * @return array "cmid:userid" => ['n' => attempts so far, 'post' => only the post-commit work is owed]
+     */
+    private static function read_retry_list(): array {
+        $list = json_decode((string) get_config('mod_flexbook', 'reconcile_retry'), true);
+        return is_array($list) ? $list : [];
+    }
+
+    /**
+     * Store the retry list, keeping the RETRY_CAP most recently added learners.
+     *
+     * @param array $list As read_retry_list() returns it.
+     * @return void
+     */
+    private static function write_retry_list(array $list): void {
+        if (!$list) {
+            unset_config('reconcile_retry', 'mod_flexbook');
+            return;
+        }
+        set_config('reconcile_retry', json_encode(array_slice($list, -self::RETRY_CAP, null, true)), 'mod_flexbook');
+    }
+
+    /**
+     * Add a run's failures to the stored list. A learner already on it keeps its attempt count, and
+     * owes the whole merge again unless both say only the post-commit work is left.
+     *
+     * @param array $list The stored list.
+     * @param array $failed "cmid:userid" => ['post' => bool], from a run's summary.
+     * @return array The merged list.
+     */
+    private static function merge_retry_lists(array $list, array $failed): array {
+        foreach ($failed as $key => $entry) {
+            if (isset($list[$key])) {
+                $list[$key]['post'] = $list[$key]['post'] && $entry['post'];
+            } else {
+                $list[$key] = ['n' => 0, 'post' => $entry['post']];
+            }
+        }
+        return $list;
+    }
+
+    /**
+     * Retry the learners on the list: the whole merge, or only the post-commit work it still owes.
+     *
+     * A learner is taken off on success, and dropped, with a [DROP] line, after RETRY_ATTEMPTS
+     * failures; the weekly full sweep still reaches them.
+     *
+     * @param array $list As read_retry_list() returns it.
+     * @param callable|null $report Called as $report(string $message).
+     * @param int $retried Incremented for each learner taken off the list.
+     * @param callable $late Returns true once the run's time is up; the entries not reached stay as they are.
+     * @return array What is left on the list.
+     */
+    private static function process_retries(array $list, ?callable $report, int &$retried, callable $late): array {
+        $summary = self::empty_summary();
+        foreach ($list as $key => $entry) {
+            if ($late()) {
+                break;
+            }
+            [$cmid, $userid] = array_map('intval', explode(':', (string) $key) + [1 => 0]);
+            $done = false;
+            try {
+                if (!empty($entry['post'])) {
+                    self::after_commit($cmid, $userid, $summary);
+                    $done = true;
+                } else {
+                    $removed = self::merge_rows($cmid, $userid, false, $report);
+                    if ($removed !== null) {
+                        // Committed: from here on only the post-commit work can still be owed.
+                        $list[$key]['post'] = true;
+                        if ($removed > 0) {
+                            self::after_commit($cmid, $userid, $summary);
+                        }
+                        $done = true;
+                    }
+                }
+            } catch (\Throwable $e) {
+                self::report_failure($report, $cmid, $userid, $e);
+            }
+            if ($done) {
+                unset($list[$key]);
+                $retried++;
                 continue;
             }
-            if ($removed === null) {
-                $summary['skipped']++;
-            } else {
-                $summary['deduped'] += $removed;
+            $list[$key]['n'] = (int) ($entry['n'] ?? 0) + 1;
+            if ($list[$key]['n'] >= self::RETRY_ATTEMPTS) {
+                unset($list[$key]);
+                if ($report) {
+                    $report(sprintf('[DROP] cmid=%d userid=%d  left to the weekly full sweep', $cmid, $userid));
+                }
             }
+        }
+        return $list;
+    }
+
+    /**
+     * The earliest creation time an incremental run looks at: the last completed run, less the overlap.
+     *
+     * @return int A unix time, or 0 when no run has completed yet (everything).
+     */
+    public static function since_watermark(): int {
+        $lastrun = (int) get_config('mod_flexbook', 'reconcile_lastrun');
+        return $lastrun > 0 ? max(0, $lastrun - self::WATERMARK_OVERLAP) : 0;
+    }
+
+    /**
+     * Read an id option: absent, or a positive whole number.
+     *
+     * @param array $cli The options.
+     * @param string $name The option name.
+     * @return int The id, or 0 when the option was not given.
+     * @throws \moodle_exception When it was given and is not a positive whole number.
+     */
+    private static function cli_id(array $cli, string $name): int {
+        $value = $cli[$name] ?? 0;
+        if ($value === 0 || $value === '' || $value === false || $value === null) {
+            return 0;
+        }
+        // A non-numeric value cast to int is 0, which would mean every activity on the site.
+        if (!preg_match('/^[1-9]\d*$/', (string) $value)) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', "--{$name} takes a positive id");
+        }
+        return (int) $value;
+    }
+
+    /**
+     * Translate the command line options into reconcile() options.
+     *
+     * --instanceid takes a flexbook.id and --cmid a course module id; both are resolved to the course
+     * module id that flexbook_completion.cmid holds. Without --full or --since a run is incremental
+     * from the scheduled run's watermark.
+     *
+     * @param array $cli Options as cli_get_params() returns them.
+     * @return array Options for reconcile().
+     * @throws \moodle_exception When an option is invalid or names nothing.
+     */
+    public static function options_from_cli(array $cli): array {
+        global $DB;
+
+        $instanceid = self::cli_id($cli, 'instanceid');
+        $cmid = self::cli_id($cli, 'cmid');
+        $courseid = self::cli_id($cli, 'courseid');
+        if (count(array_filter([$instanceid, $cmid, $courseid])) > 1) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', 'Give one of --courseid, --instanceid or --cmid');
+        }
+
+        $cmids = null;
+        if ($instanceid) {
+            $cm = get_coursemodule_from_instance('flexbook', $instanceid, 0, false, IGNORE_MISSING);
+            if (!$cm) {
+                throw new \moodle_exception('invalidrecord', 'error', '', 'flexbook');
+            }
+            $cmids = [(int) $cm->id];
+        } else if ($cmid) {
+            // Checks the module name too: a course module of another activity is refused, not reconciled.
+            if (!get_coursemodule_from_id('flexbook', $cmid, 0, false, IGNORE_MISSING)) {
+                throw new \moodle_exception('invalidcoursemodule', 'error');
+            }
+            $cmids = [$cmid];
+        } else if ($courseid) {
+            if (!$DB->record_exists('course', ['id' => $courseid])) {
+                throw new \moodle_exception('invalidcourseid', 'error');
+            }
+            $cmids = array_map('intval', $DB->get_fieldset_sql(
+                "SELECT cm.id
+                   FROM {course_modules} cm
+                   JOIN {modules} md ON md.id = cm.module
+                  WHERE md.name = :modname AND cm.course = :courseid",
+                ['modname' => 'flexbook', 'courseid' => $courseid]
+            ));
+        }
+
+        $full = !empty($cli['full']);
+        $sincearg = trim((string) ($cli['since'] ?? ''));
+        if ($full && $sincearg !== '') {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', 'Give --full or --since, not both');
+        }
+        if ($full) {
+            $since = 0;
+        } else if ($sincearg !== '') {
+            $since = self::parse_since($sincearg);
+        } else {
+            $since = self::since_watermark();
+        }
+
+        $timelimit = (string) ($cli['time-limit'] ?? '0');
+        if (!preg_match('/^\d+$/', $timelimit)) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', '--time-limit takes a number of seconds');
+        }
+
+        return [
+            'cmids' => $cmids,
+            'since' => $since,
+            'timelimit' => (int) $timelimit,
+            'dryrun' => !empty($cli['dry-run']),
+        ];
+    }
+
+    /**
+     * Read a --since value: a unix time, or a date as YYYY-MM-DD at midnight in the server's timezone.
+     *
+     * @param string $value The option value.
+     * @return int A unix time.
+     * @throws \moodle_exception When the value is neither.
+     */
+    public static function parse_since(string $value): int {
+        if (preg_match('/^\d+$/', $value)) {
+            return (int) $value;
+        }
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value, \core_date::get_server_timezone_object());
+        if ($date === false || $date->format('Y-m-d') !== $value) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', '--since takes a unix time or YYYY-MM-DD');
+        }
+        return $date->getTimestamp();
+    }
+
+    /**
+     * A summary with every counter at zero.
+     *
+     * @return array
+     */
+    private static function empty_summary(): array {
+        return [
+            'pairs' => 0,
+            'deduped' => 0,
+            'stateupdated' => 0,
+            'skipped' => 0,
+            'failed' => 0,
+            'windows' => 0,
+            'stopped' => false,
+            'cursor' => null,
+            'retry' => [],
+        ];
+    }
+
+    /**
+     * Merge the duplicate completion rows of the learners the run reaches.
+     *
+     * Options, all optional: cmids (array of course module ids, null for every activity), since
+     * (only rows created after this unix time, 0 for every row), until (with since, the latest
+     * creation looked at; now by default), dryrun, timelimit (seconds, 0 for none), deadline (a unix
+     * time, which overrides timelimit), maxwindows (0 for none), clock (callable returning the time, for
+     * tests), resume (a cursor a stopped run returned), checkpoint (called after every window with the
+     * cursor and the run's retry entries so far) and windowsize.
+     *
+     * The completion table is walked in windows of WINDOW_SIZE rows: by primary key for a full run,
+     * by (timecreated, id) for an incremental one, so a window costs the rows it returns rather than
+     * the rows skipped to reach them. One probe per window goes from the window's rows outward to
+     * every row of the same learners and keeps those with more than one; a learner with a single row
+     * costs no statement of their own. Only a duplicated learner takes the lock and is re-read from
+     * the primary, and the grade, outcome and completion work follows after the lock is gone. The time
+     * limit is checked before every window and every duplicated learner, the window cap before every
+     * window.
+     *
+     * @param array $options See above.
+     * @param callable|null $report Called as $report(string $message).
+     * @return array Summary keys: pairs (duplicated learners reached), deduped (rows removed),
+     *      stateupdated (activity completion re-derived), skipped (lock busy, left for a later run),
+     *      failed (threw; each is reported as [FAIL] and the run carries on), windows (windows read),
+     *      stopped (the time limit or the window cap was reached), cursor (when stopped, the resume
+     *      value: t, id) and retry ("cmid:userid" => ['post' => bool] for the learners to retry).
+     */
+    public static function reconcile(array $options, ?callable $report = null): array {
+        $options += [
+            'cmids' => null,
+            'since' => 0,
+            'until' => 0,
+            'dryrun' => false,
+            'timelimit' => 0,
+            'deadline' => 0,
+            'maxwindows' => 0,
+            'clock' => null,
+            'resume' => null,
+            'checkpoint' => null,
+            'windowsize' => self::WINDOW_SIZE,
+        ];
+
+        $summary = self::empty_summary();
+        // A course without Flexbooks names nothing; without this it would fall through to every row.
+        if (is_array($options['cmids']) && empty($options['cmids'])) {
+            return $summary;
+        }
+
+        $clock = $options['clock'] ?? 'time';
+        $deadline = (int) $options['deadline'];
+        if (!$deadline && $options['timelimit'] > 0) {
+            $deadline = (int) $clock() + (int) $options['timelimit'];
+        }
+        $since = (int) $options['since'];
+        $sweep = (object) [
+            'options' => $options,
+            'report' => $report,
+            'size' => max(1, (int) $options['windowsize']),
+            'incremental' => $since > 0,
+            'until' => $since > 0 ? ((int) $options['until'] ?: time()) : 0,
+            // Called before every learner that needs a write: a window already read is finished
+            // unless the time is up.
+            'late' => function () use ($clock, $deadline) {
+                return $deadline > 0 && (int) $clock() >= $deadline;
+            },
+        ];
+        // Called before every window.
+        $sweep->stop = function () use ($sweep, $options, &$summary) {
+            if ($options['maxwindows'] > 0 && $summary['windows'] >= $options['maxwindows']) {
+                return true;
+            }
+            return ($sweep->late)();
+        };
+
+        $from = is_array($options['resume'])
+            ? ['t' => (int) $options['resume']['t'], 'id' => (int) $options['resume']['id']]
+            : ['t' => $since, 'id' => 0];
+        $stoppedat = self::sweep_duplicates($sweep, $from, $summary);
+        if ($stoppedat !== null) {
+            $summary['stopped'] = true;
+            $summary['cursor'] = $stoppedat;
         }
         return $summary;
     }
 
     /**
-     * Merge one learner's completion rows in one activity into the oldest.
+     * The short course module list a run is limited to, as a condition on the completion table.
      *
-     * Completed items and per-interaction details are unioned, the oldest row's own detail winning
-     * for an interaction both carry; XP and the percentage are recomputed from the union by the
-     * helpers save_progress() uses, so the merged row is what a save would have produced. The
-     * earliest completion instant and the earliest reached-the-end instant survive, because
-     * dropping either revokes a completion already awarded. The logs of the removed rows are
-     * repointed at the survivor and none is deleted: two for one interaction are read as the newest by
-     * {@see util::newest_log()}. Reading position and time spent stay the survivor's: they are
-     * a snapshot, not a sum.
+     * @param array $options The reconcile() options.
+     * @return array [SQL fragment starting with AND, or empty, named parameters]
+     */
+    private static function cm_filter(array $options): array {
+        global $DB;
+        if (!is_array($options['cmids'])) {
+            return ['', []];
+        }
+        // One activity or one course's activities: a short list.
+        [$insql, $params] = $DB->get_in_or_equal(array_map('intval', $options['cmids']), SQL_PARAMS_NAMED, 'fbcm');
+        return [" AND cmid $insql", $params];
+    }
+
+    /**
+     * Read the next window of the completion table: the rows after the cursor, in walk order.
+     *
+     * @param stdClass $sweep The run.
+     * @param array $after The cursor: ['t' => time, 'id' => id].
+     * @return array Rows (id, cmid, userid, t), in walk order.
+     */
+    private static function read_window(stdClass $sweep, array $after): array {
+        global $DB;
+        [$filter, $params] = self::cm_filter($sweep->options);
+        if (!$sweep->incremental) {
+            $rows = $DB->get_records_sql(
+                "SELECT id, cmid, userid, 0 AS t
+                   FROM {flexbook_completion}
+                  WHERE id > :afterid $filter
+               ORDER BY id",
+                ['afterid' => $after['id']] + $params,
+                0,
+                $sweep->size
+            );
+        } else {
+            $rows = $DB->get_records_sql(
+                "SELECT id, cmid, userid, timecreated AS t
+                   FROM {flexbook_completion}
+                  WHERE timecreated >= :aftertlow AND timecreated <= :until
+                    AND (timecreated > :aftert OR (timecreated = :aftertsame AND id > :afterid)) $filter
+               ORDER BY timecreated, id",
+                [
+                    'aftertlow' => $after['t'],
+                    'until' => $sweep->until,
+                    'aftert' => $after['t'],
+                    'aftertsame' => $after['t'],
+                    'afterid' => $after['id'],
+                ] + $params,
+                0,
+                $sweep->size
+            );
+        }
+        return array_values($rows);
+    }
+
+    /**
+     * The rows of one window, as a condition, so the probe can start from them.
+     *
+     * @param stdClass $sweep The run.
+     * @param array $from The cursor the window started after.
+     * @param stdClass $last The window's last row.
+     * @return array [SQL condition, named parameters]
+     */
+    private static function window_rows_sql(stdClass $sweep, array $from, stdClass $last): array {
+        [$filter, $params] = self::cm_filter($sweep->options);
+        if (!$sweep->incremental) {
+            return ["id > :fromid AND id <= :toid $filter", ['fromid' => $from['id'], 'toid' => (int) $last->id] + $params];
+        }
+        // The plain range conjunct is redundant, but it is what lets PostgreSQL range-scan the
+        // (timecreated, id) index: the OR-shaped keyset predicates alone are not index conditions.
+        return [
+            "timecreated >= :fromtlow AND timecreated <= :tothigh
+             AND (timecreated > :fromt OR (timecreated = :fromtsame AND id > :fromid))
+             AND (timecreated < :tot OR (timecreated = :totsame AND id <= :toid)) $filter",
+            [
+                'fromtlow' => $from['t'],
+                'tothigh' => (int) $last->t,
+                'fromt' => $from['t'],
+                'fromtsame' => $from['t'],
+                'fromid' => $from['id'],
+                'tot' => (int) $last->t,
+                'totsame' => (int) $last->t,
+                'toid' => (int) $last->id,
+            ] + $params,
+        ];
+    }
+
+    /**
+     * Where a row of a window sits in the walk, as a cursor.
+     *
+     * @param stdClass $row A window row.
+     * @return array ['t' => time, 'id' => id]
+     */
+    private static function position(stdClass $row): array {
+        return ['t' => (int) $row->t, 'id' => (int) $row->id];
+    }
+
+    /**
+     * The cursor to stop at before a learner: just before the learner's first row in the window.
+     *
+     * Everything before that row belongs to learners already handled, and handling one again is
+     * harmless, so resuming there loses nothing.
+     *
+     * @param array $window The window's rows.
+     * @param int $firstrow The index of the learner's first row.
+     * @param array $from The cursor the window started after.
+     * @return array The cursor.
+     */
+    private static function cursor_before(array $window, int $firstrow, array $from): array {
+        return $firstrow > 0 ? self::position($window[$firstrow - 1]) : $from;
+    }
+
+    /**
+     * The learners of a window in walk order, each with the index of their first row.
+     *
+     * @param array $window The window's rows.
+     * @return array "cmid:userid" => [cmid, userid, first row index]
+     */
+    private static function window_learners(array $window): array {
+        $learners = [];
+        foreach ($window as $index => $row) {
+            $key = $row->cmid . ':' . $row->userid;
+            if (!isset($learners[$key])) {
+                $learners[$key] = [(int) $row->cmid, (int) $row->userid, $index];
+            }
+        }
+        return $learners;
+    }
+
+    /**
+     * Merge the duplicate completion rows of the learners in each window of the completion table.
+     *
+     * @param stdClass $sweep The run.
+     * @param array $cursor Where to start: ['t' => time, 'id' => id].
+     * @param array $summary The run's summary, updated in place.
+     * @return array|null The cursor to resume after when the run stopped, null when the walk finished.
+     */
+    private static function sweep_duplicates(stdClass $sweep, array $cursor, array &$summary): ?array {
+        global $DB;
+        $dryrun = (bool) $sweep->options['dryrun'];
+        // A learner whose rows span windows is merged once per run.
+        $handled = [];
+        while (true) {
+            if (($sweep->stop)()) {
+                return $cursor;
+            }
+            $window = self::read_window($sweep, $cursor);
+            if (!$window) {
+                return null;
+            }
+            $summary['windows']++;
+            $last = end($window);
+
+            // From the window's learners outward: every completion row each of them has.
+            [$rowsql, $params] = self::window_rows_sql($sweep, $cursor, $last);
+            $dupes = [];
+            $rows = $DB->get_recordset_sql(
+                "SELECT c.cmid, c.userid
+                   FROM (SELECT DISTINCT cmid, userid
+                           FROM {flexbook_completion}
+                          WHERE $rowsql) w
+                   JOIN {flexbook_completion} c ON c.cmid = w.cmid AND c.userid = w.userid
+               GROUP BY c.cmid, c.userid
+                 HAVING COUNT(1) > 1",
+                $params
+            );
+            foreach ($rows as $row) {
+                $dupes[$row->cmid . ':' . $row->userid] = true;
+            }
+            $rows->close();
+
+            foreach (self::window_learners($window) as $key => [$cmid, $userid, $firstrow]) {
+                if (!isset($dupes[$key]) || isset($handled[$key])) {
+                    continue;
+                }
+                if (($sweep->late)()) {
+                    return self::cursor_before($window, $firstrow, $cursor);
+                }
+                $handled[$key] = true;
+                $summary['pairs']++;
+                // One learner's bad row must not leave every later pair unmerged until the next run.
+                try {
+                    $removed = self::merge_rows($cmid, $userid, $dryrun, $sweep->report);
+                } catch (\Throwable $e) {
+                    self::note_failure($summary, $sweep->report, $cmid, $userid, $e, false);
+                    continue;
+                }
+                if ($removed === null) {
+                    $summary['skipped']++;
+                    $summary['retry'][$key] = ['post' => false];
+                    continue;
+                }
+                $summary['deduped'] += $removed;
+                if ($removed > 0 && !$dryrun) {
+                    try {
+                        self::after_commit($cmid, $userid, $summary);
+                    } catch (\Throwable $e) {
+                        // The merge is committed; only the grade, outcome and completion work is owed.
+                        self::note_failure($summary, $sweep->report, $cmid, $userid, $e, true);
+                    }
+                }
+            }
+
+            $cursor = self::position($last);
+            if ($sweep->options['checkpoint']) {
+                ($sweep->options['checkpoint'])($cursor, $summary['retry']);
+            }
+            if (count($window) < $sweep->size) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Count, report and queue for retry a learner whose merge threw.
+     *
+     * @param array $summary The run's summary, updated in place.
+     * @param callable|null $report Called as $report(string $message).
+     * @param int $cmid The course module id.
+     * @param int $userid The learner.
+     * @param \Throwable $e What was thrown.
+     * @param bool $post Whether the rows were already merged and only the post-commit work failed.
+     * @return void
+     */
+    private static function note_failure(array &$summary, ?callable $report, int $cmid, int $userid, \Throwable $e, bool $post) {
+        $summary['failed']++;
+        $summary['retry'][$cmid . ':' . $userid] = ['post' => $post];
+        self::report_failure($report, $cmid, $userid, $e);
+    }
+
+    /**
+     * Report a pair whose merge threw.
+     *
+     * @param callable|null $report Called as $report(string $message).
+     * @param int $cmid The course module id.
+     * @param int $userid The learner.
+     * @param \Throwable $e What was thrown.
+     * @return void
+     */
+    private static function report_failure(?callable $report, int $cmid, int $userid, \Throwable $e) {
+        if ($report) {
+            $report(sprintf('[FAIL] cmid=%d userid=%d  %s: %s', $cmid, $userid, get_class($e), $e->getMessage()));
+        }
+    }
+
+    /**
+     * What follows a committed merge, outside the learner's lock, as save_progress() does it.
+     *
+     * The grade from the stored XP, the outcomes (the union can earn one neither row had), and core's
+     * activity completion. Everything is derived from the committed row, re-read here, so running it
+     * again is harmless; that is what lets a learner whose post-commit work failed be retried with
+     * this alone.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The learner.
+     * @param array $summary The run's summary, updated in place.
+     * @return void
+     */
+    private static function after_commit(int $cmid, int $userid, array &$summary) {
+        global $CFG;
+
+        $record = util::read_progress_from_primary($cmid, $userid);
+        $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, IGNORE_MISSING);
+        if (!$record || !$cm) {
+            return;
+        }
+        $inputs = util::get_completion_inputs($cmid);
+        util::push_grade_from_xp($cmid, $userid, $record->xp, array_sum($inputs['items']));
+        [$outcomedetails, $outcomecompleted] = \mod_interactivevideo\local\outcome_mapping::decode_progress($record);
+        \mod_interactivevideo\local\outcome_mapping::rate_user(
+            'flexbook',
+            (int) $cm->instance,
+            $userid,
+            \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cm->id),
+            $outcomedetails,
+            $outcomecompleted
+        );
+        if ((int) $cm->completion !== COMPLETION_TRACKING_AUTOMATIC) {
+            return;
+        }
+        require_once($CFG->libdir . '/completionlib.php');
+        if (util::uses_read_replica()) {
+            util::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
+        }
+        (new \completion_info(get_course($cm->course)))->update_state($cm, COMPLETION_UNKNOWN, $userid);
+        $summary['stateupdated']++;
+    }
+
+    /**
+     * Merge one learner's completion rows in one activity into the oldest, then do the work after it.
+     *
+     * The merge itself is {@see self::merge_rows()}; after the commit and outside the lock, as
+     * save_progress() does it, the grade is written from the merged XP, the outcomes are rated and
+     * activity completion is re-derived.
      *
      * @param int $cmid The course module id.
      * @param int $userid The user id.
@@ -117,7 +799,35 @@ class completion_reconciler {
      *                  when the learner's lock was busy and the pair was left for the next run.
      */
     public static function merge_pair(int $cmid, int $userid, bool $dryrun = false, ?callable $report = null): ?int {
-        global $CFG, $DB;
+        $removed = self::merge_rows($cmid, $userid, $dryrun, $report);
+        if ($removed && !$dryrun) {
+            $summary = self::empty_summary();
+            self::after_commit($cmid, $userid, $summary);
+        }
+        return $removed;
+    }
+
+    /**
+     * The locked half of merge_pair(): the merge itself, committed, with nothing after it.
+     *
+     * Completed items and per-interaction details are unioned; for an interaction both rows carry a
+     * detail for, the one showing more progress wins ({@see self::detail_shows_more_progress()}). XP
+     * and the percentage are recomputed from the union by the helpers save_progress() uses, so the
+     * merged row is what a save would have produced. The earliest completion instant and the earliest
+     * reached-the-end instant survive, because dropping either revokes a completion already awarded.
+     * The logs of the removed rows are repointed at the survivor and none is deleted: two for one
+     * interaction are read as the newest by {@see util::newest_log()}. Reading position and time
+     * spent stay the survivor's: they are a snapshot, not a sum; a removed row's reading position only
+     * fills a survivor that has none.
+     *
+     * @param int $cmid The course module id.
+     * @param int $userid The user id.
+     * @param bool $dryrun When true, report and write nothing.
+     * @param callable|null $report Called as $report(string $message).
+     * @return int|null The number of rows removed, or null when the learner's lock was busy.
+     */
+    private static function merge_rows(int $cmid, int $userid, bool $dryrun, ?callable $report): ?int {
+        global $DB;
 
         /* The same lock save_progress() holds: a merge computed from rows a live save is rewriting
            would write back the pre-save snapshot. */
@@ -156,8 +866,12 @@ class completion_reconciler {
                 $decoded = json_decode((string) $row->completiondetails);
                 foreach (is_array($decoded) ? $decoded : [] as $entry) {
                     $detail = json_decode((string) $entry);
-                    if (is_object($detail) && isset($detail->id) && !isset($details[(string) $detail->id])) {
-                        $details[(string) $detail->id] = $entry;
+                    if (!is_object($detail) || !isset($detail->id)) {
+                        continue;
+                    }
+                    $id = (string) $detail->id;
+                    if (!isset($details[$id]) || self::detail_shows_more_progress($detail, $details[$id]['decoded'])) {
+                        $details[$id] = ['entry' => $entry, 'decoded' => $detail];
                     }
                 }
                 $percentage = max($percentage, (int) $row->completionpercentage);
@@ -165,14 +879,20 @@ class completion_reconciler {
                 $timeended = self::earliest($timeended, (int) ($row->timeended ?? 0));
             }
             $items = array_map('strval', array_keys($items));
-            $details = array_values($details);
+            // The newest removed row's reading position, for a survivor that has none.
+            $lastviewed = 0;
+            foreach (array_reverse($rows) as $extra) {
+                if (!empty($extra->lastviewed)) {
+                    $lastviewed = (int) $extra->lastviewed;
+                    break;
+                }
+            }
+            $detailstrings = array_values(array_column($details, 'entry'));
+            $decodeddetails = array_values(array_column($details, 'decoded'));
 
             $inputs = util::get_completion_inputs($cmid);
-            $decodeddetails = array_map(function ($entry) {
-                return json_decode($entry);
-            }, $details);
             $keep->completeditems = json_encode($items);
-            $keep->completiondetails = json_encode($details);
+            $keep->completiondetails = json_encode($detailstrings);
             $keep->xp = util::sum_completed_xp($decodeddetails, $items, $inputs['items']);
             $keep->completionpercentage = util::calculate_completion_percentage(
                 $items,
@@ -208,14 +928,24 @@ class completion_reconciler {
                 'completionpercentage',
                 'timecompleted',
             ]);
+            /* timeended and lastviewed belong to the unlocked beacon writer, so each is written only where
+               it cannot undo one of its writes: timeended is only ever lowered (a value the writer has just
+               stored survives unless it is later than the earliest of the pair), and the reading position
+               only fills a row that has none. */
             if ($timeended > 0) {
-                /* timeended belongs to the unlocked beacon writer, so it is only ever lowered here: a value
-                   the writer has just stored survives unless it is later than the earliest of the pair. */
                 $DB->execute(
                     "UPDATE {flexbook_completion}
                         SET timeended = :timeended
                       WHERE id = :id AND (timeended IS NULL OR timeended = 0 OR timeended > :earliest)",
                     ['timeended' => $timeended, 'earliest' => $timeended, 'id' => $keep->id]
+                );
+            }
+            if ($lastviewed > 0) {
+                $DB->execute(
+                    "UPDATE {flexbook_completion}
+                        SET lastviewed = :lastviewed
+                      WHERE id = :id AND (lastviewed IS NULL OR lastviewed = 0)",
+                    ['lastviewed' => $lastviewed, 'id' => $keep->id]
                 );
             }
             foreach ($rows as $extra) {
@@ -234,30 +964,35 @@ class completion_reconciler {
                 $lock->release();
             }
         }
+        return count($rows);
+    }
 
-        // Outside the lock, as in save_progress(): both derive from committed state and can be slow.
-        $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, IGNORE_MISSING);
-        if ($cm) {
-            util::push_grade_from_xp($cmid, $userid, $keep->xp, array_sum($inputs['items']));
-            // The union can earn an outcome neither row had; rated from the merged row, as save_progress() does.
-            [$outcomedetails, $outcomecompleted] = \mod_interactivevideo\local\outcome_mapping::decode_progress($keep);
-            \mod_interactivevideo\local\outcome_mapping::rate_user(
-                'flexbook',
-                (int) $cm->instance,
-                $userid,
-                \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cm->id),
-                $outcomedetails,
-                $outcomecompleted
-            );
-            if ((int) $cm->completion === COMPLETION_TRACKING_AUTOMATIC) {
-                require_once($CFG->libdir . '/completionlib.php');
-                if (util::uses_read_replica()) {
-                    util::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
-                }
-                (new \completion_info(get_course($cm->course)))->update_state($cm, COMPLETION_UNKNOWN, $userid);
+    /**
+     * Whether a completion detail shows more progress than the one already chosen for its interaction.
+     *
+     * Content types store different details, so the comparison is by field, in this order, and only
+     * on a field both carry: the later timecompleted (a finished attempt, as the quiz types record),
+     * then the higher percentage (how much was watched or answered), then the higher xp. A tie on one
+     * field moves to the next; when nothing tells them apart the detail already chosen, the
+     * survivor's, stays.
+     *
+     * @param stdClass $candidate The detail from a later row.
+     * @param stdClass $current The detail chosen so far.
+     * @return bool
+     */
+    private static function detail_shows_more_progress(stdClass $candidate, stdClass $current): bool {
+        foreach (['timecompleted', 'percentage', 'xp'] as $field) {
+            if (!isset($candidate->$field, $current->$field)) {
+                continue;
+            }
+            if (!is_numeric($candidate->$field) || !is_numeric($current->$field)) {
+                continue;
+            }
+            if ((float) $candidate->$field !== (float) $current->$field) {
+                return (float) $candidate->$field > (float) $current->$field;
             }
         }
-        return count($rows);
+        return false;
     }
 
     /**
