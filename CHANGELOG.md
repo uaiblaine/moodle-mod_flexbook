@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5+++++] - 2026-10-14
+
+- The delete icon in a report cell is a labelled link marked `iv-report-cell-action`, and the cell is
+  marked `iv-report-cell`: the classes `mod_interactivevideo` 2026101401 places in the cell's corner and
+  reveals on hover and focus. It used to carry `position-absolute`, which the report now strips, so it
+  rendered misplaced. The `mod_interactivevideo` dependency is now 2026101401.
+
 ## [1.5++++] - 2026-10-14
 
 The duplicate-completion reconciler made safe on very large databases, as `mod_interactivevideo`'s

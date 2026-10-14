@@ -87,4 +87,27 @@ final class report_sanitiser_test extends \basic_testcase {
         $this->assertStringNotContainsString('${details.reportView}', $body);
         $this->assertStringContainsString('mod_interactivevideo/report_view', $this->read('amd/build/type/base.min.js'));
     }
+
+    /**
+     * The delete action and its cell use the plugin classes mod_interactivevideo places, not position-absolute.
+     *
+     * @return void
+     */
+    public function test_cell_action_uses_the_plugin_class(): void {
+        $sources = ['amd/src/report.js', 'amd/src/type/base.js', 'amd/build/report.min.js', 'amd/build/type/base.min.js'];
+        foreach ($sources as $file) {
+            $code = $this->read($file);
+            $this->assertStringContainsString('iv-report-cell-action delete-cell', $code, $file);
+            $this->assertDoesNotMatchRegularExpression('/position-absolute[^"\x60]*delete-cell/', $code, $file);
+        }
+        foreach (['amd/src/report.js', 'amd/src/type/base.js'] as $file) {
+            $this->assertMatchesRegularExpression(
+                '/<a href="#" role="button"[^>]*aria-label="\$\{label\}"/s',
+                $this->read($file),
+                $file
+            );
+        }
+        $this->assertStringContainsString('data-cell iv-report-cell"', $this->read('amd/src/report.js'));
+        $this->assertStringContainsString('iv-report-cell', $this->read('amd/build/report.min.js'));
+    }
 }
