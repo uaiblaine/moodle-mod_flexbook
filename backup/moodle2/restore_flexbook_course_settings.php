@@ -22,6 +22,12 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class restore_flexbook_course_settings extends restore_activity_structure_step {
+    /** @var bool Whether the one course-settings row of this restore has been processed. */
+    private $settingdone = false;
+
+    /** @var array The content types whose defaults this restore has already processed. */
+    private $defaultsdone = [];
+
     /**
      * Structure step to restore Flexbook course settings and defaults.
      *
@@ -56,12 +62,11 @@ class restore_flexbook_course_settings extends restore_activity_structure_step {
      * @return void
      */
     protected function process_flexbooksetting($data) {
-        static $process = false;
-
-        if (empty($data) || $process) {
+        // Per step object, which is per restore; a function static outlived the controller.
+        if (empty($data) || $this->settingdone) {
             return;
         }
-        $process = true;
+        $this->settingdone = true;
 
         if ($data['courseid'] == $this->get_courseid()) {
             return;
@@ -92,8 +97,6 @@ class restore_flexbook_course_settings extends restore_activity_structure_step {
      * @return void
      */
     protected function process_defaultinfos($data) {
-        static $processedtypes = [];
-
         if (empty($data)) {
             return;
         }
@@ -102,10 +105,10 @@ class restore_flexbook_course_settings extends restore_activity_structure_step {
             return;
         }
 
-        if (in_array($data['type'], $processedtypes)) {
+        if (in_array($data['type'], $this->defaultsdone)) {
             return;
         }
-        $processedtypes[] = $data['type'];
+        $this->defaultsdone[] = $data['type'];
 
         global $DB;
         if (

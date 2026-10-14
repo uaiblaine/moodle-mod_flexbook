@@ -119,7 +119,7 @@ final class replica_and_locks_test extends \advanced_testcase {
     public function test_every_deciding_read_is_routed_to_the_primary(): void {
         $util = file_get_contents(__DIR__ . '/../classes/util.php');
         $this->assertSame(
-            17,
+            18,
             substr_count($util, 'self::read_from_primary('),
             'a deciding read in util.php is no longer routed to the primary, or one was added'
         );
@@ -140,6 +140,7 @@ final class replica_and_locks_test extends \advanced_testcase {
             'get_or_create_recording_log' => 1,
             'get_logs_by_userids' => 1,
             'save_defaults' => 1,
+            'require_own_item_deletion_allowed' => 1,
         ];
         foreach ($routed as $function => $count) {
             $this->assertSame(
@@ -166,6 +167,7 @@ final class replica_and_locks_test extends \advanced_testcase {
             'classes/external/actions.php' => ['util::read_from_primary(', 2],
             'classes/privacy/provider.php' => ['util::read_from_primary(', 1],
             'classes/form/settings_form.php' => ['util::read_from_primary(', 1],
+            'classes/form/base_form.php' => ['util::read_from_primary(', 1],
             'classes/completion_reconciler.php' => ['util::read_from_primary(', 1],
         ];
         foreach ($files as $file => [$needle, $count]) {

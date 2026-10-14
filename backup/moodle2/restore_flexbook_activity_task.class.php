@@ -38,27 +38,29 @@ class restore_flexbook_activity_task extends restore_activity_task {
      * Define (add) particular steps this activity can have
      */
     protected function define_my_steps() {
-        static $processed = false;
-
         $this->add_step(new restore_flexbook_activity_structure_step('flexbook_structure', 'flexbook.xml'));
 
-        if ($processed) {
-            return;
-        }
-        global $DB;
-        $restoreid = $this->get_restoreid();
-        $type = $DB->get_field('backup_controllers', 'type', ['backupid' => $restoreid]);
-        if ($type !== 'course') {
+        if ($this->get_info()->type !== backup::TYPE_1COURSE) {
             return;
         }
 
+        /* Keyed by the restore, for the reason given on the backup side: course copies run as adhoc
+           tasks in one cron process, and an unkeyed flag left every copy after the first without its
+           course settings and interaction defaults. */
+        static $emitted = [];
+        $restoreid = $this->get_restoreid();
+        if (!empty($emitted[$restoreid])) {
+            return;
+        }
+
+        // Checked before the slot is claimed, so a task whose directory lacks the file leaves it free.
         $fullpath = $this->get_taskbasepath() . '/flexbook_settings.xml';
         if (file_exists($fullpath)) {
             $this->add_step(new restore_flexbook_course_settings(
                 'flexbooksettings_structure',
                 'flexbook_settings.xml'
             ));
-            $processed = true;
+            $emitted[$restoreid] = true;
         }
     }
 

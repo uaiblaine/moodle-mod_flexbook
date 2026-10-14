@@ -26,6 +26,7 @@ import {dispatchEvent} from 'core/event_dispatcher';
 import {add as addToast} from 'mod_flexbook/toast';
 import ModalForm from 'core_form/modalform';
 import 'mod_interactivevideo/libraries/jquery-ui';
+import {escapeHtml} from 'mod_interactivevideo/report_view';
 import {get_string as getString} from 'core/str';
 import Fragment from 'core/fragment';
 import ModalEvents from 'core/modal_events';
@@ -1639,17 +1640,19 @@ export default class Base {
     renderReportView(annotation, details, data) {
         let res = `<span class="completion-detail ${details.hasDetails ? 'cursor-pointer' : ''}"` +
             ` data-id="${data.itemid}" data-userid="${data.row.id}" data-type="${data.ctype}">`;
+        /* Escaped on both branches: the ## segments are data (a date, a duration, a number) and the
+           other branch is whatever the content type stored from the learner's browser. */
         if (!details.reportView.startsWith('##')) {
-            res += `${details.reportView}</span>`;
+            res += `${escapeHtml(details.reportView)}</span>`;
         } else {
             let rdata = details.reportView.split('|');
             rdata[0] = rdata[0].replace('##', '');
             const bsAffix = (getMoodleVersion() > 405 || $('body').hasClass('bs-5')) ? '-bs' : '';
             res += `<span class="cursor-pointer" data${bsAffix}-toggle="tooltip" data${bsAffix}-html="true"
                  data${bsAffix}-title='<span class="d-flex flex-column align-items-start">` +
-                `<span><i class="bi bi-calendar iv-mr-2"></i>${rdata[0]?.trim()}</span>` +
-                `<span><i class="bi bi-stopwatch iv-mr-2"></i>${rdata[1]?.trim()}</span></span>'>
-                 <i class="fa fa-check text-success"></i><br><span>${rdata[2]?.trim()}</span></span></span>`;
+                `<span><i class="bi bi-calendar iv-mr-2"></i>${escapeHtml(rdata[0]?.trim())}</span>` +
+                `<span><i class="bi bi-stopwatch iv-mr-2"></i>${escapeHtml(rdata[1]?.trim())}</span></span>'>
+                 <i class="fa fa-check text-success"></i><br><span>${escapeHtml(rdata[2]?.trim())}</span></span></span>`;
         }
         if (data.access.canedit == 1) {
             res += `<i class="bi bi-trash3 fs-unset text-danger cursor-pointer position-absolute delete-cell" `

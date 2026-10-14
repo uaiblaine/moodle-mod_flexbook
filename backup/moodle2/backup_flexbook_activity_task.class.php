@@ -37,27 +37,32 @@ class backup_flexbook_activity_task extends backup_activity_task {
      * Defines a backup step to store the instance data in the flexbook.xml file
      */
     protected function define_my_steps() {
-        global $DB;
         $this->add_step(new backup_flexbook_activity_structure_step('flexbook_structure', 'flexbook.xml'));
 
-        static $type = null;
-        static $processed = false;
-        if ($processed) {
+        // The course settings belong to the course, so only a course backup carries them.
+        if ($this->plan->get_type() !== backup::TYPE_1COURSE) {
             return;
         }
 
-        if ($type === null) {
-            $backupid = $this->get_backupid();
-            $type = $DB->get_field('backup_controllers', 'type', ['backupid' => $backupid]);
+        /* A deselected activity still has its plan built, so without this it would claim the slot
+           below and drop the settings from a backup that holds other Flexbooks. */
+        if (!$this->get_setting_value('included')) {
+            return;
         }
-        if ($type === 'course') {
-            // Course backup: also export course-level settings and interaction defaults.
-            $this->add_step(new backup_flexbook_course_settings(
-                'flexbooksettings_structure',
-                'flexbook_settings.xml'
-            ));
-            $processed = true;
+
+        /* Once per backup, not once per process: cron runs many adhoc backups in one PHP process,
+           and a plain flag gave the settings to the first course and silently to no course after
+           it. Keyed by the backup, as restore_step::apply_date_offset() keys its own memo. */
+        static $emitted = [];
+        $backupid = $this->get_backupid();
+        if (!empty($emitted[$backupid])) {
+            return;
         }
+        $this->add_step(new backup_flexbook_course_settings(
+            'flexbooksettings_structure',
+            'flexbook_settings.xml'
+        ));
+        $emitted[$backupid] = true;
     }
 
     /**

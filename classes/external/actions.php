@@ -78,11 +78,13 @@ class actions extends external_api {
      * Authorise a course-scoped action and answer with the course it applies to.
      *
      * For the endpoints whose records are keyed by course rather than by activity. The course comes
-     * from the context the capability was checked against, so a caller cannot hold the capability in
-     * one course and write the rows of another.
+     * from the context the caller names, so they cannot hold the capability in one course and write
+     * the rows of another; and the capability is checked in that course's own context, because the
+     * rows apply course-wide -- an override granting it in one activity, or in a block, must not
+     * reach every activity of the course.
      *
      * @param int $contextid The context ID the caller claims.
-     * @param string $capability The capability the caller must hold there.
+     * @param string $capability The capability the caller must hold in its course.
      * @return int The course id the action applies to.
      */
     protected static function require_course_capability($contextid, $capability) {
@@ -94,7 +96,7 @@ class actions extends external_api {
         if (!$coursecontext) {
             throw new \moodle_exception('invalidcontext', 'error');
         }
-        self::require_in_context($context, $capability);
+        self::require_in_context($coursecontext, $capability);
         return (int) $coursecontext->instanceid;
     }
 
@@ -656,6 +658,15 @@ class actions extends external_api {
             'reachend' => $reachend,
         ]);
 
+        /* The map the player keeps, re-sent whole: an object keyed by interaction id, or the empty
+           list PHP encodes an empty map as. Anything else, or an oversized one, is not stored. */
+        if (
+            strlen($details) > util::INTERACTION_DETAILS_MAX_BYTES
+            || !is_array(json_decode($details, true))
+        ) {
+            throw new \invalid_parameter_exception('details');
+        }
+
         $overallcomplete = null;
         if ($completionid <= 0) {
             // Nothing to write: the page loaded before the learner had a completion row. The
@@ -764,6 +775,8 @@ class actions extends external_api {
 
         [$cm, $context] = util::resolve_cm_context($cmid);
         self::require_in_context($context, 'mod/flexbook:viewreport');
+        // The group is checked against the activity's group mode: 0 is everyone, not a default.
+        $groupid = util::resolve_report_group($cm, $context, (int) $groupid);
 
         $records = util::get_report_data_by_group($cmid, $groupid, $context->id, $cm->course);
 
@@ -931,10 +944,14 @@ class actions extends external_api {
 
         // The completion row decides the activity; the record must also be this user's own, which
         // the id alone does not establish.
-        [$record, , $context] = util::resolve_completion_context($id);
+        [$record, $cm, $context] = util::resolve_completion_context($id);
         self::require_in_context($context, 'mod/flexbook:view');
         if ((int) $record->userid !== (int) $USER->id) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
+        }
+        // The control is the activity's to offer, as delete_progress() asks of allowdeleteprogress.
+        if (!has_capability('mod/flexbook:editreport', $context)) {
+            util::require_own_item_deletion_allowed($cm, (int) $itemid, (int) $record->userid);
         }
 
         $result = util::delete_completion_data($id, $itemid, $userid, $context->id);
@@ -1760,9 +1777,9 @@ class actions extends external_api {
             'defaults' => $defaults,
         ]);
 
-        // These rows are per course, so the course the caller may edit in is the one they may write
+        // These rows are per course, so the course the caller manages is the one they may write
         // defaults for — not whichever course id they put in the request beside it.
-        $courseid = self::require_course_capability($contextid, 'mod/flexbook:edit');
+        $courseid = self::require_course_capability($contextid, 'mod/flexbook:manage');
 
         $records = json_decode($defaults, true);
         if (!is_array($records)) {

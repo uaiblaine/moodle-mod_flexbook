@@ -151,6 +151,86 @@ final class privacy_test extends \advanced_testcase {
     }
 
     /**
+     * The export carries the learner's files and points the exported text at them.
+     *
+     * The bystander's file under the same area is the control that the export is per log row.
+     *
+     * @return void
+     */
+    public function test_export_includes_the_log_files_and_rewrites_their_links(): void {
+        global $DB;
+        $log = $this->seed_learner($this->learner, 'mine');
+        $theirs = $this->seed_learner($this->bystander, 'theirs');
+        $DB->set_field('flexbook_log', 'text1', '<img src="@@PLUGINFILE@@/drawing.png">', ['id' => $log->id]);
+        get_file_storage()->create_file_from_string([
+            'contextid' => $this->flexbook->contextid,
+            'component' => 'mod_flexbook',
+            'filearea' => 'text1',
+            'itemid' => $log->id,
+            'filepath' => '/',
+            'filename' => 'drawing.png',
+        ], 'png');
+        $this->setUser($this->learner);
+
+        $context = \context_module::instance($this->flexbook->cmid);
+        provider::export_user_data(new approved_contextlist($this->learner, 'mod_flexbook', [$context->id]));
+        $writer = writer::with_context($context);
+
+        $this->assertArrayHasKey('submission.txt', $writer->get_files(['log', 'answer_' . $log->id, 'attachments']));
+        $this->assertArrayHasKey('drawing.png', $writer->get_files(['log', 'answer_' . $log->id, 'text1']));
+        $this->assertEmpty($writer->get_files(['log', 'answer_' . $theirs->id, 'attachments']), 'the bystander\'s file stays');
+
+        $rows = (array) $writer->get_data(['log'])->log;
+        $text = reset($rows)->data['text1'];
+        $this->assertStringNotContainsString('@@PLUGINFILE@@', $text);
+        $this->assertStringContainsString('drawing.png', $text);
+    }
+
+    /**
+     * The rewritten link points into the folder the file was exported to.
+     *
+     * The test writer ignores the subcontext of a rewrite, so this goes through the real writer and
+     * reads the exported files back: the link must be the path the file was written to.
+     *
+     * @return void
+     */
+    public function test_rewritten_log_links_name_the_exported_folder(): void {
+        global $DB;
+        $log = $this->seed_learner($this->learner, 'mine');
+        $DB->set_field('flexbook_log', 'text1', '<img src="@@PLUGINFILE@@/drawing.png">', ['id' => $log->id]);
+        get_file_storage()->create_file_from_string([
+            'contextid' => $this->flexbook->contextid,
+            'component' => 'mod_flexbook',
+            'filearea' => 'text1',
+            'itemid' => $log->id,
+            'filepath' => '/',
+            'filename' => 'drawing.png',
+        ], 'png');
+        $this->setUser($this->learner);
+
+        writer::reset();
+        writer::setup_real_writer_instance();
+        $context = \context_module::instance($this->flexbook->cmid);
+        provider::export_user_data(new approved_contextlist($this->learner, 'mod_flexbook', [$context->id]));
+        $realwriter = writer::with_context($context);
+        $property = new \ReflectionProperty($realwriter, 'files');
+        $property->setAccessible(true);
+        $files = $property->getValue($realwriter);
+
+        $exported = array_filter(array_keys($files), fn($path) => str_ends_with($path, '/drawing.png'));
+        $this->assertCount(1, $exported, 'control: the file was exported');
+        $exportedfile = reset($exported);
+        $this->assertStringContainsString("/log/answer_{$log->id}/text1/", $exportedfile);
+
+        $datafile = array_values(array_filter(array_keys($files), fn($path) => str_ends_with($path, '/log/data.json')));
+        $this->assertCount(1, $datafile);
+        $data = json_decode(file_get_contents($files[$datafile[0]]));
+        $text = reset($data->log)->data->text1;
+        // The link is the exported file's own path, folder for folder.
+        $this->assertStringContainsString('src="' . $exportedfile . '"', $text);
+    }
+
+    /**
      * Erasing a learner takes their uploaded files with the rows.
      *
      * @return void

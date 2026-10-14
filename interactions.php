@@ -183,6 +183,8 @@ $datafortemplate = [
     "hascourseindex" => $hascourseindex,
     "courseindex" => $courseindex,
     "displayoptions" => $moduleinstance->displayoptions,
+    // Course defaults are saved with mod/flexbook:manage in the course; the button is not offered without it.
+    "cansetdefaults" => has_capability('mod/flexbook:manage', $coursecontext),
 ];
 
 // Get items.

@@ -403,21 +403,29 @@ function flexbook_get_file_info($browser, $areas, $course, $cm, $context, $filea
  * @return bool
  */
 function flexbook_is_user_owned_filearea($filearea) {
-    return in_array($filearea, ['attachments', 'text1', 'text2', 'text3'], true);
+    return (flexbook_servable_fileareas()[$filearea] ?? null) === 'log';
 }
 
 /**
  * Whether the current user may read the files attached to a flexbook log.
  *
- * @param int $logid
- * @param \context $context
+ * The course module id confines the log to one activity: without it, a viewreport holder on one
+ * activity could serve another activity's log file by putting that log's id into their own
+ * activity's pluginfile URL. 0 skips the confinement, for callers that only have the log id.
+ *
+ * @param int $logid The flexbook_log id used as the file itemid.
+ * @param \context $context The module context the file lives in.
+ * @param int $cmid The course module the log must belong to (flexbook_log.cmid), or 0 for no check.
  * @return bool
  */
-function flexbook_can_access_log_file($logid, $context) {
+function flexbook_can_access_log_file($logid, $context, $cmid = 0) {
     global $DB, $USER;
 
-    $log = $DB->get_record('flexbook_log', ['id' => $logid], 'id, userid');
+    $log = $DB->get_record('flexbook_log', ['id' => $logid], 'id, userid, cmid');
     if (!$log) {
+        return false;
+    }
+    if ($cmid && (int) $log->cmid !== (int) $cmid) {
         return false;
     }
     if ((int) $log->userid === (int) $USER->id) {
@@ -433,6 +441,79 @@ function flexbook_can_access_log_file($logid, $context) {
 }
 
 /**
+ * The file areas flexbook_pluginfile() serves, and nothing else.
+ *
+ * Grouped by what the item id means, because that decides who may read them: an interaction's own
+ * content, one learner's answer (keyed by log id), the activity's end screen, and the two areas
+ * served without a session (the document viewers are external services that fetch these
+ * themselves, and the poster image is rendered on the course page). unpacked is absent on purpose:
+ * it is the transient extract of an uploaded pack, keyed by course module id, and is never linked.
+ *
+ * @return array Area name => 'item', 'log', 'instance' or 'open'.
+ */
+function flexbook_servable_fileareas(): array {
+    return [
+        'content' => 'item',
+        'itext1' => 'item',
+        'itext2' => 'item',
+        'itext3' => 'item',
+        'asset' => 'item',
+        'attachments' => 'log',
+        'text1' => 'log',
+        'text2' => 'log',
+        'text3' => 'log',
+        'endscreentext' => 'instance',
+        'public' => 'open',
+        'posterimage' => 'open',
+    ];
+}
+
+/**
+ * The stored file a pluginfile request names, once every check has passed.
+ *
+ * Everything flexbook_pluginfile() decides, apart from sending: kept separate so the decision can
+ * be exercised without the headers and output the sending produces.
+ *
+ * @param \stdClass $course The course object.
+ * @param \stdClass $cm The course module object.
+ * @param \context $context The mod_flexbook's context.
+ * @param string $filearea The name of the file area.
+ * @param array $args Extra arguments (itemid, path).
+ * @return \stored_file
+ * @throws \moodle_exception filenotfound (from send_file_not_found()) when it may not be served.
+ */
+function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $args): \stored_file {
+    $kind = flexbook_servable_fileareas()[$filearea] ?? null;
+    if ($kind === null) {
+        send_file_not_found();
+    }
+
+    if ($kind !== 'open') {
+        require_login($course, true, $cm);
+    }
+
+    $itemid = array_shift($args);
+    $filename = array_pop($args);
+    if (!$args) {
+        $filepath = '/';
+    } else {
+        $filepath = '/' . implode('/', $args) . '/';
+    }
+
+    // A log's files are one learner's answer; the course module confines the log to this activity.
+    if ($kind === 'log' && !flexbook_can_access_log_file($itemid, $context, $cm->id)) {
+        send_file_not_found();
+    }
+
+    $fs = get_file_storage();
+    $file = $fs->get_file($context->id, 'mod_flexbook', $filearea, $itemid, $filepath, $filename);
+    if (!$file) {
+        send_file_not_found();
+    }
+    return $file;
+}
+
+/**
  * Serves the files from the mod_flexbook file areas.
  *
  * @param \stdClass $course The course object.
@@ -445,31 +526,7 @@ function flexbook_can_access_log_file($logid, $context) {
  * @return void
  */
 function flexbook_pluginfile($course, $cm, $context, $filearea, $args, $forcedownload, $options = []) {
-
-    if ($filearea != 'public' && $filearea != 'posterimage') {
-        require_login($course, true, $cm);
-    }
-
-    $itemid = array_shift($args);
-    $filename = array_pop($args);
-    if (!$args) {
-        $filepath = '/';
-    } else {
-        $filepath = '/' . implode('/', $args) . '/';
-    }
-
-    if (flexbook_is_user_owned_filearea($filearea) && !flexbook_can_access_log_file($itemid, $context)) {
-        send_file_not_found();
-    }
-
-    // Retrieve the file from the Files API.
-    $fs = get_file_storage();
-    $file = $fs->get_file($context->id, 'mod_flexbook', $filearea, $itemid, $filepath, $filename);
-    if (!$file) {
-        send_file_not_found();
-    }
-
-    // Finally send the file.
+    $file = flexbook_pluginfile_resolve($course, $cm, $context, $filearea, $args);
     send_stored_file($file, 0, 0, $forcedownload, $options);
 }
 
@@ -1631,15 +1688,33 @@ function flexbook_apply_grade_completion_form_defaults(array &$defaultvalues, ar
 /**
  * Format text fragment.
  *
- * @param array $args
+ * Formats under the context core's fragment service validated ($args['context']), never under a
+ * contextid argument, which the caller chooses freely and nothing checks. That context must be a
+ * Flexbook the caller can open, or a course whose Flexbooks they manage: anywhere else this would
+ * run the site's filters for anyone, in a context they have no business in.
+ *
+ * @param array $args The fragment arguments: text, format, and the context core resolved.
  * @return string
+ * @throws \moodle_exception When the context is not one of those.
  */
 function flexbook_output_fragment_format_text($args) {
     $text = $args['text'] ?? '';
-    $contextid = $args['contextid'] ?? context_system::instance()->id;
     $format = $args['format'] ?? FORMAT_HTML;
 
-    $context = context::instance_by_id($contextid);
+    $context = $args['context'] ?? null;
+    if (!$context instanceof context) {
+        throw new moodle_exception('invalidcontext', 'error');
+    }
+    if ($context->contextlevel == CONTEXT_MODULE) {
+        if (!get_coursemodule_from_id('flexbook', $context->instanceid, 0, false, IGNORE_MISSING)) {
+            throw new moodle_exception('invalidcontext', 'error');
+        }
+        require_capability('mod/flexbook:view', $context);
+    } else if ($context->contextlevel == CONTEXT_COURSE) {
+        require_capability('mod/flexbook:manage', $context);
+    } else {
+        throw new moodle_exception('invalidcontext', 'error');
+    }
 
     $text = format_text($text, $format, ['context' => $context]);
 
@@ -1698,7 +1773,8 @@ function flexbook_validate_embed_access(int $itemid): array {
         throw new moodle_exception('invalidinteraction', 'mod_flexbook');
     }
 
-    $cm = get_coursemodule_from_id('flexbook', $item->cmid, 0, false, MUST_EXIST);
+    // From the row's annotationid: its stored cmid is data a pack or an import wrote, not an authorisation source.
+    [$cm] = \mod_flexbook\util::resolve_instance_context($item->annotationid);
     $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
     $moduleinstance = $DB->get_record('flexbook', ['id' => $cm->instance], '*', MUST_EXIST);
     $context = context_module::instance($cm->id);
