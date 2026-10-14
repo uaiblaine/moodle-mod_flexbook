@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="mod/flexbook/db" VERSION="20260404" COMMENT="XMLDB file for Moodle mod/flexbook/db"
+<XMLDB PATH="mod/flexbook/db" VERSION="20261014" COMMENT="XMLDB file for Moodle mod/flexbook/db"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../lib/xmldb/xmldb.xsd">
     <TABLES>
         <TABLE NAME="flexbook" COMMENT="Instances of mod_flexbook">
@@ -90,6 +90,10 @@
                 <KEY NAME="cmid" TYPE="foreign" FIELDS="cmid" REFTABLE="course_modules" REFFIELDS="id"/>
                 <KEY NAME="courseid" TYPE="foreign" FIELDS="courseid" REFTABLE="course" REFFIELDS="id"/>
             </KEYS>
+            <INDEXES>
+                <INDEX NAME="cmiduserid" UNIQUE="false" FIELDS="cmid, userid" COMMENT="Hot lookup: one learner's progress in one activity, and the reconciler's probe"/>
+                <INDEX NAME="timecreatedid" UNIQUE="false" FIELDS="timecreated, id" COMMENT="Incremental reconciler: keyset walk of rows created since the watermark"/>
+            </INDEXES>
         </TABLE>
         <TABLE NAME="flexbook_log" COMMENT="Store user data per interaction item">
             <FIELDS>

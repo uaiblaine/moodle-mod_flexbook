@@ -24,6 +24,10 @@ use mod_flexbook\completion_reconciler;
  * Nothing else ever repairs them and nothing surfaces them: while two rows exist for one learner,
  * their progress alternates between the two depending on which a query reaches first.
  *
+ * Each run looks only at rows created since the last one, stops at a time limit and resumes where it
+ * stopped, retries the learners an earlier run failed or skipped, and makes a full sweep weekly:
+ * {@see completion_reconciler::run_scheduled()}.
+ *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -39,20 +43,32 @@ class reconcile_completion extends \core\task\scheduled_task {
     }
 
     /**
-     * Merge every duplicate pair on the site.
+     * Merge the duplicate pairs the scheduled period reaches.
      *
      * @return void
      */
     public function execute() {
-        $summary = completion_reconciler::run(0, false, function ($message) {
+        $summary = completion_reconciler::run_scheduled(function ($message) {
             mtrace($message);
         });
         mtrace(sprintf(
-            'mod_flexbook: %d duplicated pair(s), %d row(s) merged away, %d pair(s) skipped as busy, %d failed.',
+            'mod_flexbook: %s run since %d; %d duplicated pair(s), %d row(s) merged away, '
+                . '%d completion state(s) refreshed, %d skipped as busy, %d failed, %d retried from earlier runs.',
+            $summary['full'] ? 'full' : 'incremental',
+            $summary['since'],
             $summary['pairs'],
             $summary['deduped'],
+            $summary['stateupdated'],
             $summary['skipped'],
-            $summary['failed']
+            $summary['failed'],
+            $summary['retried']
         ));
+        if ($summary['stopped']) {
+            mtrace(sprintf(
+                'mod_flexbook: stopped after %d windows; the next run resumes after row id %d.',
+                $summary['windows'],
+                $summary['cursor']['id']
+            ));
+        }
     }
 }

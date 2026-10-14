@@ -2,6 +2,50 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5++++] - 2026-10-14
+
+The duplicate-completion reconciler made safe on very large databases, as `mod_interactivevideo`'s
+was. Version `2026101401`; the `mod_interactivevideo` dependency floor is unchanged.
+
+### Upgrade note
+
+- **The upgrade builds two indexes on `flexbook_completion`, `(timecreated, id)` and
+  `(cmid, userid)`.** On a large table that takes time and, on PostgreSQL, holds a lock that blocks writes to the table while it is built, so
+  learners' progress saves wait: run the upgrade in a maintenance window.
+
+### Changed
+
+- **The scheduled task is incremental, bounded and resumable.** It looks only at completion rows
+  created since its last completed run (less a day), walking `flexbook_completion` in windows of
+  1000 rows by `(timecreated, id)`, and makes a full sweep by primary key once a week. It stops after
+  15 minutes or 500 windows and stores a cursor after every window, so a run that is stopped, or dies,
+  resumes where it left off; the watermark moves only when a period is finished. Each window costs
+  the same two statements however many learners it holds; only a learner with duplicate rows takes
+  the lock and is re-read from the primary, and the time limit is checked before each of them.
+- **Learners whose merge failed, or whose lock was busy, are retried by the next run**, before the
+  window walk and whether or not the walk would reach them again. A learner whose merge committed but
+  whose grade, outcome or completion work failed is retried with that work alone. The list keeps at
+  most 500 learners and lets one go after five failed runs, leaving it to the weekly full sweep. It is
+  stored with the cursor after every window, so a run killed mid-walk loses none of its failures, and
+  the retries share the run's time limit.
+- **A merge fills an empty reading position from the newest removed row** that has one; a survivor's
+  own position is never replaced.
+- **For an interaction both rows carry a detail for, the detail showing more progress wins**: the
+  later `timecompleted`, then the higher `percentage`, then the higher `xp`, each compared only when
+  both details carry it; when nothing tells them apart the surviving row's detail stays, as before.
+- **The grade, the outcomes and activity completion are re-derived from the committed row, re-read
+  from the primary**, after the learner's lock is released.
+
+### Added
+
+- **`cli/reconcile_completion.php`**: the same merge by hand, for one Flexbook (`--instanceid`, or
+  `--cmid` with the course module id), one course (`--courseid`; it says so when the course has no
+  Flexbooks) or the whole site, incremental from
+  the task's watermark by default, or `--since`, or `--full`; `--time-limit` and `--dry-run`. Ids must
+  be positive whole numbers. It never moves the task's watermark, cursor or retry list, and exits
+  with status 1 when a merge failed. Activity completion is always re-derived after a merge, as in the
+  task; there is no opt-in switch as in `mod_interactivevideo`'s command line. `--help` has examples.
+
 ## [1.5+++] - 2026-10-13
 
 Security fixes, the same findings `mod_interactivevideo` closed in its `2026101300`, ported to this
