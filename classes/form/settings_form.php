@@ -110,14 +110,12 @@ class settings_form extends \core_form\dynamic_form {
      * Sets data for dynamic submission.
      */
     public function set_data_for_dynamic_submission(): void {
-        global $DB, $CFG;
+        global $CFG;
         require_once($CFG->dirroot . '/mod/flexbook/lib.php');
 
         $courseid = $this->optional_param('courseid', null, PARAM_INT);
         $contextid = $this->optional_param('contextid', null, PARAM_INT);
         $action = $this->optional_param('action', null, PARAM_ALPHA);
-
-        $cache = \cache::make('mod_flexbook', 'fb_settings');
 
         if ($action == 'reset') {
             $values = flexbook_get_site_default_form_values($courseid, $contextid);
@@ -125,13 +123,7 @@ class settings_form extends \core_form\dynamic_form {
             return;
         }
 
-        $data = $cache->get($courseid);
-        if (!$data) {
-            $data = $DB->get_record('flexbook_settings', ['courseid' => $courseid]);
-            if ($data) {
-                $cache->set($courseid, $data);
-            }
-        }
+        $data = \mod_flexbook\util::get_course_settings($courseid);
         if (!$data) {
             $values = flexbook_get_site_default_form_values($courseid, $contextid);
             $this->set_data((object) $this->map_grade_completion_form_values($values));
@@ -225,7 +217,15 @@ class settings_form extends \core_form\dynamic_form {
             || !empty($fromform->completionusegrade)
         ) ? 1 : 0;
 
-        $existing = $DB->get_record('flexbook_settings', ['courseid' => $data->courseid], 'id', IGNORE_MISSING);
+        /* From the primary: courseid is unique, so a replica that has not seen the row turns this
+           save into an insert that fails on the index. */
+        $courseid = $data->courseid;
+        $existing = \mod_flexbook\util::read_from_primary(
+            function () use ($DB, $courseid) {
+                return $DB->get_record('flexbook_settings', ['courseid' => $courseid], 'id', IGNORE_MISSING);
+            },
+            'flexbook_settings'
+        );
         if ($existing) {
             $data->id = $existing->id;
             $DB->update_record('flexbook_settings', $data);
