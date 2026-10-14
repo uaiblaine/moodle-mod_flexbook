@@ -39,6 +39,7 @@ import {get_string as getString} from 'core/str';
 import state from 'mod_flexbook/state';
 import {getMoodleVersion, safeParse} from 'mod_flexbook/utils';
 import ReportBase from 'mod_interactivevideo/report_base';
+import {escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';
 import * as ReportOutcomes from 'mod_interactivevideo/report_outcomes';
 import Base from 'mod_flexbook/type/base';
 
@@ -383,7 +384,8 @@ const init = async(config) => {
                         });
                     } else {
                         res = `<span class="completion-detail ${details.hasDetails ? 'cursor-pointer' : ''}"
-                                 data-id="${itemid}" data-userid="${row.id}" data-type="${ctype}">${reportView}</span>`;
+                                 data-id="${itemid}" data-userid="${row.id}"
+                                 data-type="${ctype}">${escapeHtml(reportView)}</span>`;
                         if (access.canedit == 1) {
                             res += `<i class="bi bi-trash3 fs-unset text-danger cursor-pointer position-absolute delete-cell"
                                   title="${M.util.get_string('delete', 'mod_interactivevideo')}"></i>`;
@@ -395,7 +397,9 @@ const init = async(config) => {
                             'class="completion-detail completion-detail--xp-overridden'
                         );
                     }
-                    return res;
+                    /* Whatever the content type returned, built from a summary the learner's browser
+                       stored, for every rendering DataTables asks for: the export formatters parse it too. */
+                    return sanitiseReportHtml(res);
                 } else {
                     return '-';
                 }

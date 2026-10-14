@@ -196,6 +196,7 @@ $string['previousinteraction'] = 'Previous';
 $string['previouslyviewed'] = 'Previously viewed';
 $string['primarycontenttype'] = 'Primary content type';
 $string['primarycontenttype_help'] = 'Select the primary content type for this Flexbook. This controls the activity icon shown in the course listing. Choose "Default" to use the standard Flexbook icon.';
+$string['privacy:metadata:annotationid'] = 'The interaction the log row belongs to.';
 $string['privacy:metadata:attachments'] = 'The itemid of the attachment.';
 $string['privacy:metadata:char1'] = 'Data stored as Char1.';
 $string['privacy:metadata:char2'] = 'Data stored as Char2.';

@@ -62,6 +62,7 @@ class provider implements
             "timecreated" => "privacy:metadata:timecreated",
             "timemodified" => "privacy:metadata:timemodified",
             "completionid" => "privacy:metadata:completionid",
+            "annotationid" => "privacy:metadata:annotationid",
             "attachments" => "privacy:metadata:attachments",
             "intg1" => "privacy:metadata:intg1",
             "intg2" => "privacy:metadata:intg2",
@@ -246,6 +247,26 @@ class provider implements
         $alldata = [];
         $logdata = $DB->get_recordset_sql($sql, $params);
         foreach ($logdata as $data) {
+            $writer = writer::with_context(\context::instance_by_id($data->contextid));
+            /* The learner's files are keyed by the log row: an upload, the images of an answer typed in
+               an editor, a recording. Each area goes under its own folder, since two areas can hold the
+               same file name, and the text that addresses them is rewritten to point there. The folder
+               name is not a bare number: core's writer prefixes a numeric subcontext with "_" where it
+               writes files but not where it rewrites links, so the two would name different folders. */
+            $folder = ['log', 'answer_' . $data->id];
+            foreach (\mod_flexbook\util::LOG_FILEAREAS as $area) {
+                $writer->export_area_files(array_merge($folder, [$area]), 'mod_flexbook', $area, $data->id);
+            }
+            $texts = [];
+            foreach (['text1', 'text2', 'text3'] as $area) {
+                $texts[$area] = $data->{$area} === null ? null : $writer->rewrite_pluginfile_urls(
+                    array_merge($folder, [$area]),
+                    'mod_flexbook',
+                    $area,
+                    $data->id,
+                    $data->{$area}
+                );
+            }
             $alldata[$data->contextid][] = (object)[
                 'contextid' => $data->contextid,
                 'component' => 'mod_flexbook',
@@ -255,6 +276,7 @@ class provider implements
                     'timecreated' => transform::datetime($data->timecreated),
                     'timemodified' => transform::datetime($data->timemodified),
                     'completionid' => $data->completionid,
+                    'annotationid' => $data->annotationid,
                     'attachments' => $data->attachments,
                     'intg1' => $data->intg1,
                     'intg2' => $data->intg2,
@@ -268,9 +290,9 @@ class provider implements
                     'char4' => $data->char4,
                     'char5' => $data->char5,
                     'char6' => $data->char6,
-                    'text1' => $data->text1,
-                    'text2' => $data->text2,
-                    'text3' => $data->text3,
+                    'text1' => $texts['text1'],
+                    'text2' => $texts['text2'],
+                    'text3' => $texts['text3'],
                 ],
             ];
         }

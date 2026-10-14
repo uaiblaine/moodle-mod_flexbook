@@ -30,12 +30,15 @@ $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
 
 require_login($course, false, $cm);
 
-$group = optional_param('group', 0, PARAM_INT);
 $moduleinstance = $DB->get_record('flexbook', ['id' => $cm->instance], '*', MUST_EXIST);
 $context = \context_module::instance($cm->id);
 
 // 1. Access and Page Setup.
 \mod_interactivevideo\report_helper::validate_access('mod_flexbook', $context, $course, $cm);
+
+/* The group the menu shows, which core decides from the request, the session and the group mode;
+   get_report_data decides the same again for the data, since that request can be sent without this page. */
+$group = \mod_flexbook\util::resolve_report_group($cm, $context, (int) groups_get_activity_group($cm, true));
 
 // Get content types for requirements setup.
 $contenttypes = \mod_flexbook\util::get_all_activitytypes();

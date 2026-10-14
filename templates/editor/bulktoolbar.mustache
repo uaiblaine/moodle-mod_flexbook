@@ -18,10 +18,14 @@
     @template mod_flexbook/editor/bulktoolbar
 
     Floating bulk-action pill toolbar. Hidden off-screen by default;
-    JavaScript slides it up when one or more list rows are selected.
+    JavaScript slides it up when one or more list rows are selected. The set-as-default button
+    is offered only to those who may save the course's defaults (mod/flexbook:manage in the course).
+
+    Context variables optional for this template:
+    * cansetdefaults - Whether to offer the set-as-default button.
 
     Example context (json):
-    {}
+    {"cansetdefaults": true}
 }}
 <div id="bulk-action-toolbar"
      class="position-fixed">
@@ -63,6 +67,7 @@
                     style="width: 36px; height: 36px; padding: 0;">
                 <i class="bi bi-copy"></i>
             </button>
+            {{#cansetdefaults}}
             <button id="bulk-setdefault-btn"
                     class="btn btn-light btn-sm iv-rounded-circle d-flex align-items-center justify-content-center shadow-sm"
                     type="button"
@@ -71,6 +76,7 @@
                     style="width: 36px; height: 36px; padding: 0;">
                 <i class="bi bi-ui-checks"></i>
             </button>
+            {{/cansetdefaults}}
             <button id="bulk-delete-btn"
                     class="btn btn-danger btn-sm iv-rounded-circle d-flex align-items-center justify-content-center shadow-sm"
                     type="button"

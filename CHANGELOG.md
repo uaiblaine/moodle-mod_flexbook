@@ -2,6 +2,62 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5+++] - 2026-10-13
+
+Security fixes, the same findings `mod_interactivevideo` closed in its `2026101300`, ported to this
+plugin's tables and capabilities. Version `2026101301`; the dependency floor on
+`mod_interactivevideo` rises to `2026101300`, which ships the helpers these fixes call
+(`resolve_report_group()`, `ivplugin_contentbank\main::can_use_content()` and
+`content_in_course_scope()`, and `sanitiseReportHtml()` in the `report_view` AMD module).
+
+### Fixed
+
+- **The interaction form asks for `mod/flexbook:edit`**, the capability of the editor it belongs to,
+  instead of `mod/flexbook:addinstance`, and **its submitted data always names the activity it was
+  authorised for**: `get_data()` forces the activity, course module, course and context, so a
+  content type that writes what `get_data()` returns can no longer be pointed at another activity.
+  A content bank item it names must be one the course can reach and the author may use.
+- **The course settings form writes the course of the context it authorised**, with
+  `mod/flexbook:manage` checked in that course, instead of the posted course id.
+- **Files are served from the plugin's own areas only**, and a learner's answer file is served
+  through the activity its log belongs to.
+- **The report respects separate groups**: the group shown and the one the data request asks for
+  are checked against the activity's group mode, so a teacher without "Access all groups" sees only
+  their own groups and cannot ask for everyone.
+- **`preview=1` only previews for staff** (edit or report capability on the activity, manage in the
+  course). A learner adding it skipped the view event, view completion and the saving of progress.
+- **Restoring** keeps the course settings and interaction defaults of every course restored or
+  backed up in one cron process, rebuilds, keeps or clears each content bank link by where the item
+  lives and whether the restoring user may use it, records the restoring user (or the original
+  author on this site) as the author of a rebuilt item instead of user 0, and tolerates completion
+  rows whose details are missing, NULL or undecodable.
+- **The privacy export carries the learner's answer files** and points the exported text at them.
+- **Pasting interactions copies a content bank item the destination cannot reach**, decided by
+  where the item lives rather than by the source course the request names; a pack writes only the
+  interaction's own file areas, and creates content bank items only for a user allowed to upload
+  them.
+- **The interaction data beacon stores a JSON map of at most 64 KiB.**
+- **A learner clears one interaction's completion only where the activity offers it** (the
+  interaction's "delete before/after completion" settings, or the activity's "Allow deleting own
+  progress data").
+- **Course interaction defaults need the capability in the course** (`mod/flexbook:manage`, for
+  saving as well as deleting), not in one activity of it.
+- **The format_text fragment formats only under a Flexbook the caller can open**, or a course whose
+  Flexbooks they manage, using the context core validated rather than a `contextid` argument.
+- **The report cleans every cell** a content type draws into it with `sanitiseReportHtml()`, and
+  the base renderer escapes the learner's summary.
+- **Only a newly chosen content bank item is checked**, against the stored value read from the
+  primary, and a refusal is a form error: a second editor can still save an interaction whose
+  unlisted item another teacher picked.
+- **The standalone embed is authorised by the interaction's own activity** (its instance), not by
+  the course module id stored on the row.
+- **Clearing one interaction's completion follows the player exactly**: only on an interaction with
+  automatic completion tracking, with the rows read from the primary.
+- **The editor offers "set as default" only to those who may save course defaults**
+  (`mod/flexbook:manage` in the course).
+- **The privacy export writes each answer's files under a folder whose name is not a bare number**,
+  so the rewritten links point at the exported files.
+
 ## [1.5++] - 2026-10-13
 
 Read-replica and lock fixes. On a site with `$CFG->dboptions['readonly']`, core sends a table's

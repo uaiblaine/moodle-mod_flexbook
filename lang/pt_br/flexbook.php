@@ -196,6 +196,7 @@ $string['previousinteraction'] = 'Anterior';
 $string['previouslyviewed'] = 'Visualizada anteriormente';
 $string['primarycontenttype'] = 'Tipo de conteúdo principal';
 $string['primarycontenttype_help'] = 'Selecione o tipo de conteúdo principal para este Flexbook. Isso controla o ícone da atividade mostrado na listagem do curso. Escolha "Padrão" para usar o ícone padrão do Flexbook.';
+$string['privacy:metadata:annotationid'] = 'A interação à qual o registro pertence.';
 $string['privacy:metadata:attachments'] = 'O ID de item do anexo.';
 $string['privacy:metadata:char1'] = 'Dados armazenados como Char1.';
 $string['privacy:metadata:char2'] = 'Dados armazenados como Char2.';

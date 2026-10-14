@@ -26,14 +26,39 @@ use core_grades\component_gradeitems;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class settings_form extends \core_form\dynamic_form {
+    /** @var \context_course|null The course whose settings this form writes, resolved once. */
+    private $coursecontext = null;
+
     /**
-     * Returns form context.
+     * Returns form context: the course context of the context the request names.
+     *
+     * The rows this form writes are per course, so the course is read off the context the
+     * capability is checked in and never from the posted courseid, which used to decide where the
+     * row landed while the capability was checked somewhere else.
      *
      * @return \context
+     * @throws \moodle_exception When the context belongs to no course.
      */
     protected function get_context_for_dynamic_submission(): \context {
-        $contextid = $this->optional_param('contextid', null, PARAM_INT);
-        return \context::instance_by_id($contextid, MUST_EXIST);
+        if ($this->coursecontext === null) {
+            $contextid = (int) $this->optional_param('contextid', 0, PARAM_INT);
+            $context = \context::instance_by_id($contextid, MUST_EXIST);
+            $coursecontext = $context->get_course_context(false);
+            if (!$coursecontext) {
+                throw new \moodle_exception('invalidcontext', 'error');
+            }
+            $this->coursecontext = $coursecontext;
+        }
+        return $this->coursecontext;
+    }
+
+    /**
+     * The course the settings belong to.
+     *
+     * @return int
+     */
+    protected function get_courseid(): int {
+        return (int) $this->get_context_for_dynamic_submission()->instanceid;
     }
 
     /**
@@ -41,6 +66,21 @@ class settings_form extends \core_form\dynamic_form {
      */
     protected function check_access_for_dynamic_submission(): void {
         require_capability('mod/flexbook:manage', $this->get_context_for_dynamic_submission());
+    }
+
+    /**
+     * Return the submitted data with the course and its context forced to the authorised ones.
+     *
+     * @return \stdClass|null The submitted data, or null when the form did not validate.
+     */
+    public function get_data() {
+        $data = parent::get_data();
+        if ($data === null) {
+            return null;
+        }
+        $data->courseid = $this->get_courseid();
+        $data->contextid = (int) $this->get_context_for_dynamic_submission()->id;
+        return $data;
     }
 
     /**
@@ -113,8 +153,8 @@ class settings_form extends \core_form\dynamic_form {
         global $CFG;
         require_once($CFG->dirroot . '/mod/flexbook/lib.php');
 
-        $courseid = $this->optional_param('courseid', null, PARAM_INT);
-        $contextid = $this->optional_param('contextid', null, PARAM_INT);
+        $courseid = $this->get_courseid();
+        $contextid = (int) $this->get_context_for_dynamic_submission()->id;
         $action = $this->optional_param('action', null, PARAM_ALPHA);
 
         if ($action == 'reset') {
@@ -248,17 +288,17 @@ class settings_form extends \core_form\dynamic_form {
         require_once($CFG->dirroot . '/mod/flexbook/lib.php');
         require_once($CFG->libdir . '/gradelib.php');
 
-        $courseid = $this->optional_param('courseid', null, PARAM_INT);
+        $courseid = $this->get_courseid();
         $mform = &$this->_form;
         $attributes = $mform->getAttributes();
         $attributes['class'] = $attributes['class'] . ' container';
         $mform->setAttributes($attributes);
 
-        $mform->addElement('hidden', 'courseid', $this->optional_param('courseid', null, PARAM_INT));
+        $mform->addElement('hidden', 'courseid', $courseid);
         $mform->setType('courseid', PARAM_INT);
         $mform->addElement('hidden', 'id', $this->optional_param('id', null, PARAM_INT));
         $mform->setType('id', PARAM_INT);
-        $mform->addElement('hidden', 'contextid', $this->optional_param('contextid', null, PARAM_INT));
+        $mform->addElement('hidden', 'contextid', $this->get_context_for_dynamic_submission()->id);
         $mform->setType('contextid', PARAM_INT);
 
         $mform->addElement('header', 'general', get_string('general', 'form'));
@@ -390,7 +430,7 @@ class settings_form extends \core_form\dynamic_form {
      */
     protected function get_page_url_for_dynamic_submission(): \moodle_url {
         return new \moodle_url('/mod/flexbook/manage.php', [
-            'courseid' => $this->optional_param('courseid', null, PARAM_INT),
+            'courseid' => $this->get_courseid(),
             'tab' => 'settings',
         ]);
     }

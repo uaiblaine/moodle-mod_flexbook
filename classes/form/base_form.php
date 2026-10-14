@@ -71,6 +71,26 @@ class base_form extends \core_form\dynamic_form {
     }
 
     /**
+     * The values every write here must use, whatever the request asked for.
+     *
+     * contextid is a stored column, not decoration: the content types prepare and save their file
+     * areas against it and the fragment renders pluginfile URLs from it, so a row written with a
+     * foreign context serves its files out of that context.
+     *
+     * @return array Field name => value, keyed as the flexbook_items columns.
+     */
+    protected function authoritative_fields(): array {
+        $cm = $this->get_target_cm();
+        return [
+            'annotationid' => (int) $cm->instance,
+            'cmid' => (int) $cm->id,
+            'courseid' => (int) $cm->course,
+            // From the course module, not get_context_for_dynamic_submission(), which content types override.
+            'contextid' => (int) \context_module::instance($cm->id)->id,
+        ];
+    }
+
+    /**
      * Returns form context
      *
      * @return \context
@@ -81,9 +101,69 @@ class base_form extends \core_form\dynamic_form {
 
     /**
      * Checks access for dynamic submission
+     *
+     * mod/flexbook:edit, the capability interactions.php gates the whole editor on and every
+     * authoring web service requires. :addinstance is a course-level capability about creating
+     * activities, and asked at a module context it reached roles the activity's editor does not.
      */
     protected function check_access_for_dynamic_submission(): void {
-        require_capability('mod/flexbook:addinstance', $this->get_context_for_dynamic_submission());
+        require_capability('mod/flexbook:edit', $this->get_context_for_dynamic_submission());
+    }
+
+    /**
+     * Whether a submitted content bank id is a new choice this course may not use.
+     *
+     * Only a changed id is checked: one already stored was checked when it was chosen, and a second
+     * editor who cannot see an unlisted item another author picked must still be able to edit the
+     * rest of the interaction. The stored value comes from the primary, since it decides the check.
+     *
+     * @param mixed $contentid The submitted contentbank_content id.
+     * @return bool True when the id is new and the course or the user may not use it.
+     */
+    protected function is_unusable_new_content($contentid): bool {
+        global $DB;
+        $contentid = (int) $contentid;
+        if ($contentid <= 0) {
+            return false;
+        }
+        $itemid = (int) $this->optional_param('id', 0, PARAM_INT);
+        if ($itemid > 0) {
+            $stored = \mod_flexbook\util::read_from_primary(
+                function () use ($DB, $itemid) {
+                    return $DB->get_field('flexbook_items', 'contentid', ['id' => $itemid]);
+                },
+                'flexbook_items'
+            );
+            if ((int) $stored === $contentid) {
+                return false;
+            }
+        }
+        return !\ivplugin_contentbank\main::can_use_content($contentid, $this->authoritative_fields()['courseid']);
+    }
+
+    /**
+     * Return the submitted data with the fields that decide where the row lands forced.
+     *
+     * Forced here rather than in process_dynamic_submission() because the local_iv* content types
+     * reimplement that method without calling parent and write what get_data() returns: this is
+     * the one join point every form shares. The content bank check repeats validation() as a
+     * backstop for a content type whose validation() does not call parent.
+     *
+     * @return \stdClass|null The submitted data, or null when the form did not validate.
+     * @throws \moodle_exception When the data newly names a content bank item this course may not use.
+     */
+    public function get_data() {
+        $data = parent::get_data();
+        if ($data === null) {
+            return null;
+        }
+        foreach ($this->authoritative_fields() as $field => $value) {
+            $data->{$field} = $value;
+        }
+        if ($this->is_unusable_new_content($data->contentid ?? 0)) {
+            throw new \moodle_exception('invalidcontentid', 'ivplugin_contentbank');
+        }
+        return $data;
     }
 
     /**
@@ -103,10 +183,12 @@ class base_form extends \core_form\dynamic_form {
     public function set_data_default() {
         $data = new \stdClass();
         $data->id = $this->optional_param('id', 0, PARAM_RAW);
-        $data->contextid = $this->optional_param('contextid', null, PARAM_INT);
-        $data->courseid = $this->optional_param('courseid', null, PARAM_INT);
-        $data->cmid = $this->optional_param('cmid', null, PARAM_INT);
-        $data->annotationid = $this->optional_param('annotationid', null, PARAM_RAW);
+        /* Derived on the display leg too: the content types prepare their draft areas from
+           $data->contextid and the course defaults below are read by $data->courseid, and what is
+           rendered back as hidden inputs here is what the browser posts on the save leg. */
+        foreach ($this->authoritative_fields() as $field => $value) {
+            $data->{$field} = $value;
+        }
         $data->contentform = $this->optional_param('content', '', PARAM_RAW);
         $data->iframeurl = $this->optional_param('iframeurl', '', PARAM_TEXT);
         $data->type = $this->optional_param('type', 'richtext', PARAM_TEXT);
@@ -371,15 +453,6 @@ class base_form extends \core_form\dynamic_form {
         $fromform = $this->get_data();
         $fromform = $this->pre_processing_data($fromform);
         $fromform->advanced = $this->process_advanced_settings($fromform);
-
-        /* The columns that say which activity this interaction belongs to come from the course
-           module that was authorised, not from the submission. Otherwise an edit authorised against
-           one activity could move the interaction into another by changing the hidden fields. */
-        $cm = $this->get_target_cm();
-        $fromform->annotationid = (int) $cm->instance;
-        $fromform->cmid = (int) $cm->id;
-        $fromform->courseid = (int) $cm->course;
-        $fromform->contextid = $this->get_context_for_dynamic_submission()->id;
 
         if ($fromform->id > 0) {
             $fromform->timemodified = time();
@@ -868,6 +941,12 @@ class base_form extends \core_form\dynamic_form {
             'flexbook',
             (int) $this->get_target_cm()->instance
         );
+
+        // A content bank id is a hidden field: the picker offering only usable items proves nothing.
+        if ($this->is_unusable_new_content($data['contentid'] ?? 0)) {
+            $element = $this->_form->elementExists('contentvalidation') ? 'contentvalidation' : 'contentid';
+            $errors[$element] = get_string('invalidcontentid', 'ivplugin_contentbank');
+        }
 
         if (isset($data['interactiontype'])) {
             $type = $data['interactiontype'];

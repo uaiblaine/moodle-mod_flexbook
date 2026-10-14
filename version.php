@@ -25,17 +25,20 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'mod_flexbook';
-$plugin->release      = '1.5++';
-$plugin->version      = 2026101300;
+$plugin->release      = '1.5+++';
+$plugin->version      = 2026101301;
 $plugin->requires = 2024100700;
 $plugin->supported = [405, 503];
 $plugin->maturity = MATURITY_STABLE;
 $plugin->dependencies = [
-    // The floor is the release that ships the outcome rating (outcome_mapping, outcome_source_base and
+    // The floor is the release that ships the security fixes this one builds on: resolve_report_group(),
+    // which \mod_flexbook\util inherits, ivplugin_contentbank\main::can_use_content() and
+    // content_in_course_scope(), and the sanitiseReportHtml() export of the report_view AMD module.
+    // Before that, it was the release that ships the outcome rating (outcome_mapping, outcome_source_base and
     // the rate_outcomes task), recording_store, report_helper::mark_graded(), the report_outcomes AMD
     // module and the player/outcomelist template, all of which 1.5 calls. It also covers the earlier
     // reasons for raising it: read_from_primary() and pin_tables_to_primary(), which custom_completion
     // inherits through \mod_flexbook\util, and contenttype_activation::is_paid(), which
     // resolve_activation_fields() calls.
-    'mod_interactivevideo' => 2026100100,
+    'mod_interactivevideo' => 2026101300,
 ];

@@ -56,6 +56,17 @@ class util extends \interactivevideo_util {
     public const EDIT_LOCK_WAIT = 5;
 
     /**
+     * The largest details map save_interaction_data() stores, in bytes.
+     *
+     * The map holds a few dozen bytes per interaction (time spent and views), so this leaves room
+     * for books of a couple of thousand pages while keeping a learner from parking megabytes of
+     * arbitrary text in a column the report and the restore decode for every row.
+     *
+     * @var int
+     */
+    public const INTERACTION_DETAILS_MAX_BYTES = 65536;
+
+    /**
      * The completion columns that are written without the completion lock.
      *
      * save_interaction_data() sets these three, one column each, and deliberately does not take the
@@ -228,6 +239,95 @@ class util extends \interactivevideo_util {
             return;
         }
         require_capability($capability, $context);
+    }
+
+    /**
+     * Refuse a learner clearing one interaction's completion unless the activity offers it.
+     *
+     * The player offers the control from the interaction's own settings, on an interaction with
+     * automatic completion: deletebeforecomplete while the activity is not yet complete for the
+     * learner, deleteaftercomplete once it is (buildHeaderChrome() in amd/src/type/base.js). Hiding the
+     * button is a client decision, so the same rule is applied here. An activity that lets learners
+     * delete all their progress (allowdeleteprogress) permits this subset of it too.
+     *
+     * @param \stdClass|\cm_info $cm The course module the completion row belongs to.
+     * @param int $itemid The interaction whose completion is cleared.
+     * @param int $userid The learner, the owner of the completion row.
+     * @return void
+     * @throws \moodle_exception nopermission when the activity does not offer it.
+     */
+    public static function require_own_item_deletion_allowed($cm, int $itemid, int $userid): void {
+        global $CFG, $DB;
+        require_once($CFG->libdir . '/completionlib.php');
+
+        $context = \context_module::instance($cm->id);
+        // From the primary: these rows decide a deletion, and a lagging replica could still offer it.
+        [$item, $displayoptions] = self::read_from_primary(
+            function () use ($DB, $cm, $itemid) {
+                return [
+                    $DB->get_record(
+                        'flexbook_items',
+                        ['id' => $itemid, 'annotationid' => $cm->instance],
+                        'id, advanced, hascompletion, completiontracking',
+                        IGNORE_MISSING
+                    ),
+                    $DB->get_field('flexbook', 'displayoptions', ['id' => $cm->instance]),
+                ];
+            },
+            'flexbook_items',
+            'flexbook'
+        );
+        if (!$item) {
+            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+        }
+
+        $displayoptions = json_decode((string) $displayoptions, true);
+        if (!empty($displayoptions['allowdeleteprogress'])) {
+            return;
+        }
+
+        // The player shows no delete control on an interaction without automatic completion.
+        if (empty($item->hascompletion) || in_array($item->completiontracking, ['manual', 'none'], true)) {
+            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+        }
+
+        // The player's isCompleted: any recorded state other than incomplete, failed included.
+        $completed = false;
+        $completion = new \completion_info(get_course($cm->course));
+        if ($completion->is_enabled($cm)) {
+            if (self::uses_read_replica()) {
+                self::pin_tables_to_primary('course_modules_completion', 'course_modules_viewed');
+            }
+            $state = $completion->get_data($cm, false, $userid);
+            $completed = (int) $state->completionstate !== COMPLETION_INCOMPLETE;
+        }
+        $advanced = json_decode((string) $item->advanced, true);
+        $setting = $completed ? 'deleteaftercomplete' : 'deletebeforecomplete';
+        if (!is_array($advanced) || empty($advanced[$setting])) {
+            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+        }
+    }
+
+    /**
+     * Whether a request asking for preview mode gets it.
+     *
+     * Preview is the editor's rehearsal of the book: no view event, no view completion and no
+     * progress saved. A learner adding preview=1 to the address would opt out of all three, so the
+     * request counts only from someone who may edit the activity, read its reports, or manage the
+     * course's books -- staff capabilities no learner role holds. The same rule as
+     * {@see \interactivevideo_util::resolve_preview()}, with this plugin's capabilities.
+     *
+     * @param bool $requested Whether the request asked for preview mode.
+     * @param \context_module $context The activity's module context.
+     * @return bool
+     */
+    public static function resolve_preview(bool $requested, \context_module $context): bool {
+        if (!$requested) {
+            return false;
+        }
+        return has_capability('mod/flexbook:edit', $context)
+            || has_capability('mod/flexbook:viewreport', $context)
+            || has_capability('mod/flexbook:manage', $context->get_course_context());
     }
 
     /**
@@ -821,7 +921,7 @@ class util extends \interactivevideo_util {
     /**
      * Import items into a flexbook instance from item records (clipboard paste / cross-activity).
      *
-     * @param int $fromcourse Source course id.
+     * @param int $fromcourse Source course id, as the request named it; decides nothing.
      * @param int $tocourse Destination course id.
      * @param int $module Destination course module id.
      * @param int $fromcm Source course module id.
@@ -884,9 +984,20 @@ class util extends \interactivevideo_util {
             // Copy the item file areas across contexts.
             self::copy_item_files($olditemcontext, $contextid, $oldid, $item->id);
 
-            // Duplicate the content bank entry when moving across courses.
-            if ($item->type === 'contentbank' && $fromcourse != $tocourse) {
+            /* Whether the content bank item has to be copied is decided by where it lives, not by
+               the source course the request named: an item the destination course cannot reach
+               (another course's bank) is copied into it, one it can (its own, or a category or the
+               site above it) is shared. A copy that fails leaves no link to the foreign item. */
+            if (
+                $item->type === 'contentbank' && !empty($item->contentid)
+                && !\ivplugin_contentbank\main::content_in_course_scope((int) $item->contentid, (int) $tocourse)
+            ) {
+                $foreignid = (int) $item->contentid;
                 self::copy_contentbank_content($item, $tocourse);
+                if ((int) $item->contentid === $foreignid) {
+                    $item->contentid = null;
+                    $DB->set_field('flexbook_items', 'contentid', null, ['id' => $item->id]);
+                }
             }
 
             $item->formattedtitle = format_string($item->title);
@@ -983,12 +1094,27 @@ class util extends \interactivevideo_util {
                 $item->advanced ?? null,
                 (int) $courseid
             );
+            // A pack's contentid names an item on the site it came from; the link is rebuilt below
+            // from the file the pack carries, or not at all.
+            $item->contentid = null;
             $item->id = $DB->insert_record('flexbook_items', $item);
             $idmap[$oldid] = (int) $item->id;
             $newids[] = (int) $item->id;
 
             foreach ($packfiles as $packfile) {
                 $packfile = (object) $packfile;
+                /* The pack is an uploaded file, so its area names are the uploader's choice. Only the
+                   interaction's own areas are written: a log area here would attach the file to
+                   whichever learner's answer has this item's id, and the open areas are served
+                   without a session. */
+                $area = $packfile->area ?? 'content';
+                if ($item->type !== 'contentbank' && !in_array($area, self::ITEM_FILEAREAS, true)) {
+                    continue;
+                }
+                $filename = clean_param((string) ($packfile->filename ?? ''), PARAM_FILE);
+                if ($filename === '') {
+                    continue;
+                }
                 $uploaded = $fs->get_file(
                     $contextid,
                     'mod_flexbook',
@@ -1001,8 +1127,11 @@ class util extends \interactivevideo_util {
                     continue;
                 }
                 if ($item->type === 'contentbank') {
-                    $uploaded->rename($uploaded->get_filepath(), $packfile->filename);
+                    $uploaded->rename($uploaded->get_filepath(), $filename);
                     $contentbank = new \core_contentbank\contentbank();
+                    if (!self::may_create_content_from_file($contentbank, $coursecontext, $uploaded)) {
+                        continue;
+                    }
                     $newcontent = $contentbank->create_content_from_file($coursecontext, $USER->id, $uploaded);
                     if ($newcontent) {
                         $item->contentid = $newcontent->get_id();
@@ -1012,10 +1141,10 @@ class util extends \interactivevideo_util {
                     $fs->create_file_from_storedfile([
                         'contextid' => $contextid,
                         'component' => 'mod_flexbook',
-                        'filearea' => $packfile->area ?? 'content',
+                        'filearea' => $area,
                         'itemid' => $item->id,
                         'filepath' => '/',
-                        'filename' => $packfile->filename,
+                        'filename' => $filename,
                     ], $uploaded);
                 }
             }
@@ -1040,6 +1169,34 @@ class util extends \interactivevideo_util {
         self::invalidate_items_cache($module);
 
         return ['items' => array_values($copied), 'sequence' => $sequence];
+    }
+
+    /**
+     * Whether the current user may add this file to a course's content bank.
+     *
+     * What create_content_from_file() leaves to its caller: moodle/contentbank:access in the course
+     * and the upload capability of the content type that handles the file. The same check as
+     * ivplugin_contentbank's own upload path.
+     *
+     * @param \core_contentbank\contentbank $cb The content bank.
+     * @param \context $context The course context the item would be created in.
+     * @param \stored_file $file The file.
+     * @return bool
+     */
+    protected static function may_create_content_from_file(
+        \core_contentbank\contentbank $cb,
+        \context $context,
+        \stored_file $file
+    ): bool {
+        if (!has_capability('moodle/contentbank:access', $context)) {
+            return false;
+        }
+        $plugin = $cb->get_extension_supporter($cb->get_extension($file->get_filename()), $context);
+        if ($plugin === null) {
+            return false;
+        }
+        $classname = '\\contenttype_' . $plugin . '\\contenttype';
+        return (new $classname($context))->can_upload();
     }
 
     /**

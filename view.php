@@ -33,7 +33,7 @@ $moment = optional_param('t', 0, PARAM_INT);
 $i = optional_param('i', 0, PARAM_INT);
 $iframe = optional_param('iframe', 0, PARAM_INT);
 $embed = optional_param('embed', 0, PARAM_INT);
-$preview = optional_param('preview', 0, PARAM_INT);
+$previewrequested = (bool) optional_param('preview', 0, PARAM_INT);
 if ($id) {
     $cm = get_coursemodule_from_id('flexbook', $id, 0, false, MUST_EXIST);
     $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
@@ -95,6 +95,9 @@ if (!has_capability('mod/flexbook:view', $modulecontext)) {
     );
 }
 
+// Decided once, here, because it skips the view event, the view completion and the progress below.
+$preview = \mod_flexbook\util::resolve_preview($previewrequested, $modulecontext);
+
 if ($moduleinstance->displayoptions) {
     $moduleinstance->displayoptions = json_decode($moduleinstance->displayoptions, true);
 } else {
@@ -155,7 +158,7 @@ if ($embed) {
     $moduleinstance->displayoptions['distractionfreemode'] = 1;
 }
 
-if ($preview && has_capability('mod/flexbook:edit', $modulecontext)) {
+if ($preview) {
     $PAGE->add_body_class('preview-mode');
 }
 
@@ -424,7 +427,7 @@ if ($rendernav) {
     $cm->id,
     $USER->id,
     $course->id,
-    $preview && has_capability('mod/flexbook:edit', $modulecontext) ? true : false
+    $preview
 );
 
 // Display player.
@@ -502,7 +505,7 @@ $PAGE->requires->js_call_amd('mod_flexbook/view', 'init', [[
     'gradeiteminstance' => $gradeitem ? $gradeitem->iteminstance : 0, // Grade item instance from grade_items table.
     'grademax' => $gradeitem ? $gradeitem->grademax : 0, // Grade item maximum grade, which is set in mod_form.
     'extendedcompletion' => $moduleinstance->extendedcompletion, // Extended completion settings.
-    'isPreviewMode' => $preview && has_capability('mod/flexbook:edit', $modulecontext) ? true : false, // Preview mode.
+    'isPreviewMode' => $preview, // Preview mode.
     'isCompleted' => $datafortemplate['completed'] ?? false, // Completed status.
     'iseditor' => has_capability('mod/flexbook:edit', $modulecontext) ? true : false, // Is editor.
     'isGuest' => isguestuser(),
