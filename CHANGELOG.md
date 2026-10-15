@@ -11,7 +11,9 @@ All notable changes to this project will be documented in this file.
   change; keys the table does not have are dropped silently, and `id`, the destination course, module,
   instance and context, both timestamps and `contentid` are always the server's. A value a column
   cannot hold (a nested value, a non-numeric string for a numeric column) skips that row, which is
-  counted in the new `rejected` key of the result. Export is unchanged.
+  counted in the new `rejected` key of the result. Export is unchanged. A value longer than its char column or out of range for its numeric one skips the row
+  the same way, and the import is one transaction (rows and sequence) that also removes the unpacked
+  area and any item files it wrote when it fails (version `2026101503`).
 - **Duplicating, importing and packing an interaction no longer carries its `public` file area**
   (version `2026101501`). That area is served without a login; a content type now decides for itself
   when an item has a public copy and recreates it from `content`, so a copied or ingested file could

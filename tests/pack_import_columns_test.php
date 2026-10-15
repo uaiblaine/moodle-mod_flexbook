@@ -17,11 +17,13 @@
 namespace mod_flexbook;
 
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use mod_flexbook\tests\fixtures\unavailable_lock_factory;
 
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
+require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/unavailable_lock_factory.php');
 
 /**
  * A .fbz pack is an uploaded file: only the installed columns are read from it and the server owns the rest.
@@ -52,14 +54,15 @@ final class pack_import_columns_test extends \advanced_testcase {
      *
      * @param \stdClass $flexbook The destination activity.
      * @param array $rows The rows of items.json.
+     * @param array $extra Further archive entries, name => [content].
      * @return array The import result.
      */
-    private function import_rows(\stdClass $flexbook, array $rows): array {
+    private function import_rows(\stdClass $flexbook, array $rows, array $extra = []): array {
         global $USER;
         $pack = ['format' => 'flexbook', 'version' => 1, 'items' => $rows];
         $draftitemid = file_get_unused_draft_itemid();
         (new \zip_packer())->archive_to_storage(
-            ['items.json' => [json_encode($pack)]],
+            ['items.json' => [json_encode($pack)]] + $extra,
             \context_user::instance($USER->id)->id,
             'user',
             'draft',
@@ -208,5 +211,58 @@ final class pack_import_columns_test extends \advanced_testcase {
         $this->assertCount(1, $result['items']);
         $this->assertSame(0, $result['rejected']);
         $this->assertSame(1, $DB->count_records('flexbook_items', ['annotationid' => $flexbook->id]));
+    }
+
+    /**
+     * A value longer than its char column, or out of range for its numeric one, rejects the row.
+     *
+     * @return void
+     */
+    public function test_a_value_that_does_not_fit_its_column_is_rejected(): void {
+        global $DB;
+        $flexbook = $this->create_flexbook();
+        $result = $this->import_rows($flexbook, [
+            $this->row(['id' => 1, 'title' => str_repeat('a', 256)]),
+            $this->row(['id' => 2, 'hascompletion' => 99999999999]),
+            $this->row(['id' => 3, 'xp' => 1000000000]),
+            $this->row(['id' => 4, 'title' => str_repeat('é', 255), 'xp' => 99999999.99]),
+        ]);
+
+        $this->assertSame(3, $result['rejected']);
+        $this->assertCount(1, $result['items']);
+        $this->assertSame(1, $DB->count_records('flexbook_items', ['annotationid' => $flexbook->id]));
+        $this->assertSame(255, \core_text::strlen($result['items'][0]->title), 'control: the largest fitting row imports');
+    }
+
+    /**
+     * An import that fails after its rows were written leaves no rows, no files and no unpacked area.
+     *
+     * @return void
+     */
+    public function test_a_failed_import_leaves_nothing_behind(): void {
+        global $CFG, $DB;
+        $flexbook = $this->create_flexbook();
+        $fs = get_file_storage();
+        $row = $this->row(['files' => [
+            ['area' => 'content', 'filename' => 'page.txt', 'formattedfilename' => '$$5$$page.txt', 'itemid' => 5],
+        ]]);
+
+        $CFG->lock_factory = unavailable_lock_factory::class;
+        try {
+            $this->import_rows($flexbook, [$row, $this->row(['id' => 6])], ['$$5$$page.txt' => ['hello']]);
+            $this->fail('The sequence write without its lock should have failed the import.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('savelocktimeout', $e->errorcode);
+        }
+        unset($CFG->lock_factory);
+
+        $this->assertSame(0, $DB->count_records('flexbook_items', ['annotationid' => $flexbook->id]));
+        $this->assertTrue($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'unpacked', $flexbook->cmid));
+        $this->assertTrue($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'content'), 'No item file is left.');
+
+        // Control: with the lock available the same pack imports, file included.
+        $result = $this->import_rows($flexbook, [$row], ['$$5$$page.txt' => ['hello']]);
+        $this->assertCount(1, $result['items']);
+        $this->assertFalse($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'content'));
     }
 }
