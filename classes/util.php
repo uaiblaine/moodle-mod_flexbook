@@ -806,8 +806,17 @@ class util extends \interactivevideo_util {
         return $contentoptions;
     }
 
-    /** @var string[] All item file areas that travel with an interaction. */
-    const ITEM_FILEAREAS = ['content', 'itext1', 'itext2', 'itext3', 'asset', 'public'];
+    /**
+     * Item file areas that travel with an interaction when it is duplicated, imported or packed.
+     *
+     * `public` is left out on purpose: it is served without a login, and a content type decides for
+     * itself when an item has a public copy (and recreates it from `content` at view time). A copied
+     * or ingested file would expose what the item's own flag says is off. Deleting an item still
+     * removes that area.
+     *
+     * @var string[]
+     */
+    const ITEM_FILEAREAS = ['content', 'itext1', 'itext2', 'itext3', 'asset'];
 
     /**
      * All log file areas, each stored under the id of the flexbook_log row that owns it.
