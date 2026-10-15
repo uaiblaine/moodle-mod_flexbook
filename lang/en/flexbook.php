@@ -29,6 +29,7 @@ $string['actions'] = 'Actions';
 $string['addinteractiontitle'] = 'Add {$a->name}';
 $string['additionalsettings'] = 'Additional settings';
 $string['afteractivitycompletion'] = 'After activity completion';
+$string['allowdeleteprogresswarning'] = 'The "Allow deleting own progress data" option lets learners erase their own progress. The reset also erases the results recorded by quizzes and questions graded on the server, including attempts, scores, points and completion, so learners can answer them again regardless of the retry settings.';
 $string['anerroroccured'] = 'An error occurred. Please try again.';
 $string['annotationnotfound'] = 'Annotation not found';
 $string['appearanceandbehaviorsettings'] = 'Appearance and behavior settings';
