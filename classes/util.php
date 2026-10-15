@@ -1068,7 +1068,8 @@ class util extends \interactivevideo_util {
      * @param int $courseid Destination course id.
      * @param int $draftitemid User draft item id holding the uploaded .fbz file.
      * @param int $afterid Insert after this existing item id, or 0 to append at the end.
-     * @return array{items: array, sequence: string}
+     * @return array{items: array, sequence: string, rejected: int} The rejected count is the number of
+     *         pack rows dropped because a value could not be stored (see pack_item_record()).
      */
     public static function import_pack_from_draft($contextid, $instanceid, $module, $courseid, $draftitemid, $afterid = 0) {
         global $DB, $USER, $CFG, $PAGE;
@@ -1102,106 +1103,260 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('invalidpack', 'mod_flexbook');
         }
 
+        /* One transaction for the rows: an insert the database refuses must not leave earlier rows behind
+           that no sequence lists. The sequence write takes a lock, which core forbids inside a
+           transaction, so it follows the commit and undoes the rows itself when it fails. The unpacked
+           area is removed whatever happens. */
         $copied = [];
-        $idmap = [];
         $newids = [];
-        $skipped = [];
-        foreach ($pack->items as $item) {
-            $item = (object) $item;
-            // A pack can carry interactions of a content type this site may not use.
-            if (!self::type_is_usable($item->type ?? '')) {
-                $skipped[] = (int) ($item->id ?? 0);
-                continue;
-            }
-            $packfiles = isset($item->files) && is_array($item->files) ? $item->files : [];
-            unset($item->files);
-            $oldid = (int) $item->id;
-            $item->id = null;
-            $item->contextid = $contextid;
-            $item->courseid = $courseid;
-            $item->cmid = $module;
-            $item->annotationid = $instanceid;
-            $item->timecreated = time();
-            $item->timemodified = time();
-            $item->advanced = \mod_interactivevideo\local\outcome_mapping::restrict_to_course(
-                $item->advanced ?? null,
-                (int) $courseid
-            );
-            // A pack's contentid names an item on the site it came from; the link is rebuilt below
-            // from the file the pack carries, or not at all.
-            $item->contentid = null;
-            $item->id = $DB->insert_record('flexbook_items', $item);
-            $idmap[$oldid] = (int) $item->id;
-            $newids[] = (int) $item->id;
-
-            foreach ($packfiles as $packfile) {
-                $packfile = (object) $packfile;
-                /* The pack is an uploaded file, so its area names are the uploader's choice. Only the
-                   interaction's own areas are written: a log area here would attach the file to
-                   whichever learner's answer has this item's id, and the open areas are served
-                   without a session. */
-                $area = $packfile->area ?? 'content';
-                if ($item->type !== 'contentbank' && !in_array($area, self::ITEM_FILEAREAS, true)) {
+        $contentids = [];
+        $rejected = 0;
+        $sequence = '';
+        $transaction = $DB->start_delegated_transaction();
+        try {
+            $idmap = [];
+            $skipped = [];
+            // Read at run time: a column a later version adds is accepted from a pack without a code change.
+            $columns = $DB->get_columns('flexbook_items');
+            foreach ($pack->items as $item) {
+                $item = (object) $item;
+                // A pack can carry interactions of a content type this site may not use.
+                if (!self::type_is_usable($item->type ?? '')) {
+                    $skipped[] = (int) ($item->id ?? 0);
                     continue;
                 }
-                $filename = clean_param((string) ($packfile->filename ?? ''), PARAM_FILE);
-                if ($filename === '') {
+                $packfiles = isset($item->files) && is_array($item->files) ? $item->files : [];
+                $oldid = (int) ($item->id ?? 0);
+                $record = self::pack_item_record($item, $columns);
+                if ($record === null) {
+                    $skipped[] = $oldid;
+                    $rejected++;
                     continue;
                 }
-                $uploaded = $fs->get_file(
-                    $contextid,
-                    'mod_flexbook',
-                    'unpacked',
-                    $module,
-                    '/',
-                    $packfile->formattedfilename
+                $item = $record;
+                $item->contextid = $contextid;
+                $item->courseid = $courseid;
+                $item->cmid = $module;
+                $item->annotationid = $instanceid;
+                $item->timecreated = time();
+                $item->timemodified = time();
+                $item->advanced = \mod_interactivevideo\local\outcome_mapping::restrict_to_course(
+                    $item->advanced ?? null,
+                    (int) $courseid
                 );
-                if (!$uploaded) {
-                    continue;
-                }
-                if ($item->type === 'contentbank') {
-                    $uploaded->rename($uploaded->get_filepath(), $filename);
-                    $contentbank = new \core_contentbank\contentbank();
-                    if (!self::may_create_content_from_file($contentbank, $coursecontext, $uploaded)) {
+                // A pack's contentid names an item on the site it came from; the link is rebuilt below
+                // from the file the pack carries, or not at all.
+                $item->contentid = null;
+                $item->id = $DB->insert_record('flexbook_items', $item);
+                $idmap[$oldid] = (int) $item->id;
+                $newids[] = (int) $item->id;
+
+                foreach ($packfiles as $packfile) {
+                    $packfile = (object) $packfile;
+                    /* The pack is an uploaded file, so its area names are the uploader's choice. Only the
+                       interaction's own areas are written: a log area here would attach the file to
+                       whichever learner's answer has this item's id, and the open areas are served
+                       without a session. */
+                    $area = $packfile->area ?? 'content';
+                    if ($item->type !== 'contentbank' && !in_array($area, self::ITEM_FILEAREAS, true)) {
                         continue;
                     }
-                    $newcontent = $contentbank->create_content_from_file($coursecontext, $USER->id, $uploaded);
-                    if ($newcontent) {
-                        $item->contentid = $newcontent->get_id();
-                        $DB->update_record('flexbook_items', $item);
+                    $filename = clean_param((string) ($packfile->filename ?? ''), PARAM_FILE);
+                    if ($filename === '') {
+                        continue;
                     }
-                } else {
-                    $fs->create_file_from_storedfile([
-                        'contextid' => $contextid,
-                        'component' => 'mod_flexbook',
-                        'filearea' => $area,
-                        'itemid' => $item->id,
-                        'filepath' => '/',
-                        'filename' => $filename,
-                    ], $uploaded);
+                    $uploaded = $fs->get_file(
+                        $contextid,
+                        'mod_flexbook',
+                        'unpacked',
+                        $module,
+                        '/',
+                        $packfile->formattedfilename
+                    );
+                    if (!$uploaded) {
+                        continue;
+                    }
+                    if ($item->type === 'contentbank') {
+                        $uploaded->rename($uploaded->get_filepath(), $filename);
+                        $contentbank = new \core_contentbank\contentbank();
+                        if (!self::may_create_content_from_file($contentbank, $coursecontext, $uploaded)) {
+                            continue;
+                        }
+                        $newcontent = $contentbank->create_content_from_file($coursecontext, $USER->id, $uploaded);
+                        if ($newcontent) {
+                            $contentids[] = (int) $newcontent->get_id();
+                            $item->contentid = $newcontent->get_id();
+                            $DB->update_record('flexbook_items', $item);
+                        }
+                    } else {
+                        $fs->create_file_from_storedfile([
+                            'contextid' => $contextid,
+                            'component' => 'mod_flexbook',
+                            'filearea' => $area,
+                            'itemid' => $item->id,
+                            'filepath' => '/',
+                            'filename' => $filename,
+                        ], $uploaded);
+                    }
+                }
+
+                $item->formattedtitle = format_string($item->title ?? '');
+                $copied[] = $item;
+            }
+
+            // Remap cross-interaction @@ANNOID# references; see import_items() for why 0 is used here.
+            $remap = $idmap + array_fill_keys(array_filter($skipped), 0);
+            if (count($idmap) > 1 || count($remap) > count($idmap)) {
+                foreach ($idmap as $newid) {
+                    $record = $DB->get_record('flexbook_items', ['id' => $newid], '*', MUST_EXIST);
+                    $record = self::remap_item_placeholders($record, $remap);
+                    $DB->update_record('flexbook_items', $record);
                 }
             }
 
-            $item->formattedtitle = format_string($item->title);
-            $copied[] = $item;
-        }
-
-        // Remap cross-interaction @@ANNOID# references; see import_items() for why 0 is used here.
-        $remap = $idmap + array_fill_keys(array_filter($skipped), 0);
-        if (count($idmap) > 1 || count($remap) > count($idmap)) {
-            foreach ($idmap as $newid) {
-                $record = $DB->get_record('flexbook_items', ['id' => $newid], '*', MUST_EXIST);
-                $record = self::remap_item_placeholders($record, $remap);
-                $DB->update_record('flexbook_items', $record);
+            $transaction->allow_commit();
+            try {
+                $sequence = self::append_to_sequence($instanceid, $newids, $afterid);
+            } catch (\Throwable $e) {
+                $DB->delete_records_list('flexbook_items', 'id', $newids);
+                throw $e;
             }
+        } catch (\Throwable $e) {
+            // Rolled back with the rows; the files already written for them are not part of it.
+            foreach ($newids as $newid) {
+                foreach (self::ITEM_FILEAREAS as $filearea) {
+                    $fs->delete_area_files($contextid, 'mod_flexbook', $filearea, $newid);
+                }
+            }
+            if (!$transaction->is_disposed()) {
+                try {
+                    $transaction->rollback($e);
+                } catch (\Throwable $rolledback) {
+                    // Rethrown below, after the content bank is cleaned: the rows must be gone first.
+                    unset($rolledback);
+                }
+            }
+            self::discard_pack_content($contentids, $coursecontext);
+            throw $e;
+        } finally {
+            $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
         }
-
-        $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
-        $sequence = self::append_to_sequence($instanceid, $newids, $afterid);
 
         self::invalidate_items_cache($module);
 
-        return ['items' => array_values($copied), 'sequence' => $sequence];
+        return ['items' => array_values($copied), 'sequence' => $sequence, 'rejected' => $rejected];
+    }
+
+    /**
+     * Remove the content bank entries a failed pack import created.
+     *
+     * Called after the import's transaction has ended. An entry whose row survived (the import failed
+     * after the commit) goes through its content type; one whose row was rolled back left only its
+     * stored file, which is deleted from the content bank file area directly.
+     *
+     * @param array $contentids Ids of the content bank entries the import created.
+     * @param \context $context The course context they were created in.
+     * @return void
+     */
+    protected static function discard_pack_content(array $contentids, \context $context): void {
+        global $DB;
+        $contentbank = new \core_contentbank\contentbank();
+        foreach ($contentids as $contentid) {
+            if ($DB->record_exists('contentbank_content', ['id' => $contentid])) {
+                $content = $contentbank->get_content_from_id($contentid);
+                $content->get_content_type_instance()->delete_content($content);
+            } else {
+                get_file_storage()->delete_area_files($context->id, 'contentbank', 'public', $contentid);
+            }
+        }
+    }
+
+    /**
+     * Whether an integer value fits an int column: within the digits the driver reports for it and a PHP integer.
+     *
+     * @param int|float|string $value The numeric value.
+     * @param int $length The column's max_length (digits) as the driver reports it.
+     * @return bool
+     */
+    protected static function integer_fits($value, int $length): bool {
+        return abs(round((float) $value)) < 9.2e18 && self::number_fits($value, $length, 0);
+    }
+
+    /**
+     * Whether a numeric value fits a column of the given precision once rounded to its scale.
+     *
+     * @param int|float|string $value The numeric value.
+     * @param int $length The column's total digits; 0 or less means the column does not say.
+     * @param int $scale The column's digits after the point.
+     * @return bool
+     */
+    protected static function number_fits($value, int $length, int $scale): bool {
+        if ($length <= 0) {
+            return true;
+        }
+        return abs(round((float) $value, $scale)) < 10 ** ($length - $scale);
+    }
+
+    /**
+     * Build the insertable record of one pack row from the columns the installed table has.
+     *
+     * The pack is an uploaded file, so its keys are the uploader's. A key that is not a column of
+     * flexbook_items is dropped (a pack written for a newer version stays importable), and so is
+     * `id`; the caller then overwrites every column the server owns. A value the column cannot hold
+     * (an array or object for a scalar column, a non-numeric string for a numeric one, a string longer
+     * than a char column or a number out of range for its precision) rejects the
+     * whole row rather than guessing; null and absent values fall back to the column default.
+     *
+     * @param \stdClass $item The pack row.
+     * @param array $columns The column objects of flexbook_items, keyed by name.
+     * @return \stdClass|null The record, or null when a value cannot be stored.
+     */
+    protected static function pack_item_record(\stdClass $item, array $columns): ?\stdClass {
+        $record = new \stdClass();
+        foreach ($columns as $name => $column) {
+            if ($name === 'id' || !property_exists($item, $name)) {
+                continue;
+            }
+            $value = $item->$name;
+            if ($value === null) {
+                // Left unset, the default of a NOT NULL column applies; a nullable one stays NULL.
+                if (!$column->not_null) {
+                    $record->$name = null;
+                }
+                continue;
+            }
+            if (!is_scalar($value)) {
+                return null;
+            }
+            switch ($column->meta_type) {
+                case 'I':
+                    if (is_bool($value) || !is_numeric($value)) {
+                        return null;
+                    }
+                    if (!self::integer_fits($value, (int) $column->max_length)) {
+                        return null;
+                    }
+                    $record->$name = (int) $value;
+                    break;
+                case 'N':
+                case 'F':
+                    if (is_bool($value) || !is_numeric($value)) {
+                        return null;
+                    }
+                    $scale = max(0, (int) $column->scale);
+                    if (!self::number_fits($value, (int) $column->max_length, $scale)) {
+                        return null;
+                    }
+                    $record->$name = round((float) $value, $scale);
+                    break;
+                default:
+                    if ($column->max_length > 0 && \core_text::strlen((string) $value) > (int) $column->max_length) {
+                        return null;
+                    }
+                    $record->$name = (string) $value;
+            }
+        }
+        return $record;
     }
 
     /**
