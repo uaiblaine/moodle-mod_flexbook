@@ -29,6 +29,7 @@ $string['actions'] = 'Ações';
 $string['addinteractiontitle'] = 'Adicionar {$a->name}';
 $string['additionalsettings'] = 'Configurações adicionais';
 $string['afteractivitycompletion'] = 'Após a conclusão da atividade';
+$string['allowdeleteprogresswarning'] = 'A opção "Permitir excluir os próprios dados de progresso" permite que os alunos apaguem o próprio progresso. A redefinição também apaga os resultados registrados por questionários e perguntas corrigidos no servidor, incluindo tentativas, notas, pontos e conclusão, e os alunos podem respondê-los novamente, independentemente das configurações de novas tentativas.';
 $string['anerroroccured'] = 'Ocorreu um erro. Tente novamente.';
 $string['annotationnotfound'] = 'Anotação não encontrada';
 $string['appearanceandbehaviorsettings'] = 'Configurações de aparência e comportamento';

@@ -1527,6 +1527,14 @@ function flexbook_appearanceandbehavior_form($mform, $current, $sections = ['app
             true
         );
 
+        // The reset also erases results that server-graded interactions recorded, so the teacher is told.
+        $mform->addElement(
+            'static',
+            'allowdeleteprogresswarning',
+            '',
+            '<div class="alert alert-warning small mb-0">' . get_string('allowdeleteprogresswarning', 'mod_flexbook') . '</div>'
+        );
+
         $defaultbehavior = flexbook_default_behavior();
         $mform->setDefaults([
             'beforecompletionbehavior' => $defaultbehavior,

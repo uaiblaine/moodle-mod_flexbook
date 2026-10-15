@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **Teachers are warned about what the learner reset erases** (version `2026101501`): the activity form says
+  that "Allow deleting own progress data" also erases the results recorded by server-graded quizzes and
+  questions and lets the learner answer them again regardless of the retry settings. Behaviour unchanged.
+
 ## [1.5++++++] - 2026-10-15
 
 Server-graded interactions, as in `mod_interactivevideo` 2026101500, which is now the dependency
