@@ -30,49 +30,61 @@ jobs:
   #
   # mod_flexbook's classes extend interactivevideo_util and its classes/util.php
   # requires mod_interactivevideo/locallib.php at include time, so the dependency has
-  # to be cross-installed on every leg. It is needed by the static-checks job too, not
+  # to be cross-installed on every leg. The dependency lives in a PRIVATE repository, so these
+  # jobs call uaiblaine/moodle-workflows, a copy of the MAH workflow that clones a non-public
+  # dependency with the PLUGIN_DEPENDENCIES_TOKEN secret (mapped from IV_READ_TOKEN). It is needed by the static-checks job too, not
   # only the runtime ones: the install step builds the admin settings tree, which loads
   # this plugin's settings.php, which autoloads util and fails on the missing include.
   ci-503:
     name: Moodle 5.03
-    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
     with:
       moodle-core-branch: MOODLE_503_STABLE
       plugin-dependencies: |
         uaiblaine/moodle-mod_interactivevideo,main
+    secrets:
+      PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
 
   ci-502:
     name: Moodle 5.02
-    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
     with:
       moodle-core-branch: MOODLE_502_STABLE
       one-db-only: true
       plugin-dependencies: |
         uaiblaine/moodle-mod_interactivevideo,main
+    secrets:
+      PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
 
   ci-501:
     name: Moodle 5.01
-    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
     with:
       moodle-core-branch: MOODLE_501_STABLE
       one-db-only: true
       plugin-dependencies: |
         uaiblaine/moodle-mod_interactivevideo,main
+    secrets:
+      PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
 
   ci-500:
     name: Moodle 5.00
-    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
     with:
       moodle-core-branch: MOODLE_500_STABLE
       one-db-only: true
       plugin-dependencies: |
         uaiblaine/moodle-mod_interactivevideo,main
+    secrets:
+      PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
 
   ci-405:
     name: Moodle 4.05
-    uses: moodle-an-hochschulen/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
     with:
       moodle-core-branch: MOODLE_405_STABLE
       one-db-only: true
       plugin-dependencies: |
         uaiblaine/moodle-mod_interactivevideo,main
+    secrets:
+      PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
