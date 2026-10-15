@@ -1240,28 +1240,14 @@ class util extends \interactivevideo_util {
     }
 
     /**
-     * Whether an integer value fits an int column.
-     *
-     * PostgreSQL reports the width of an integer column in bits (16, 32, 64) and the other drivers in
-     * the digits the column was declared with, so the two are read differently.
+     * Whether an integer value fits an int column: within the digits the driver reports for it and a PHP integer.
      *
      * @param int|float|string $value The numeric value.
-     * @param int $length The column's max_length as the driver reports it.
+     * @param int $length The column's max_length (digits) as the driver reports it.
      * @return bool
      */
     protected static function integer_fits($value, int $length): bool {
-        global $DB;
-        $number = round((float) $value);
-        if (abs($number) >= 9.2e18) {
-            return false;
-        }
-        if ($length <= 0) {
-            return true;
-        }
-        if ($DB->get_dbfamily() === 'postgres') {
-            return abs($number) < 2 ** ($length - 1);
-        }
-        return self::number_fits($value, $length, 0);
+        return abs(round((float) $value)) < 9.2e18 && self::number_fits($value, $length, 0);
     }
 
     /**

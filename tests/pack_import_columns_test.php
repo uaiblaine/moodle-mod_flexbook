@@ -223,7 +223,7 @@ final class pack_import_columns_test extends \advanced_testcase {
         $flexbook = $this->create_flexbook();
         $result = $this->import_rows($flexbook, [
             $this->row(['id' => 1, 'title' => str_repeat('a', 256)]),
-            $this->row(['id' => 2, 'hascompletion' => 99999999999]),
+            $this->row(['id' => 2, 'hascompletion' => 1.0e19]),
             $this->row(['id' => 3, 'xp' => 1000000000]),
             $this->row(['id' => 4, 'title' => str_repeat('é', 255), 'xp' => 99999999.99]),
         ]);
