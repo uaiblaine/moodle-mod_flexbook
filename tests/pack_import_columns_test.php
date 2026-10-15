@@ -235,21 +235,33 @@ final class pack_import_columns_test extends \advanced_testcase {
     }
 
     /**
-     * An import that fails after its rows were written leaves no rows, no files and no unpacked area.
+     * An import that fails after its rows were written leaves no rows, no files, no content bank entry
+     * and no unpacked area.
      *
      * @return void
      */
     public function test_a_failed_import_leaves_nothing_behind(): void {
         global $CFG, $DB;
+        $h5p = $CFG->dirroot . '/h5p/tests/fixtures/basic_essay.h5p';
+        if (!file_exists($h5p)) {
+            $this->markTestSkipped('The core H5P fixture is not available.');
+        }
         $flexbook = $this->create_flexbook();
         $fs = get_file_storage();
-        $row = $this->row(['files' => [
-            ['area' => 'content', 'filename' => 'page.txt', 'formattedfilename' => '$$5$$page.txt', 'itemid' => 5],
-        ]]);
+        $coursecontextid = \context_course::instance($flexbook->courseid)->id;
+        $rows = [
+            $this->row(['files' => [
+                ['area' => 'content', 'filename' => 'page.txt', 'formattedfilename' => '$$5$$page.txt', 'itemid' => 5],
+            ]]),
+            $this->row(['id' => 6, 'type' => 'contentbank', 'files' => [
+                ['area' => 'content', 'filename' => 'essay.h5p', 'formattedfilename' => '$$6$$essay.h5p', 'itemid' => 6],
+            ]]),
+        ];
+        $extra = ['$$5$$page.txt' => ['hello'], '$$6$$essay.h5p' => [file_get_contents($h5p)]];
 
         $CFG->lock_factory = unavailable_lock_factory::class;
         try {
-            $this->import_rows($flexbook, [$row, $this->row(['id' => 6])], ['$$5$$page.txt' => ['hello']]);
+            $this->import_rows($flexbook, $rows, $extra);
             $this->fail('The sequence write without its lock should have failed the import.');
         } catch (\moodle_exception $e) {
             $this->assertSame('savelocktimeout', $e->errorcode);
@@ -257,12 +269,15 @@ final class pack_import_columns_test extends \advanced_testcase {
         unset($CFG->lock_factory);
 
         $this->assertSame(0, $DB->count_records('flexbook_items', ['annotationid' => $flexbook->id]));
+        $this->assertSame(0, $DB->count_records('contentbank_content', ['contextid' => $coursecontextid]));
         $this->assertTrue($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'unpacked', $flexbook->cmid));
         $this->assertTrue($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'content'), 'No item file is left.');
+        $this->assertTrue($fs->is_area_empty($coursecontextid, 'contentbank', 'public'), 'No content bank file is left.');
 
-        // Control: with the lock available the same pack imports, file included.
-        $result = $this->import_rows($flexbook, [$row], ['$$5$$page.txt' => ['hello']]);
-        $this->assertCount(1, $result['items']);
+        // Control: with the lock available the same pack imports, one content bank entry included.
+        $result = $this->import_rows($flexbook, $rows, $extra);
+        $this->assertCount(2, $result['items']);
+        $this->assertSame(1, $DB->count_records('contentbank_content', ['contextid' => $coursecontextid]));
         $this->assertFalse($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'content'));
     }
 }

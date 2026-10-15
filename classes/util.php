@@ -1109,6 +1109,7 @@ class util extends \interactivevideo_util {
            area is removed whatever happens. */
         $copied = [];
         $newids = [];
+        $contentids = [];
         $rejected = 0;
         $sequence = '';
         $transaction = $DB->start_delegated_transaction();
@@ -1183,6 +1184,7 @@ class util extends \interactivevideo_util {
                         }
                         $newcontent = $contentbank->create_content_from_file($coursecontext, $USER->id, $uploaded);
                         if ($newcontent) {
+                            $contentids[] = (int) $newcontent->get_id();
                             $item->contentid = $newcontent->get_id();
                             $DB->update_record('flexbook_items', $item);
                         }
@@ -1227,8 +1229,14 @@ class util extends \interactivevideo_util {
                 }
             }
             if (!$transaction->is_disposed()) {
-                $transaction->rollback($e);
+                try {
+                    $transaction->rollback($e);
+                } catch (\Throwable $rolledback) {
+                    // Rethrown below, after the content bank is cleaned: the rows must be gone first.
+                    unset($rolledback);
+                }
             }
+            self::discard_pack_content($contentids, $coursecontext);
             throw $e;
         } finally {
             $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
@@ -1237,6 +1245,30 @@ class util extends \interactivevideo_util {
         self::invalidate_items_cache($module);
 
         return ['items' => array_values($copied), 'sequence' => $sequence, 'rejected' => $rejected];
+    }
+
+    /**
+     * Remove the content bank entries a failed pack import created.
+     *
+     * Called after the import's transaction has ended. An entry whose row survived (the import failed
+     * after the commit) goes through its content type; one whose row was rolled back left only its
+     * stored file, which is deleted from the content bank file area directly.
+     *
+     * @param array $contentids Ids of the content bank entries the import created.
+     * @param \context $context The course context they were created in.
+     * @return void
+     */
+    protected static function discard_pack_content(array $contentids, \context $context): void {
+        global $DB;
+        $contentbank = new \core_contentbank\contentbank();
+        foreach ($contentids as $contentid) {
+            if ($DB->record_exists('contentbank_content', ['id' => $contentid])) {
+                $content = $contentbank->get_content_from_id($contentid);
+                $content->get_content_type_instance()->delete_content($content);
+            } else {
+                get_file_storage()->delete_area_files($context->id, 'contentbank', 'public', $contentid);
+            }
+        }
     }
 
     /**
