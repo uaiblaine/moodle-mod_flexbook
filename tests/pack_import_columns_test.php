@@ -1,0 +1,212 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_flexbook;
+
+use mod_flexbook\tests\fixtures\flexbook_fixture;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
+
+/**
+ * A .fbz pack is an uploaded file: only the installed columns are read from it and the server owns the rest.
+ *
+ * @package    mod_flexbook
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \mod_flexbook\util::import_pack_from_draft
+ * @covers     \mod_flexbook\util::pack_item_record
+ */
+final class pack_import_columns_test extends \advanced_testcase {
+    use flexbook_fixture;
+
+    /**
+     * Reset after every test and make the item type usable.
+     *
+     * @return void
+     */
+    protected function setUp(): void {
+        parent::setUp();
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->enable_all_contenttypes();
+    }
+
+    /**
+     * Upload a pack made of the given rows and import it into an activity.
+     *
+     * @param \stdClass $flexbook The destination activity.
+     * @param array $rows The rows of items.json.
+     * @return array The import result.
+     */
+    private function import_rows(\stdClass $flexbook, array $rows): array {
+        global $USER;
+        $pack = ['format' => 'flexbook', 'version' => 1, 'items' => $rows];
+        $draftitemid = file_get_unused_draft_itemid();
+        (new \zip_packer())->archive_to_storage(
+            ['items.json' => [json_encode($pack)]],
+            \context_user::instance($USER->id)->id,
+            'user',
+            'draft',
+            $draftitemid,
+            '/',
+            'pack.fbz'
+        );
+        return util::import_pack_from_draft(
+            $flexbook->contextid,
+            $flexbook->id,
+            $flexbook->cmid,
+            $flexbook->courseid,
+            $draftitemid
+        );
+    }
+
+    /**
+     * A well-formed row used by every test.
+     *
+     * @param array $extra Keys to add or replace.
+     * @return array
+     */
+    private function row(array $extra = []): array {
+        return $extra + [
+            'id' => 5,
+            'type' => 'richtext',
+            'title' => 'Packed',
+            'timestamp' => 12.5,
+            'xp' => 3,
+            'hascompletion' => 1,
+            'content' => '<p>Body</p>',
+        ];
+    }
+
+    /**
+     * A normal pack round-trips: the columns it names are stored as written.
+     *
+     * @return void
+     */
+    public function test_a_normal_pack_round_trips(): void {
+        global $DB;
+        $flexbook = $this->create_flexbook();
+        $result = $this->import_rows($flexbook, [$this->row()]);
+
+        $this->assertCount(1, $result['items']);
+        $this->assertSame(0, $result['rejected']);
+        $record = $DB->get_record('flexbook_items', ['id' => $result['items'][0]->id], '*', MUST_EXIST);
+        $this->assertSame('Packed', $record->title);
+        $this->assertSame('<p>Body</p>', $record->content);
+        $this->assertEquals(12.5, (float) $record->timestamp);
+        $this->assertSame(3, (int) $record->xp);
+        $this->assertSame(1, (int) $record->hascompletion);
+        $this->assertSame('richtext', $record->type);
+    }
+
+    /**
+     * A column this version does not have (a newer pack) is dropped and the row is kept.
+     *
+     * @return void
+     */
+    public function test_an_unknown_future_column_is_dropped_and_the_row_kept(): void {
+        global $DB;
+        $flexbook = $this->create_flexbook();
+        $result = $this->import_rows($flexbook, [$this->row(['futurecolumn' => 'x', 'another' => ['a' => 1]])]);
+
+        $this->assertCount(1, $result['items']);
+        $this->assertSame(0, $result['rejected']);
+        $record = $DB->get_record('flexbook_items', ['id' => $result['items'][0]->id], '*', MUST_EXIST);
+        $this->assertSame('Packed', $record->title);
+        $this->assertObjectNotHasProperty('futurecolumn', $record);
+        $this->assertObjectNotHasProperty('futurecolumn', $result['items'][0]);
+        $this->assertObjectNotHasProperty('another', $result['items'][0]);
+    }
+
+    /**
+     * Every column the server owns is rewritten whatever the pack says.
+     *
+     * @return void
+     */
+    public function test_server_owned_columns_are_overridden(): void {
+        global $DB;
+        $flexbook = $this->create_flexbook();
+        $other = $this->create_flexbook();
+        $existing = $this->create_item($other);
+        $before = time();
+
+        $result = $this->import_rows($flexbook, [$this->row([
+            'id' => (int) $existing->id,
+            'courseid' => (int) $other->courseid,
+            'cmid' => (int) $other->cmid,
+            'annotationid' => (int) $other->id,
+            'contextid' => (int) $other->contextid,
+            'timecreated' => 1,
+            'timemodified' => 1,
+            'contentid' => 99,
+        ])]);
+
+        $newid = (int) $result['items'][0]->id;
+        $this->assertNotEquals((int) $existing->id, $newid);
+        $record = $DB->get_record('flexbook_items', ['id' => $newid], '*', MUST_EXIST);
+        $this->assertSame((int) $flexbook->courseid, (int) $record->courseid);
+        $this->assertSame((int) $flexbook->cmid, (int) $record->cmid);
+        $this->assertSame((int) $flexbook->id, (int) $record->annotationid);
+        $this->assertSame((int) $flexbook->contextid, (int) $record->contextid);
+        $this->assertGreaterThanOrEqual($before, (int) $record->timecreated);
+        $this->assertGreaterThanOrEqual($before, (int) $record->timemodified);
+        $this->assertNull($record->contentid);
+        // The other activity's row was not touched.
+        $this->assertSame((int) $other->id, (int) $DB->get_field('flexbook_items', 'annotationid', ['id' => $existing->id]));
+    }
+
+    /**
+     * A row whose value cannot be stored is skipped and counted; its neighbours import.
+     *
+     * @return void
+     */
+    public function test_a_row_with_an_unstorable_value_is_skipped_and_counted(): void {
+        global $DB;
+        $flexbook = $this->create_flexbook();
+        $result = $this->import_rows($flexbook, [
+            $this->row(['id' => 1, 'hascompletion' => 'lots']),
+            $this->row(['id' => 2, 'title' => ['nested']]),
+            $this->row(['id' => 3, 'title' => 'Kept']),
+            $this->row(['id' => 4, 'xp' => 'lots']),
+        ]);
+
+        $this->assertSame(3, $result['rejected']);
+        $this->assertCount(1, $result['items']);
+        $this->assertSame(1, $DB->count_records('flexbook_items', ['annotationid' => $flexbook->id]));
+        $this->assertSame('Kept', $result['items'][0]->title);
+    }
+
+    /**
+     * Control: a type that is not usable is skipped, as before, and is not counted as rejected.
+     *
+     * @return void
+     */
+    public function test_a_type_that_is_not_installed_is_skipped(): void {
+        global $DB;
+        $flexbook = $this->create_flexbook();
+        $result = $this->import_rows($flexbook, [
+            $this->row(['id' => 1, 'type' => 'notinstalled']),
+            $this->row(['id' => 2]),
+        ]);
+
+        $this->assertCount(1, $result['items']);
+        $this->assertSame(0, $result['rejected']);
+        $this->assertSame(1, $DB->count_records('flexbook_items', ['annotationid' => $flexbook->id]));
+    }
+}

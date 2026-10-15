@@ -1068,7 +1068,8 @@ class util extends \interactivevideo_util {
      * @param int $courseid Destination course id.
      * @param int $draftitemid User draft item id holding the uploaded .fbz file.
      * @param int $afterid Insert after this existing item id, or 0 to append at the end.
-     * @return array{items: array, sequence: string}
+     * @return array{items: array, sequence: string, rejected: int} The rejected count is the number of
+     *         pack rows dropped because a value could not be stored (see pack_item_record()).
      */
     public static function import_pack_from_draft($contextid, $instanceid, $module, $courseid, $draftitemid, $afterid = 0) {
         global $DB, $USER, $CFG, $PAGE;
@@ -1106,6 +1107,9 @@ class util extends \interactivevideo_util {
         $idmap = [];
         $newids = [];
         $skipped = [];
+        $rejected = 0;
+        // Read at run time: a column a later version adds is accepted from a pack without a code change.
+        $columns = $DB->get_columns('flexbook_items');
         foreach ($pack->items as $item) {
             $item = (object) $item;
             // A pack can carry interactions of a content type this site may not use.
@@ -1114,9 +1118,14 @@ class util extends \interactivevideo_util {
                 continue;
             }
             $packfiles = isset($item->files) && is_array($item->files) ? $item->files : [];
-            unset($item->files);
-            $oldid = (int) $item->id;
-            $item->id = null;
+            $oldid = (int) ($item->id ?? 0);
+            $record = self::pack_item_record($item, $columns);
+            if ($record === null) {
+                $skipped[] = $oldid;
+                $rejected++;
+                continue;
+            }
+            $item = $record;
             $item->contextid = $contextid;
             $item->courseid = $courseid;
             $item->cmid = $module;
@@ -1182,7 +1191,7 @@ class util extends \interactivevideo_util {
                 }
             }
 
-            $item->formattedtitle = format_string($item->title);
+            $item->formattedtitle = format_string($item->title ?? '');
             $copied[] = $item;
         }
 
@@ -1201,7 +1210,58 @@ class util extends \interactivevideo_util {
 
         self::invalidate_items_cache($module);
 
-        return ['items' => array_values($copied), 'sequence' => $sequence];
+        return ['items' => array_values($copied), 'sequence' => $sequence, 'rejected' => $rejected];
+    }
+
+    /**
+     * Build the insertable record of one pack row from the columns the installed table has.
+     *
+     * The pack is an uploaded file, so its keys are the uploader's. A key that is not a column of
+     * flexbook_items is dropped (a pack written for a newer version stays importable), and so is
+     * `id`; the caller then overwrites every column the server owns. A value the column cannot hold
+     * (an array or object for a scalar column, a non-numeric string for a numeric one) rejects the
+     * whole row rather than guessing; null and absent values fall back to the column default.
+     *
+     * @param \stdClass $item The pack row.
+     * @param array $columns The column objects of flexbook_items, keyed by name.
+     * @return \stdClass|null The record, or null when a value cannot be stored.
+     */
+    protected static function pack_item_record(\stdClass $item, array $columns): ?\stdClass {
+        $record = new \stdClass();
+        foreach ($columns as $name => $column) {
+            if ($name === 'id' || !property_exists($item, $name)) {
+                continue;
+            }
+            $value = $item->$name;
+            if ($value === null) {
+                // Left unset, the default of a NOT NULL column applies; a nullable one stays NULL.
+                if (!$column->not_null) {
+                    $record->$name = null;
+                }
+                continue;
+            }
+            if (!is_scalar($value)) {
+                return null;
+            }
+            switch ($column->meta_type) {
+                case 'I':
+                    if (is_bool($value) || !is_numeric($value)) {
+                        return null;
+                    }
+                    $record->$name = (int) $value;
+                    break;
+                case 'N':
+                case 'F':
+                    if (is_bool($value) || !is_numeric($value)) {
+                        return null;
+                    }
+                    $record->$name = (float) $value;
+                    break;
+                default:
+                    $record->$name = (string) $value;
+            }
+        }
+        return $record;
     }
 
     /**
