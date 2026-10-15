@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- **Duplicating, importing and packing an interaction no longer carries its `public` file area**
+  (version `2026101501`). That area is served without a login; a content type now decides for itself
+  when an item has a public copy and recreates it from `content`, so a copied or ingested file could
+  expose what the item's own flag says is off. A `.fbz` pack neither exports nor ingests it; backup
+  never annotated it.
+
 ### Changed
 
 - **Teachers are warned about what the learner reset erases** (version `2026101501`): the activity form says
