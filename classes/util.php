@@ -1103,8 +1103,10 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('invalidpack', 'mod_flexbook');
         }
 
-        /* One transaction for the rows and the sequence: an insert the database refuses must not leave
-           earlier rows behind that no sequence lists. The unpacked area is removed whatever happens. */
+        /* One transaction for the rows: an insert the database refuses must not leave earlier rows behind
+           that no sequence lists. The sequence write takes a lock, which core forbids inside a
+           transaction, so it follows the commit and undoes the rows itself when it fails. The unpacked
+           area is removed whatever happens. */
         $copied = [];
         $newids = [];
         $rejected = 0;
@@ -1210,9 +1212,13 @@ class util extends \interactivevideo_util {
                 }
             }
 
-            $sequence = self::append_to_sequence($instanceid, $newids, $afterid);
-
             $transaction->allow_commit();
+            try {
+                $sequence = self::append_to_sequence($instanceid, $newids, $afterid);
+            } catch (\Throwable $e) {
+                $DB->delete_records_list('flexbook_items', 'id', $newids);
+                throw $e;
+            }
         } catch (\Throwable $e) {
             // Rolled back with the rows; the files already written for them are not part of it.
             foreach ($newids as $newid) {
@@ -1220,7 +1226,10 @@ class util extends \interactivevideo_util {
                     $fs->delete_area_files($contextid, 'mod_flexbook', $filearea, $newid);
                 }
             }
-            $transaction->rollback($e);
+            if (!$transaction->is_disposed()) {
+                $transaction->rollback($e);
+            }
+            throw $e;
         } finally {
             $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
         }
@@ -1228,6 +1237,31 @@ class util extends \interactivevideo_util {
         self::invalidate_items_cache($module);
 
         return ['items' => array_values($copied), 'sequence' => $sequence, 'rejected' => $rejected];
+    }
+
+    /**
+     * Whether an integer value fits an int column.
+     *
+     * PostgreSQL reports the width of an integer column in bits (16, 32, 64) and the other drivers in
+     * the digits the column was declared with, so the two are read differently.
+     *
+     * @param int|float|string $value The numeric value.
+     * @param int $length The column's max_length as the driver reports it.
+     * @return bool
+     */
+    protected static function integer_fits($value, int $length): bool {
+        global $DB;
+        $number = round((float) $value);
+        if (abs($number) >= 9.2e18) {
+            return false;
+        }
+        if ($length <= 0) {
+            return true;
+        }
+        if ($DB->get_dbfamily() === 'postgres') {
+            return abs($number) < 2 ** ($length - 1);
+        }
+        return self::number_fits($value, $length, 0);
     }
 
     /**
@@ -1281,7 +1315,7 @@ class util extends \interactivevideo_util {
                     if (is_bool($value) || !is_numeric($value)) {
                         return null;
                     }
-                    if (!self::number_fits($value, (int) $column->max_length, 0) || abs((float) $value) >= 9.2e18) {
+                    if (!self::integer_fits($value, (int) $column->max_length)) {
                         return null;
                     }
                     $record->$name = (int) $value;
