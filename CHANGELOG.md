@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
+- **The report sends a learner's email address only to a viewer who may read it.** The client-side
+  report (`mod_flexbook_get_report_data`) sent every learner's address, because core's picture fields
+  include it. A row now keeps it only when email is one of the report fields or an identity field the
+  viewer may see (`showuseridentity`, read under `moodle/site:viewuseridentity`); the picture is still
+  rendered on the server from it. The server-side page and its search follow the same rule through
+  `mod_interactivevideo`'s shared report classes.
 - **A `.fbz` pack is read through the installed `flexbook_items` columns** (version `2026101502`). The
   columns are read from the database at run time, so a column a later version adds needs no code
   change; keys the table does not have are dropped silently, and `id`, the destination course, module,

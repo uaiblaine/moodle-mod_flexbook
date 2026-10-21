@@ -2455,6 +2455,13 @@ class util extends \interactivevideo_util {
     /**
      * Get report data by group.
      *
+     * A row keeps the learner's email address only for a viewer who may read it: when it is one of the
+     * report fields, or an identity field core shows this viewer (showuseridentity, read under
+     * moodle/site:viewuseridentity). The address is still selected, because the picture rendered here
+     * reads it (a deleted user's test, the Gravatar hash), and dropped once the picture is drawn. The
+     * same rule as {@see \mod_interactivevideo\local\report_rows::email_shown()}, which decides it for
+     * the server-side table; keep the two in step.
+     *
      * @param int $cmid
      * @param int $group
      * @param int $contextid
@@ -2527,6 +2534,8 @@ class util extends \interactivevideo_util {
 
         // We use for_userpic() as a base and add identity fields.
         $userfields = \core_user\fields::for_userpic()->with_identity($context)->including(...$extrafields);
+        $showemail = in_array('email', $extrafields, true)
+            || in_array('email', \core_user\fields::get_identity_fields($context, false), true);
         $fieldsql = $userfields->get_sql('u', true, '', '', false);
 
         // Graded roles.
@@ -2587,6 +2596,9 @@ class util extends \interactivevideo_util {
             $userpic->popup = true;
             $record->picture = $OUTPUT->render($userpic);
             $record->fullname = fullname($record);
+            if (!$showemail) {
+                unset($record->email);
+            }
 
             // Handle custom fields efficiently using the pre-calculated map.
             $record->customfields = [];
