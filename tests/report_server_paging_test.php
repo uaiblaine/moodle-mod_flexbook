@@ -265,6 +265,8 @@ final class report_server_paging_test extends \advanced_testcase {
         ]));
         $response = $this->page($this->teacher, ['cmid' => (int) $this->flexbook->id]);
         $this->assertTrue($response['error']);
+        // Refused as a missing flexbook course module, not for some unrelated reason such as a parameter.
+        $this->assertContains($response['exception']->errorcode, ['invalidrecord', 'invalidrecordunknown']);
         $this->assertFalse($this->page($this->teacher)['error'], 'control: the course module id');
     }
 
