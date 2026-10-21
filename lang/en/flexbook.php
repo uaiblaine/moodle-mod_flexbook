@@ -239,6 +239,7 @@ $string['removal'] = 'Removal';
 $string['removal_desc'] = 'If enabled, the interaction will be removed from the list after completion.';
 $string['report'] = 'Report';
 $string['reportsettings'] = 'Report settings';
+$string['reporttoolarge'] = 'This report would show more than {$a} learners, which is too many to load at once. Choose a smaller group if there is one.';
 $string['rerun'] = 'Re-run';
 $string['rerun_desc'] = 'If enabled, the interaction content will be reset when it is launched again. Otherwise, the content will be retained.';
 $string['resume'] = 'Resume';

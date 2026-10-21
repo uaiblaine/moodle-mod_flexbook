@@ -47,9 +47,27 @@ Feature: Every Flexbook page renders
     Given I am on the "Test flexbook" "mod_flexbook > View" page logged in as "student1"
     Then "#interactivevideo-container" "css_element" should exist
 
+  # The only scenario that needs a browser: the table is drawn by JavaScript once its data has answered.
+  @javascript
   Scenario: A teacher opens the completion report
     Given I am on the "Test flexbook" "mod_flexbook > Report" page logged in as "teacher1"
     Then "#toolbar" "css_element" should exist
+    # The table stays invisible until its data request has answered and DataTables has drawn it.
+    And I wait until "#completiontable:not(.invisible)" "css_element" exists
+    And I should see "Student One" in the "#completiontable" "css_element"
+
+  Scenario: A report above the learner limit says so instead of loading
+    Given the following config values are set as admin:
+      | reportmaxlearners | 1 | mod_interactivevideo |
+    And the following "users" exist:
+      | username | firstname | lastname | email                |
+      | student2 | Student   | Two      | student2@example.com |
+    And the following "course enrolments" exist:
+      | user     | course | role    |
+      | student2 | C1     | student |
+    When I am on the "Test flexbook" "mod_flexbook > Report" page logged in as "teacher1"
+    Then I should see "too many to load at once"
+    And "#completiontable" "css_element" should not exist
 
   Scenario: The activity list shows the course's flexbooks
     Given I am on the "C1" "mod_flexbook > Index" page logged in as "teacher1"

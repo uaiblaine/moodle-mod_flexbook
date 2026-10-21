@@ -66,6 +66,18 @@ $data = \mod_interactivevideo\report_helper::prepare_template_data('mod_flexbook
 echo $OUTPUT->header();
 echo $OUTPUT->render_from_template('mod_flexbook/pagenav', $data['pagenav']);
 
+/* The table loads its whole population in one request, which get_report_data refuses above the
+   reportmaxlearners setting of mod_interactivevideo. Above it the page says so and keeps the group menu,
+   rather than starting a request that can only fail. */
+if (\mod_interactivevideo\local\report_population::too_large((int) $course->id, $group)) {
+    echo $OUTPUT->render_from_template('mod_flexbook/reporttoolarge', [
+        'groupselector' => $data['reporttable']['groupselector'] ?? '',
+        'max' => \mod_interactivevideo\local\report_population::max_learners(),
+    ]);
+    echo $OUTPUT->footer();
+    exit;
+}
+
 // Add containers data (module specific).
 $data['reporttable']['containers'] = [
     ['id' => 'itemsdata', 'content' => json_encode($allitems)],

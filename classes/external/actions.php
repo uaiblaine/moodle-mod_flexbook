@@ -777,6 +777,13 @@ class actions extends external_api {
         self::require_in_context($context, 'mod/flexbook:viewreport');
         // The group is checked against the activity's group mode: 0 is everyone, not a default.
         $groupid = util::resolve_report_group($cm, $context, (int) $groupid);
+        // Counted before any row is built: a population above the limit would exhaust the worker's memory.
+        // The population is the one util::get_report_data_by_group() selects, so the parent's count applies.
+        \mod_interactivevideo\local\report_population::require_within_limit((int) $cm->course, $groupid);
+        /* The readonlysession declaration only takes effect with $CFG->enable_read_only_sessions, so the
+           session is closed here too: the teacher's other tabs never queue behind a long build. This call
+           must therefore never be batched with a writer in one core/ajax request. */
+        \core\session\manager::write_close();
 
         $records = util::get_report_data_by_group($cmid, $groupid, $context->id, $cm->course);
 

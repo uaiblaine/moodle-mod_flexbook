@@ -26,7 +26,7 @@ import {dispatchEvent} from 'core/event_dispatcher';
 import {add as addToast} from 'mod_flexbook/toast';
 import ModalForm from 'core_form/modalform';
 import 'mod_interactivevideo/libraries/jquery-ui';
-import {escapeHtml} from 'mod_interactivevideo/report_view';
+import {escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';
 import {get_string as getString} from 'core/str';
 import Fragment from 'core/fragment';
 import ModalEvents from 'core/modal_events';
@@ -1640,10 +1640,13 @@ export default class Base {
     renderReportView(annotation, details, data) {
         let res = `<span class="completion-detail ${details.hasDetails ? 'cursor-pointer' : ''}"` +
             ` data-id="${data.itemid}" data-userid="${data.row.id}" data-type="${data.ctype}">`;
-        /* Escaped on both branches: the ## segments are data (a date, a duration, a number) and the
-           other branch is whatever the content type stored from the learner's browser. */
+        /* The segments of the ## format are data (a date, a duration and a number) and land inside a
+           single-quoted tooltip title, so each is escaped. The other branch is whatever a content type
+           chose to store, which may be a span of markup, so it is sanitised rather than escaped: escaping
+           showed the tags as text. The report sanitises the whole cell again, {@see sanitiseReportHtml}
+           in report.js. */
         if (!details.reportView.startsWith('##')) {
-            res += `${escapeHtml(details.reportView)}</span>`;
+            res += `${sanitiseReportHtml(details.reportView)}</span>`;
         } else {
             let rdata = details.reportView.split('|');
             rdata[0] = rdata[0].replace('##', '');

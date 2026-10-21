@@ -71,6 +71,9 @@ final class outcome_rating_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
         set_config('enableoutcomes', 1);
+        // The items are richtext; a site whose saved list of enabled content types lacks the bundled ones
+        // refuses to write their progress.
+        set_config('enablecontenttypes', \mod_flexbook\local\installed_contenttypes::get_default_enabled(), 'mod_flexbook');
 
         $generator = $this->getDataGenerator();
         $this->course = $generator->create_course();

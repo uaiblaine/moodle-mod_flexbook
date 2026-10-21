@@ -39,7 +39,7 @@ import {get_string as getString} from 'core/str';
 import state from 'mod_flexbook/state';
 import {getMoodleVersion, safeParse} from 'mod_flexbook/utils';
 import ReportBase from 'mod_interactivevideo/report_base';
-import {escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';
+import {sanitiseReportHtml} from 'mod_interactivevideo/report_view';
 import * as ReportOutcomes from 'mod_interactivevideo/report_outcomes';
 import Base from 'mod_flexbook/type/base';
 
@@ -187,6 +187,8 @@ const init = async(config) => {
                 }
                 // Put _target=blank to open the user profile in a new tab (use regex)
                 data = data.replace(/<a /g, '<a target="_blank" ');
+                // A long table can run below the fold; its pictures load as they scroll into view.
+                data = data.replace(/<img /g, '<img loading="lazy" ');
                 return `<div class="d-flex align-items-center">
                     ${access.canedit == 1 ? `<input class="iv-mr-3 bulk" type="checkbox"
                          data-record="${row.completionid}" ${row.timecreated > 0 ? '' : 'disabled'}
@@ -385,7 +387,7 @@ const init = async(config) => {
                     } else {
                         res = `<span class="completion-detail ${details.hasDetails ? 'cursor-pointer' : ''}"
                                  data-id="${itemid}" data-userid="${row.id}"
-                                 data-type="${ctype}">${escapeHtml(reportView)}</span>`;
+                                 data-type="${ctype}">${sanitiseReportHtml(reportView)}</span>`;
                         if (access.canedit == 1) {
                             const label = M.util.get_string('delete', 'mod_interactivevideo');
                             res += `<a href="#" role="button" aria-label="${label}" title="${label}"
@@ -485,10 +487,11 @@ const init = async(config) => {
     ReportBase.registerClickHandlers(tabledata, columns);
 
     // Right-click on data-cell to delete completion data for specific user and specific item.
+    let deletingCell = false;
     $(document).on('click', 'td.data-cell .delete-cell', function(e) {
         e.preventDefault();
         e.stopPropagation();
-        if (access.canedit != 1) {
+        if (access.canedit != 1 || deletingCell) {
             return;
         }
         let $this = $(this).closest('td');
@@ -504,6 +507,14 @@ const init = async(config) => {
         let title = $this.closest('table').find('th').eq(cellIndex).text();
 
         const deleteCompletionData = async() => {
+            // A confirmed delete runs once, however often the button is pressed while it does.
+            if (deletingCell) {
+                return;
+            }
+            deletingCell = true;
+            setTimeout(() => {
+                deletingCell = false;
+            }, 1000);
             let theAnnotation = itemsdata.find(x => x.id == itemid);
             const module = relContentTypeAmd[theAnnotation.type];
             if (!module) {
@@ -599,7 +610,16 @@ const init = async(config) => {
         });
     });
 
-    $(document).on('click', '[data-item] a', async function() {
+    // One interaction report at a time: a second click while one is opening would open it twice.
+    let openingReport = false;
+    const openInteractionReport = async function() {
+        if (openingReport) {
+            return;
+        }
+        openingReport = true;
+        setTimeout(() => {
+            openingReport = false;
+        }, 1000);
         let annotationid = $(this).closest('th').data('item');
         let theAnnotation = itemsdata.find(x => x.id == annotationid);
         let tabledatajson = tabledata.rows().data().toArray();
@@ -690,7 +710,7 @@ const init = async(config) => {
             $('#annotation-modal .modal-body').fadeIn(300);
             let module = relContentTypeAmd[theAnnotation.type];
             if (module) {
-                module.displayReportView(theAnnotation, tabledatajson, ReportBase, root);
+                module.displayReportView(theAnnotation, tabledatajson, ReportBase, root, groupid);
             } else {
                 let matchingContentTypes = contentTypes.find(x => x.name === theAnnotation.type);
                 let amdmodule = matchingContentTypes.fbamdmodule;
@@ -699,7 +719,13 @@ const init = async(config) => {
                 }
                 require([amdmodule], function(Module) {
                     theAnnotation.completed = true;
-                    new Module(itemsdata, matchingContentTypes).displayReportView(theAnnotation, tabledatajson, ReportBase, root);
+                    new Module(itemsdata, matchingContentTypes).displayReportView(
+                        theAnnotation,
+                        tabledatajson,
+                        ReportBase,
+                        root,
+                        groupid
+                    );
                 }, function(error) {
                     window.console.error(error);
                 });
@@ -709,6 +735,13 @@ const init = async(config) => {
         });
 
         modal.show();
+    };
+    $(document).on('click', '[data-item] a', openInteractionReport);
+    // The title sits in a header that sorts when clicked: opening the report must not also sort the column.
+    $('#completiontable thead th[data-item] a').on('click', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        return openInteractionReport.call(this);
     });
 
     const openCompletion = (id, userid, type) => {
