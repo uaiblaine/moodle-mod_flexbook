@@ -52,7 +52,7 @@ final class report_sanitiser_test extends \basic_testcase {
         $report = $this->read('amd/src/report.js');
 
         $this->assertStringContainsString(
-            "import {escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';",
+            "import {sanitiseReportHtml} from 'mod_interactivevideo/report_view';",
             $report
         );
         $this->assertSame(1, substr_count($report, '.renderReportView('), 'one call site, the one checked below');
@@ -61,7 +61,10 @@ final class report_sanitiser_test extends \basic_testcase {
         $this->assertNotFalse($sanitised, 'the cell must be returned through sanitiseReportHtml()');
         $between = substr($report, (int) $call, $sanitised - (int) $call);
         $this->assertStringNotContainsString('return res', $between);
-        $this->assertStringContainsString('${escapeHtml(reportView)}', $between, 'the fallback escapes the summary');
+        /* The fallback sanitises rather than escapes, as mod_interactivevideo does: a content type may store a
+           span of markup, which escaping showed as text. */
+        $this->assertStringContainsString('${sanitiseReportHtml(reportView)}', $between, 'the fallback sanitises the summary');
+        $this->assertStringNotContainsString('${escapeHtml(reportView)}', $between);
         $this->assertStringNotContainsString('>${reportView}<', $report);
 
         $this->assertStringContainsString('mod_interactivevideo/report_view', $this->read('amd/build/report.min.js'));
@@ -69,18 +72,22 @@ final class report_sanitiser_test extends \basic_testcase {
     }
 
     /**
-     * The base renderer escapes the learner's summary on both of its branches.
+     * The base renderer sanitises the stored summary and escapes the segments of the ## format.
      *
      * @return void
      */
-    public function test_the_base_renderer_escapes_the_summary(): void {
+    public function test_the_base_renderer_sanitises_the_summary(): void {
         $base = $this->read('amd/src/type/base.js');
         $start = strpos($base, '    renderReportView(annotation, details, data) {');
         $this->assertNotFalse($start);
         $body = substr($base, $start, strpos($base, "\n    }\n", $start) - $start);
 
-        $this->assertStringContainsString("import {escapeHtml} from 'mod_interactivevideo/report_view';", $base);
-        $this->assertStringContainsString('${escapeHtml(details.reportView)}', $body);
+        $this->assertStringContainsString(
+            "import {escapeHtml, sanitiseReportHtml} from 'mod_interactivevideo/report_view';",
+            $base
+        );
+        $this->assertStringContainsString('${sanitiseReportHtml(details.reportView)}', $body);
+        $this->assertStringNotContainsString('${escapeHtml(details.reportView)}', $body);
         foreach ([0, 1, 2] as $segment) {
             $this->assertStringContainsString("\${escapeHtml(rdata[{$segment}]?.trim())}", $body);
         }

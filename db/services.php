@@ -76,6 +76,9 @@ $functions = [
         'description' => 'Get report data for a flexbook instance',
         'type' => 'read',
         'ajax' => true,
+        /* It writes nothing, session included, so a report that takes long to build holds no lock that the
+           teacher's other tabs wait behind. */
+        'readonlysession' => true,
     ],
     'mod_flexbook_delete_progress' => [
         'classname' => 'mod_flexbook\external\actions',

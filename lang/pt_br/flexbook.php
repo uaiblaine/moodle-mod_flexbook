@@ -239,6 +239,7 @@ $string['removal'] = 'Remoção';
 $string['removal_desc'] = 'Se habilitado, a interação será removida da lista após a conclusão.';
 $string['report'] = 'Relatório';
 $string['reportsettings'] = 'Configurações do relatório';
+$string['reporttoolarge'] = 'Este relatório mostraria mais de {$a} alunos, o que é demais para carregar de uma vez. Escolha um grupo menor, se houver.';
 $string['rerun'] = 'Reexecutar';
 $string['rerun_desc'] = 'Se habilitado, o conteúdo da interação será redefinido quando ela for iniciada novamente. Caso contrário, o conteúdo será mantido.';
 $string['resume'] = 'Retomar';

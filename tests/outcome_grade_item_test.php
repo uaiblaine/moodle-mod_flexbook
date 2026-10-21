@@ -61,6 +61,9 @@ final class outcome_grade_item_test extends \advanced_testcase {
      * @return array The course, instance, the two interactions and the learner, in that order.
      */
     private function setup_graded_activity(): array {
+        // The items are richtext; a site whose saved list of enabled content types lacks the bundled ones
+        // refuses to write their progress.
+        set_config('enablecontenttypes', \mod_flexbook\local\installed_contenttypes::get_default_enabled(), 'mod_flexbook');
         $course = $this->getDataGenerator()->create_course();
         $gen = $this->getDataGenerator()->get_plugin_generator('mod_flexbook');
         $instance = $gen->create_instance(['course' => $course->id, 'grade' => 100]);

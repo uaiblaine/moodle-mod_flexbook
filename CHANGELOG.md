@@ -20,6 +20,23 @@ All notable changes to this project will be documented in this file.
   expose what the item's own flag says is off. A `.fbz` pack neither exports nor ingests it; backup
   never annotated it.
 
+### Fixed
+
+- **The report no longer tries to load a population it cannot hold** (version `2026102000`). Above
+  mod_interactivevideo's `reportmaxlearners` setting (10,000 by default, 0 for no limit) the report page
+  shows the group menu and a message instead of the table, and `mod_flexbook_get_report_data` refuses
+  the request with `reporttoolarge` before building any row. Before, a 100,000-learner course ran the
+  web worker out of time or memory. The service is declared `readonlysession` and closes the session
+  itself after its access checks, so a long report no longer blocks the teacher's other tabs (the
+  interaction editor answered 500 while it ran). Server-side paging is a separate change.
+- **Report cells show a content type's markup instead of its tags as text**, as in mod_interactivevideo:
+  the stored report view is sanitised rather than escaped (the `##` date/duration/number segments stay
+  escaped).
+- **Report clicks run once**: a second click while an interaction report opens, or while a cell's data
+  is being deleted, is ignored; clicking an interaction title no longer also sorts its column. Learner
+  pictures load lazily, and a content type's `displayReportView()` receives the group as its fifth
+  argument, as mod_interactivevideo passes it.
+
 ### Changed
 
 - **Teachers are warned about what the learner reset erases** (version `2026101501`): the activity form says
