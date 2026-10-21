@@ -662,7 +662,8 @@ final class external_authorisation_test extends \advanced_testcase {
 
         foreach ($functions as $name => $definition) {
             $class = $definition['classname'];
-            $method = $definition['methodname'];
+            // Core's default when a definition names only the class: the class-per-function shape.
+            $method = $definition['methodname'] ?? 'execute';
 
             $this->assertTrue(class_exists($class), "$name names a class that does not exist: $class");
 

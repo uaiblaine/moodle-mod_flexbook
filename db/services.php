@@ -80,6 +80,27 @@ $functions = [
            teacher's other tabs wait behind. */
         'readonlysession' => true,
     ],
+    'mod_flexbook_get_report_page' => [
+        'classname' => mod_flexbook\external\get_report_page::class,
+        'description' => 'One page of a flexbook report, for its server-side table',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'mod/flexbook:viewreport',
+        /* It writes nothing, session included, so a teacher paging a large report holds no lock that their
+           other tabs wait behind. Not offered to any service: the report page is the only caller. */
+        'readonlysession' => true,
+    ],
+    'mod_flexbook_get_report_export_chunk' => [
+        'classname' => mod_flexbook\external\get_report_export_chunk::class,
+        'description' => 'One chunk of a flexbook report export that the browser tab builds itself',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'mod/flexbook:viewreport',
+        /* A large export is one call per 5,000 learners while the teacher waits, so none of them may hold the
+           lock their other tabs need. It writes nothing, and execute() closes the session for sites without
+           read-only sessions. Not offered to any service: the report page is the only caller. */
+        'readonlysession' => true,
+    ],
     'mod_flexbook_delete_progress' => [
         'classname' => 'mod_flexbook\external\actions',
         'methodname' => 'delete_progress',

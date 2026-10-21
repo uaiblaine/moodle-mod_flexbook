@@ -20,6 +20,24 @@ All notable changes to this project will be documented in this file.
   expose what the item's own flag says is off. A `.fbz` pack neither exports nor ingests it; backup
   never annotated it.
 
+### Added
+
+- **The report pages on the server above the learner limit** (version `2026102100`). Above
+  mod_interactivevideo's `reportmaxlearners` (10,000 by default, 0 for no limit) the report table no
+  longer shows a message: it loads one page at a time from the new `mod_flexbook_get_report_page`, with
+  sorting, the search (case- and accent-insensitive, from two characters, debounced, stale answers
+  ignored) and the filters applied on the server, by name by default; the interaction columns sort in the
+  browser only, below the limit. An interaction report that needs every learner asks for a group of up to
+  the limit. Both modes gain the server export above the table: up to `reportexportsyncmax` the file
+  streams from `report_export.php`, above it the tab builds it from `mod_flexbook_get_report_export_chunk`;
+  the client-side CSV and Excel buttons are gone, and Copy stays in client mode. The table, the export and
+  their two services are mod_interactivevideo's shared report classes with this module's descriptor
+  (`classes/local/report_descriptor.php`: completion rows and services keyed by the course module id);
+  both services require `mod/flexbook:viewreport`, are `readonlysession` and close the session after their
+  checks. Requires mod_interactivevideo `2026102100`. The `reporttoolarge` notice and its string are gone;
+  `mod_flexbook_get_report_data` still refuses a population above the limit, with mod_interactivevideo's
+  string.
+
 ### Fixed
 
 - **The report no longer tries to load a population it cannot hold** (version `2026102000`). Above

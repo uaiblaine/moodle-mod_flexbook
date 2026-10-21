@@ -41,6 +41,9 @@ import {getMoodleVersion, safeParse} from 'mod_flexbook/utils';
 import ReportBase from 'mod_interactivevideo/report_base';
 import {sanitiseReportHtml} from 'mod_interactivevideo/report_view';
 import * as ReportOutcomes from 'mod_interactivevideo/report_outcomes';
+import {addPictures} from 'mod_interactivevideo/report_picture';
+import {interactionSortValue} from 'mod_interactivevideo/report_sort';
+import {init as initExport} from 'mod_interactivevideo/report_tab_export';
 import Base from 'mod_flexbook/type/base';
 
 /**
@@ -54,8 +57,36 @@ const getAnnotationTypeIcon = (annotation) => {
     return prop.icon || 'bi bi-info-circle';
 };
 
+/**
+ * Give a row of the report page service the shape of a get_report_data row.
+ *
+ * A web service cannot return keys named by the site's settings, nor an object keyed by outcome id, so
+ * the service sends the report and identity fields as a list under fields and the outcome levels as a
+ * list; this puts both back where the cell renderers and the content types read them. Mirrors
+ * mod_interactivevideo/report, whose service this one shares its rows with.
+ *
+ * @param {Object} row A row as the service sent it, changed in place
+ * @returns {Object} The same row
+ */
+const shapeServerRow = (row) => {
+    (row.fields || []).forEach((field) => {
+        row[field.name] = field.value;
+    });
+    delete row.fields;
+    if (row.outcomes) {
+        const levels = {};
+        (row.outcomes.levels || []).forEach((entry) => {
+            levels[entry.outcomeid] = entry.level;
+        });
+        row.outcomes.levels = levels;
+    }
+    return row;
+};
+
 const init = async(config) => {
     const {groupid, itemids, cmid, courseid, access} = config;
+    // First, and apart from the table: the export works on the whole population, whatever the table loads.
+    initExport(document.querySelector('[data-region="reportexport"]'));
     window.JSZip = JSZip;
     const isBS5 = $('body').hasClass('bs-5');
     let ModalFactory;
@@ -81,17 +112,28 @@ const init = async(config) => {
 
     require(['theme_boost/bootstrap/tooltip']);
 
+    /* Above mod_interactivevideo's reportmaxlearners the table pages on the server: get_report_data refuses
+       the whole population, which is all the client-side table can load. */
+    const serverMode = Boolean(config.servermode);
+
     $('#background-loading').show();
 
-    const getReportData = Ajax.call([{
-        methodname: 'mod_flexbook_get_report_data',
-        args: {
-            cmid: cmid,
-            contextid: M.cfg.contextid,
-            groupid: groupid,
-            courseid: courseid,
-        }
-    }])[0];
+    // Every learner of the report, which get_report_data refuses above reportmaxlearners.
+    const requestAllRows = async() => {
+        const response = await Ajax.call([{
+            methodname: 'mod_flexbook_get_report_data',
+            args: {
+                cmid: cmid,
+                contextid: M.cfg.contextid,
+                groupid: groupid,
+                courseid: courseid,
+            }
+        }])[0];
+        // The server sends picture markup in these rows; addPictures() leaves such rows as they are.
+        return addPictures(safeParse(response.data, []), courseid);
+    };
+    // In server mode nothing is loaded up front: each draw asks the report page service for its page.
+    const getReportData = serverMode ? Promise.resolve([]) : requestAllRows();
 
     let itemsdata = safeParse($('#itemsdata').text(), []);
     // Init the contenttypes that has initonreport.
@@ -102,8 +144,7 @@ const init = async(config) => {
     let relContentTypeAmd = {};
     let tabledata;
 
-    const response = await getReportData;
-    const data = safeParse(response.data, []);
+    const data = await getReportData;
     const globalContentTypes = safeParse($('#contenttypes').text(), []);
     contentTypes = itemsdata.map(x => safeParse(x.prop, {}));
     // Merge stored item props with the current plugin registry so report AMD modules stay available.
@@ -138,7 +179,7 @@ const init = async(config) => {
 
     await Promise.all(loadPromises);
 
-    const hasCompletion = data.some(x => x.timecreated > 0);
+    const hasCompletion = serverMode ? Boolean(config.hascompletion) : data.some(x => x.timecreated > 0);
     let profileFields = [];
     let customProfileFields = data.map(x => x.customfields);
     // Combine all custom profile fields and remove duplicates.
@@ -307,6 +348,84 @@ const init = async(config) => {
         columns.push(ReportOutcomes.column());
     }
 
+    // Server mode: what the report page service sorts, and what the last answer counted for the footer.
+    const serverState = {aggregates: null, aggregatesKey: null, options: false};
+    const sortable = new Set(config.sortable || []);
+    const sortName = (column) => {
+        const name = column && column.data === 'picture' ? 'name' : column?.data;
+        return typeof name === 'string' && sortable.has(name) ? name : '';
+    };
+    let serverSide = null;
+    if (serverMode) {
+        // A column the server cannot sort offers no sorting at all, rather than one that does nothing.
+        columns.forEach((column) => {
+            if (!sortName(column)) {
+                column.orderable = false;
+            }
+        });
+        // Interaction columns do not filter on the server.
+        $('#reporttable th.rotate input.controls').remove();
+
+        serverSide = {
+            isOrderable: (index) => Boolean(sortName(columns[index])),
+            getAggregates: () => serverState.aggregates,
+            ajax: async(request, callback, settings) => {
+                const filters = ReportBase.getServerFilters(profileFields);
+                const search = request.search && request.search.value ? request.search.value : '';
+                // The footer's figures change with the search and the filters, not with the page or the order.
+                const key = JSON.stringify({search, filters});
+                const stale = ReportBase.takeStaleAggregates(settings);
+                const order = (request.order || [])[0];
+                // An empty page on failure, so that DataTables ends its processing indicator.
+                let answer = {draw: request.draw, recordsTotal: 0, recordsFiltered: 0, data: []};
+                try {
+                    const response = await Ajax.call([{
+                        methodname: config.pageservice,
+                        args: {
+                            cmid: cmid,
+                            groupid: groupid,
+                            draw: request.draw,
+                            start: request.start,
+                            length: request.length,
+                            ordercolumn: order ? sortName(columns[order.column]) : '',
+                            orderdir: order && order.dir === 'desc' ? 'desc' : 'asc',
+                            search: search,
+                            filters: filters,
+                            withaggregates: stale || key !== serverState.aggregatesKey,
+                            withoptions: !serverState.options,
+                        },
+                    }])[0];
+                    if (response.aggregates) {
+                        serverState.aggregates = response.aggregates;
+                        serverState.aggregatesKey = key;
+                    }
+                    if (response.filteroptions) {
+                        // Before the filter region is built, which happens once this first page is drawn.
+                        serverState.options = true;
+                        response.filteroptions.forEach((field) => {
+                            const target = profileFields.find((element) => element.name === field.name);
+                            if (target) {
+                                target.type = field.type;
+                                target.options = field.capped ? undefined : field.values;
+                            }
+                        });
+                    }
+                    const rows = response.data.map(shapeServerRow);
+                    addPictures(rows, courseid);
+                    answer = {
+                        draw: response.draw,
+                        recordsTotal: response.recordsTotal,
+                        recordsFiltered: response.recordsFiltered,
+                        data: rows,
+                    };
+                } catch (error) {
+                    Notification.exception(error);
+                }
+                callback(answer);
+            },
+        };
+    }
+
     let datatableOptions = ReportBase.getDataTableOptions({
         columns,
         exportOptions,
@@ -314,14 +433,25 @@ const init = async(config) => {
         itemids,
         profileFields,
         isBS5,
-        data
+        data,
+        serverSide
     });
+
+    /* The server export above the table replaces the CSV and Excel buttons, which saw only the rows in this
+       browser; the column picker stays. Copy stays in client mode, where the browser holds every row it
+       copies, and goes in server mode, where it would copy one page. */
+    datatableOptions.buttons = datatableOptions.buttons.filter(
+        button => button.extend === 'colvis' || (!serverMode && button.extend === 'copyHtml5')
+    );
 
     Object.assign(datatableOptions, {
         "deferRender": true,
         "rowId": "id",
         "pageLength": 25,
-        "order": [[columns.findIndex(c => c.data == 'timecreated'), 'desc'], [1, 'asc']],
+        // On the server, by name: a page costs 1-5 ms that way, and 0.1 s by start time.
+        "order": serverMode
+            ? [[columns.findIndex(c => c.data == 'picture'), 'asc']]
+            : [[columns.findIndex(c => c.data == 'timecreated'), 'desc'], [1, 'asc']],
         "columnDefs": [
             {
                 "targets": 'not-sortable',
@@ -345,9 +475,14 @@ const init = async(config) => {
         datatableOptions.columns.push({
             data: null,
             itemid: itemid,
-            sortable: false,
+            // Never on the server; in the browser up to the size report.php allows.
+            orderable: !serverMode && Boolean(config.interactionsort),
             className: "text-center exportable data-cell iv-report-cell",
             render: function(data, rtype, row) {
+                // A number from the completion detail, not the cell's markup, and no content type renderer.
+                if (rtype === 'sort' || rtype === 'type') {
+                    return interactionSortValue(row, itemid);
+                }
                 let completiondetails;
                 try {
                     completiondetails = JSON.parse(data.completiondetails).map(x => JSON.parse(x));
@@ -476,15 +611,21 @@ const init = async(config) => {
             wsMethod: 'mod_flexbook_delete_progress',
         });
 
-    let filterTimer = null;
-    $('#filterregion :input:not([type=date])').on('keyup change', function(e) {
-        filterTimer = ReportBase.applyFilter(tabledata, $(this), e, filterTimer);
-    });
+    if (serverMode) {
+        // The server applies the filters: no column search and no ext.search, which DataTables ignores here.
+        ReportBase.registerServerFilters(tabledata);
+        ReportOutcomes.init(tabledata, ModalFactory, outcomedefinitions, () => serverState.aggregates || {learners: 0});
+    } else {
+        let filterTimer = null;
+        $('#filterregion :input:not([type=date])').on('keyup change', function(e) {
+            filterTimer = ReportBase.applyFilter(tabledata, $(this), e, filterTimer);
+        });
 
-    ReportOutcomes.init(tabledata, ModalFactory, outcomedefinitions);
+        ReportOutcomes.init(tabledata, ModalFactory, outcomedefinitions);
 
-    ReportBase.registerSearchFilters(tabledata, columns);
-    ReportBase.registerClickHandlers(tabledata, columns);
+        ReportBase.registerSearchFilters(tabledata, columns);
+        ReportBase.registerClickHandlers(tabledata, columns);
+    }
 
     // Right-click on data-cell to delete completion data for specific user and specific item.
     let deletingCell = false;
@@ -536,21 +677,27 @@ const init = async(config) => {
                     addToast(resData.error, {type: 'error'});
                     return;
                 }
-                let targetdata = tabledata.row($this.closest('tr')).data();
-                targetdata.completeditems = JSON.stringify(
-                    JSON.parse(targetdata.completeditems).filter(x => x != itemid));
-                let completiondetails = JSON.parse(targetdata.completiondetails);
-                completiondetails = completiondetails.map(x => {
-                    x = JSON.parse(x);
-                    if (x.id == itemid) {
-                        x.hasDetails = true;
-                        x.deleted = true;
-                        x.reportView = '<i class="bi bi-trash3 text-danger"></i>';
-                    }
-                    return JSON.stringify(x);
-                });
-                targetdata.completiondetails = JSON.stringify(completiondetails);
-                tabledata.row($this.closest('tr')).data(targetdata).draw();
+                if (serverMode) {
+                    // The row and the footer come back from the server.
+                    ReportBase.reloadServerTable(tabledata);
+                } else {
+                    let targetdata = tabledata.row($this.closest('tr')).data();
+                    // This module stores completeditems as plain ids, not as objects with an id.
+                    targetdata.completeditems = JSON.stringify(
+                        JSON.parse(targetdata.completeditems).filter(x => x != itemid));
+                    let completiondetails = JSON.parse(targetdata.completiondetails);
+                    completiondetails = completiondetails.map(x => {
+                        x = JSON.parse(x);
+                        if (x.id == itemid) {
+                            x.hasDetails = true;
+                            x.deleted = true;
+                            x.reportView = '<i class="bi bi-trash3 text-danger"></i>';
+                        }
+                        return JSON.stringify(x);
+                    });
+                    targetdata.completiondetails = JSON.stringify(completiondetails);
+                    tabledata.row($this.closest('tr')).data(targetdata).draw();
+                }
                 addToast(M.util.get_string('completedeletedforthisitem', 'mod_interactivevideo', {
                     item: title,
                     user: userfullname
@@ -610,6 +757,54 @@ const init = async(config) => {
         });
     });
 
+    /**
+     * The rows a content type's displayReportView() is handed, or null when it must not be called.
+     *
+     * Never more than reportmaxlearners, and never fewer rows than the population (mod_interactivevideo's
+     * docs/report-paging.md, section 5). A population within the limit is loaded whole, through the guarded
+     * data request; above it only a type declaring reportScope 'server', which derives its population on the
+     * server, gets the page's rows.
+     *
+     * @param {Object} instance The content type's module instance
+     * @returns {Promise<Array|null>}
+     */
+    const serverReportRows = async(instance) => {
+        const max = Number(config.maxlearners) || 0;
+        if (max > 0 && tabledata.page.info().recordsTotal <= max) {
+            return requestAllRows();
+        }
+        if (instance.constructor && instance.constructor.reportScope === 'server') {
+            return tabledata.rows().data().toArray();
+        }
+        return null;
+    };
+
+    /**
+     * Show an interaction's report: the content type's own view, or in server mode a "choose a group" notice.
+     *
+     * @param {Object} instance The content type's module instance
+     * @param {Object} annotation The interaction
+     * @param {Array|null} clientRows Every row, in client mode
+     * @param {Object} root The modal root
+     */
+    const showReportView = async(instance, annotation, clientRows, root) => {
+        if (!serverMode) {
+            instance.displayReportView(annotation, clientRows, ReportBase, root, groupid);
+            return;
+        }
+        try {
+            const rows = await serverReportRows(instance);
+            if (rows) {
+                await instance.displayReportView(annotation, rows, ReportBase, root, groupid);
+                return;
+            }
+            const message = await getString('reportchoosegroup', 'mod_interactivevideo', config.maxlearners);
+            root.find('#content').empty().append($('<div class="alert alert-info" role="status"></div>').text(message));
+        } catch (error) {
+            Notification.exception(error);
+        }
+    };
+
     // One interaction report at a time: a second click while one is opening would open it twice.
     let openingReport = false;
     const openInteractionReport = async function() {
@@ -622,7 +817,8 @@ const init = async(config) => {
         }, 1000);
         let annotationid = $(this).closest('th').data('item');
         let theAnnotation = itemsdata.find(x => x.id == annotationid);
-        let tabledatajson = tabledata.rows().data().toArray();
+        // In server mode the table holds one page, which is not the report's population.
+        let tabledatajson = serverMode ? null : tabledata.rows().data().toArray();
         let title = theAnnotation.formattedtitle;
         const typeIcon = getAnnotationTypeIcon(theAnnotation);
 
@@ -710,7 +906,7 @@ const init = async(config) => {
             $('#annotation-modal .modal-body').fadeIn(300);
             let module = relContentTypeAmd[theAnnotation.type];
             if (module) {
-                module.displayReportView(theAnnotation, tabledatajson, ReportBase, root, groupid);
+                showReportView(module, theAnnotation, tabledatajson, root);
             } else {
                 let matchingContentTypes = contentTypes.find(x => x.name === theAnnotation.type);
                 let amdmodule = matchingContentTypes.fbamdmodule;
@@ -719,13 +915,7 @@ const init = async(config) => {
                 }
                 require([amdmodule], function(Module) {
                     theAnnotation.completed = true;
-                    new Module(itemsdata, matchingContentTypes).displayReportView(
-                        theAnnotation,
-                        tabledatajson,
-                        ReportBase,
-                        root,
-                        groupid
-                    );
+                    showReportView(new Module(itemsdata, matchingContentTypes), theAnnotation, tabledatajson, root);
                 }, function(error) {
                     window.console.error(error);
                 });

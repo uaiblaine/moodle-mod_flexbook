@@ -40,6 +40,13 @@ $context = \context_module::instance($cm->id);
    get_report_data decides the same again for the data, since that request can be sent without this page. */
 $group = \mod_flexbook\util::resolve_report_group($cm, $context, (int) groups_get_activity_group($cm, true));
 
+/* Hybrid mode, as in mod_interactivevideo (its docs/report-paging.md, P1): up to its reportmaxlearners
+   setting the table loads its whole population through mod_flexbook_get_report_data, which refuses above
+   it; above it the table pages on the server through mod_flexbook_get_report_page. 0 means no limit, and
+   then nothing is counted. */
+$servermode = \mod_interactivevideo\local\report_population::too_large((int) $course->id, $group);
+$reportmodule = \mod_flexbook\local\report_descriptor::get();
+
 // Get content types for requirements setup.
 $contenttypes = \mod_flexbook\util::get_all_activitytypes();
 \mod_interactivevideo\report_helper::setup_page_requirements(
@@ -63,20 +70,15 @@ $items = $reportdata['items'];
 $allitems = $reportdata['allitems'];
 $data = \mod_interactivevideo\report_helper::prepare_template_data('mod_flexbook', $cm, $moduleinstance, $course, $context, $items);
 
+$data['reporttable']['export'] = \mod_interactivevideo\local\report_export::template_context(
+    $cm,
+    $group,
+    $servermode,
+    $reportmodule
+);
+
 echo $OUTPUT->header();
 echo $OUTPUT->render_from_template('mod_flexbook/pagenav', $data['pagenav']);
-
-/* The table loads its whole population in one request, which get_report_data refuses above the
-   reportmaxlearners setting of mod_interactivevideo. Above it the page says so and keeps the group menu,
-   rather than starting a request that can only fail. */
-if (\mod_interactivevideo\local\report_population::too_large((int) $course->id, $group)) {
-    echo $OUTPUT->render_from_template('mod_flexbook/reporttoolarge', [
-        'groupselector' => $data['reporttable']['groupselector'] ?? '',
-        'max' => \mod_interactivevideo\local\report_population::max_learners(),
-    ]);
-    echo $OUTPUT->footer();
-    exit;
-}
 
 // Add containers data (module specific).
 $data['reporttable']['containers'] = [
@@ -102,6 +104,20 @@ $PAGE->requires->js_call_amd('mod_flexbook/report', "init", [[
         'canview' => has_capability('mod/flexbook:viewreport', $context),
     ],
     'iseditor' => has_capability('mod/flexbook:edit', $context) ? true : false,
+    // The table pages on the server: get_report_data would refuse its rows.
+    'servermode' => $servermode,
+    'pageservice' => $reportmodule->page_service(),
+    // The largest population a content type's displayReportView() is handed whole.
+    'maxlearners' => \mod_interactivevideo\local\report_population::max_learners(),
+    // The column headers' start controls show once any learner has progress, as the rows would show.
+    'hascompletion' => $servermode && $reportmodule->has_completion($cm),
+    // Interaction columns sort in the browser only, and only up to interaction_sort_max().
+    'interactionsort' => !$servermode
+        && \mod_interactivevideo\local\report_population::interaction_sort_allowed((int) $course->id, $group),
+    // The sorts the server applies; every other column is not sortable in server mode.
+    'sortable' => array_keys(\mod_interactivevideo\local\report_page::sort_expressions(
+        \mod_interactivevideo\local\report_rows::report_fields($reportmodule)
+    )),
 ]]);
 
 echo $OUTPUT->footer();
