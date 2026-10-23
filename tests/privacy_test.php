@@ -60,6 +60,8 @@ final class privacy_test extends \advanced_testcase {
     protected function setUp(): void {
         parent::setUp();
         $this->resetAfterTest();
+        // The writer is static: a test that set up the real writer would leave it to the next one.
+        writer::reset();
 
         $this->flexbook = $this->create_flexbook();
         $this->learner = $this->getDataGenerator()->create_user();
