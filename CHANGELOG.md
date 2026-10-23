@@ -26,6 +26,13 @@ All notable changes to this project will be documented in this file.
   expose what the item's own flag says is off. A `.fbz` pack neither exports nor ingests it; backup
   never annotated it.
 
+### Fixed
+
+- **A second upload of the same name into a reused draft item no longer deletes the first file.**
+  `draft_upload` stored the new file over the existing one; it now stores it under a unique name
+  (`image (1).png`), never deleting a draft file, and the response carries the stored `filename`
+  beside `itemid` and `url` (version `2026102300`).
+
 ### Added
 
 - **The report pages on the server above the learner limit** (version `2026102100`). Above
