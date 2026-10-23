@@ -30,28 +30,16 @@ class draft_upload {
     /**
      * Store a multipart upload in the current user's draft file area.
      *
+     * This is the entry point that reads the request: it checks the upload itself and hands the
+     * file to {@see self::store_file()}, which authorises the caller before anything is written.
+     *
      * @param int $contextid Module context id.
      * @param int $draftitemid Existing draft item id, or 0 to allocate one.
      * @param string $filepath Draft filepath (e.g. /186/).
-     * @return array{itemid: int, url: string}
+     * @return array Keys itemid (int), url (string, names the stored file) and filename (string, the stored name).
+     * @throws \moodle_exception When the upload is missing, failed, empty or not an uploaded file, or the caller may not edit.
      */
     public static function store_uploaded_file(int $contextid, int $draftitemid = 0, string $filepath = '/'): array {
-        global $CFG, $DB, $USER;
-
-        require_once($CFG->libdir . '/filelib.php');
-
-        \mod_flexbook\external\actions::validate_edit_context($contextid);
-
-        $context = \context::instance_by_id($contextid);
-        if ($context->contextlevel !== CONTEXT_MODULE) {
-            throw new \moodle_exception('invalidcontext', 'error');
-        }
-
-        $cm = get_coursemodule_from_id('flexbook', $context->instanceid, 0, false, MUST_EXIST);
-        $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
-        $usercontext = \context_user::instance($USER->id);
-        $fs = get_file_storage();
-
         if (empty($_FILES[self::FILE_FIELD])) {
             throw new \moodle_exception('invaliduploadcontent', 'mod_flexbook');
         }
@@ -70,7 +58,51 @@ class draft_upload {
             throw new \moodle_exception('invaliduploadcontent', 'mod_flexbook');
         }
 
-        $filesize = filesize($upload['tmp_name']);
+        return self::store_file($contextid, $draftitemid, $filepath, $upload['tmp_name'], $filename);
+    }
+
+    /**
+     * Authorise the caller, then store a file in the current user's draft file area.
+     *
+     * A name already present in the draft item is never overwritten or deleted: the file is stored
+     * under the next unused name, so an editor that keeps one draft item for a whole form can paste
+     * several files called image.png.
+     *
+     * Protected because it reads any path it is given: the only legitimate source is the temporary file
+     * store_uploaded_file() has proved to be an upload. The tests reach it through reflection.
+     *
+     * @param int $contextid Module context id.
+     * @param int $draftitemid Existing draft item id, or 0 to allocate one.
+     * @param string $filepath Draft filepath (e.g. /186/).
+     * @param string $pathname Path of the file to read.
+     * @param string $filename Name already cleaned with PARAM_FILE.
+     * @return array Keys itemid (int), url (string, names the stored file) and filename (string, the stored name).
+     * @throws \moodle_exception When the caller may not edit, the context is not a Flexbook, or the file is empty or too large.
+     */
+    protected static function store_file(
+        int $contextid,
+        int $draftitemid,
+        string $filepath,
+        string $pathname,
+        string $filename
+    ): array {
+        global $CFG, $DB, $USER;
+
+        require_once($CFG->libdir . '/filelib.php');
+
+        \mod_flexbook\external\actions::validate_edit_context($contextid);
+
+        $context = \context::instance_by_id($contextid);
+        if ($context->contextlevel !== CONTEXT_MODULE) {
+            throw new \moodle_exception('invalidcontext', 'error');
+        }
+
+        $cm = get_coursemodule_from_id('flexbook', $context->instanceid, 0, false, MUST_EXIST);
+        $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
+        $usercontext = \context_user::instance($USER->id);
+        $fs = get_file_storage();
+
+        $filesize = filesize($pathname);
         if ($filesize === false || $filesize <= 0) {
             throw new \moodle_exception('invaliduploadcontent', 'mod_flexbook');
         }
@@ -87,10 +119,8 @@ class draft_upload {
             $filepath = '/';
         }
 
-        $originalfilename = $filename;
-        while ($fs->file_exists($usercontext->id, 'user', 'draft', $itemid, $filepath, $filename)) {
-            $existing = $fs->get_file($usercontext->id, 'user', 'draft', $itemid, $filepath, $filename);
-            $existing->delete();
+        if ($fs->file_exists($usercontext->id, 'user', 'draft', $itemid, $filepath, $filename)) {
+            $filename = $fs->get_unused_filename($usercontext->id, 'user', 'draft', $itemid, $filepath, $filename);
         }
 
         $filerecord = [
@@ -102,12 +132,13 @@ class draft_upload {
             'filename' => $filename,
         ];
 
-        $fs->create_file_from_pathname($filerecord, $upload['tmp_name']);
+        $fs->create_file_from_pathname($filerecord, $pathname);
         $url = \moodle_url::make_draftfile_url($itemid, $filepath, $filename);
 
         return [
             'itemid' => $itemid,
             'url' => $url->out(false),
+            'filename' => $filename,
         ];
     }
 }
