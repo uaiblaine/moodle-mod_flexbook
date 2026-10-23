@@ -328,7 +328,8 @@ final class marketplace_readiness_test extends \basic_testcase {
      * mod_flexbook stamps no core row of a listed kind today: it adds nobody to a
      * group. Its grades go through grade_update(), which core_grades exports and
      * deletes per user whatever the source (the provider links core_grades); its
-     * files are its own areas, which its provider exports and deletes; its due
+     * files are its own areas: a learner's, which its provider exports and deletes,
+     * and an author's, which are course content as in core's mod_page; its due
      * date is a course-level calendar event that belongs to no user. The entry
      * stays so a future stamped membership write fails here first.
      *

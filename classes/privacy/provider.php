@@ -29,6 +29,19 @@ use stdClass;
 /**
  * Privacy API implementation for the Flexbook activity.
  *
+ * The personal data here is the learner's: their completion rows and their log rows, with the files
+ * each log row owns ({@see \mod_flexbook\util::LOG_FILEAREAS}).
+ *
+ * The files authors put into the activity are not declared, on purpose: an interaction's `content`,
+ * `itext1`-`itext3`, `asset` and `public` areas, and the activity's `intro`, `endscreentext` and
+ * `posterimage`. They are course content, as core treats a teacher's files: mod_page, mod_book,
+ * mod_resource and mod_folder are null providers although every file they keep carries its
+ * uploader's userid, and mod_lesson exports its `page_contents` only beside a learner's attempt,
+ * never as the author's data, and never deletes them for a user. Treating the uploader as the data
+ * subject would make an author's erasure take the page away from every learner who reads it. So an
+ * author holds no context here, no core_files link is declared, and neither erasure path touches
+ * those areas. tests/privacy_test.php pins all three.
+ *
  * @package    mod_flexbook
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later

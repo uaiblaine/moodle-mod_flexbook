@@ -43,6 +43,12 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- **The privacy provider and the README say why authors' files are not personal data.** The files
+  authors upload into an interaction (`content`, `itext1`-`itext3`, `asset`, `public`) or the activity
+  (`intro`, `endscreentext`, `posterimage`), images from content types such as local_ivblocks
+  included, are course content, as in core's mod_page, mod_book, mod_resource, mod_folder and
+  mod_lesson: no `core_files` link, no context or user list for an uploader, and no erasure path
+  touches them. Behaviour is unchanged; two new privacy tests pin it.
 - **Plugins directory submission guidelines** (version `2026102301`). The package carries a `LICENSE`
   (a copy of `COPYING.txt`) and ships English strings only: `lang/pt_br` and `lang/km` are
   `export-ignore`d and stay in the repository. `amd/src/character.js` carries the GPL boilerplate (its
