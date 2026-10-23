@@ -207,6 +207,41 @@ final class generator_test extends \advanced_testcase {
     }
 
     /**
+     * A generated interaction is placed in the activity's sequence, as one created in the editor is.
+     *
+     * The editor and the player both drop every interaction {flexbook}.sequence does not name, so a
+     * row left out of it is in the database and on no page. The global one goes to the top whatever
+     * its creation order, which is where create_instance() puts it and where the editor pins it.
+     *
+     * @return void
+     */
+    public function test_create_interaction_places_it_in_the_sequence(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $course = $this->getDataGenerator()->create_course();
+        // Distinct ids, so a sequence written to the course module id lands on no row of this activity.
+        $flexbook = $this->flexbook_with_distinct_ids($course);
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_flexbook');
+
+        // The precondition: an activity starts with nothing in its sequence.
+        $this->assertSame('', (string) $DB->get_field('flexbook', 'sequence', ['id' => $flexbook->id]));
+
+        $first = $generator->create_interaction(['flexbookid' => $flexbook->id, 'title' => 'First']);
+        $second = $generator->create_interaction(['flexbookid' => $flexbook->id, 'title' => 'Second']);
+        $global = $generator->create_interaction([
+            'flexbookid' => $flexbook->id,
+            'title' => 'Global',
+            'timestamp' => -1,
+        ]);
+
+        $this->assertSame(
+            "{$global->id},{$first->id},{$second->id}",
+            (string) $DB->get_field('flexbook', 'sequence', ['id' => $flexbook->id])
+        );
+    }
+
+    /**
      * The interaction generator refuses to guess which activity it is creating in.
      *
      * @return void

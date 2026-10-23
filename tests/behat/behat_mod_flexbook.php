@@ -36,6 +36,7 @@ class behat_mod_flexbook extends behat_base {
      * | pagetype | identifier meaning | description                                      |
      * | View     | Activity name      | The player (view.php)                            |
      * | View with options | Activity name | The player, reached the way a shared link does |
+     * | Interactions | Activity name  | The interaction editor (interactions.php)        |
      * | Report   | Activity name      | The completion report (report.php)               |
      * | Index    | Course shortname   | The activity list for a course (index.php)       |
      * | Manage   | Course shortname   | The course-level defaults page (manage.php)      |
@@ -68,6 +69,11 @@ class behat_mod_flexbook extends behat_base {
                     'id' => $this->get_cm_by_activity_name('flexbook', $identifier)->id,
                     't' => 42,
                     'dm' => 1,
+                ]);
+
+            case 'interactions':
+                return new moodle_url('/mod/flexbook/interactions.php', [
+                    'id' => $this->get_cm_by_activity_name('flexbook', $identifier)->id,
                 ]);
 
             case 'report':

@@ -28,6 +28,13 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **An interaction made by the data generator is listed in the editor and shown by the player.**
+  `create_interaction()` inserted the row without adding it to `{flexbook}.sequence`, and both
+  `interactions.php` and the player keep only what the sequence names, so the interaction existed in
+  the database and on no page until an editor save merged it in. The generator now places it as
+  `util::create_instance()` does: a global interaction at the top, any other at the end. Test code
+  only, so no version bump; a new Behat scenario opens the interaction editor, the one route the
+  route feature had not.
 - **A course backup carries an interaction's `asset` files** (version `2026102301`). The area travels
   with an interaction on duplicate, import and pack, and pluginfile serves it, but the backup never
   annotated it, so a course copy or restore pointed at files it had not copied. `public` stays out of
