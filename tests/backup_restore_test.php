@@ -157,4 +157,82 @@ final class backup_restore_test extends \advanced_testcase {
         $this->assertCount(1, $logs, 'The copy carried no log row.');
         $this->assertSame('the answer', reset($logs)->text1);
     }
+
+    /**
+     * Put one file in an interaction's file area.
+     *
+     * @param \stdClass $flexbook The activity, as the fixture returns it.
+     * @param \stdClass $item The interaction that owns the file.
+     * @param string $area The file area.
+     * @return void
+     */
+    private function add_item_file(\stdClass $flexbook, \stdClass $item, string $area): void {
+        get_file_storage()->create_file_from_string([
+            'contextid' => $flexbook->contextid,
+            'component' => 'mod_flexbook',
+            'filearea' => $area,
+            'itemid' => (int) $item->id,
+            'filepath' => '/',
+            'filename' => $area . '.txt',
+        ], 'file of ' . $area);
+    }
+
+    /**
+     * The names of the files a restored interaction holds in one area.
+     *
+     * @param int $contextid The restored activity's context id.
+     * @param int $itemid The restored interaction's id.
+     * @param string $area The file area.
+     * @return array File names.
+     */
+    private function restored_item_files(int $contextid, int $itemid, string $area): array {
+        $files = get_file_storage()->get_area_files($contextid, 'mod_flexbook', $area, $itemid, 'filename', false);
+        return array_values(array_map(static function (\stored_file $file): string {
+            return $file->get_filename();
+        }, $files));
+    }
+
+    /**
+     * A course copy carries an interaction's asset files, as it carries its content files, and leaves
+     * the public copy behind.
+     *
+     * The asset area travels with an interaction everywhere else (duplicate, import, pack) and is
+     * served by pluginfile, but the backup left it out, so a copied course pointed at files that were
+     * never copied. The content file is the control that the item's files were restored at all; the
+     * public area stays out on purpose, because a content type rebuilds it from the content and only
+     * while the item says it is public.
+     *
+     * @return void
+     */
+    public function test_a_course_copy_carries_the_interaction_asset_files(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $course = $this->getDataGenerator()->create_course();
+        $flexbook = $this->create_flexbook([], $course);
+        $item = $this->create_item($flexbook);
+        foreach (['content', 'asset', 'public'] as $area) {
+            $this->add_item_file($flexbook, $item, $area);
+        }
+
+        $newcourseid = $this->backup_and_restore($course->id);
+
+        $newcm = get_coursemodule_from_instance(
+            'flexbook',
+            $DB->get_field('flexbook', 'id', ['course' => $newcourseid], MUST_EXIST),
+            $newcourseid,
+            false,
+            MUST_EXIST
+        );
+        $newitemid = (int) $DB->get_field('flexbook_items', 'id', ['cmid' => $newcm->id], MUST_EXIST);
+        $newcontextid = (int) \context_module::instance($newcm->id)->id;
+        $this->assertNotEquals((int) $flexbook->contextid, $newcontextid);
+
+        $this->assertSame(['content.txt'], $this->restored_item_files($newcontextid, $newitemid, 'content'));
+        $this->assertSame(['asset.txt'], $this->restored_item_files($newcontextid, $newitemid, 'asset'));
+        $this->assertSame([], $this->restored_item_files($newcontextid, $newitemid, 'public'));
+        // The source keeps all three: the public file was there to be left out.
+        $this->assertCount(1, $this->restored_item_files((int) $flexbook->contextid, (int) $item->id, 'public'));
+    }
 }

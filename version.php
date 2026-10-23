@@ -26,7 +26,7 @@ defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'mod_flexbook';
 $plugin->release      = '1.5++++++';
-$plugin->version      = 2026102300;
+$plugin->version      = 2026102301;
 $plugin->requires = 2024100700;
 $plugin->supported = [405, 503];
 $plugin->maturity = MATURITY_STABLE;

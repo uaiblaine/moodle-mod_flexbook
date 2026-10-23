@@ -60,6 +60,8 @@ final class privacy_test extends \advanced_testcase {
     protected function setUp(): void {
         parent::setUp();
         $this->resetAfterTest();
+        // The writer is static: a test that set up the real writer would leave it to the next one.
+        writer::reset();
 
         $this->flexbook = $this->create_flexbook();
         $this->learner = $this->getDataGenerator()->create_user();
@@ -277,5 +279,58 @@ final class privacy_test extends \advanced_testcase {
         $this->assertSame(0, $DB->count_records('flexbook_log', ['cmid' => $this->flexbook->cmid]));
         $this->assertSame(0, $this->attachment_count($mine->id));
         $this->assertSame(0, $this->attachment_count($theirs->id));
+    }
+
+    /**
+     * The plugin counts as compliant: it implements the metadata provider and a data provider.
+     *
+     * Core's own compliance test sweeps every component but is not in the plugin's testsuite, which
+     * is all moodle-plugin-ci runs, so the check is repeated here
+     * ({@see \core_privacy\manager::component_is_compliant()}).
+     *
+     * @return void
+     */
+    public function test_the_component_is_compliant(): void {
+        $this->assertTrue((new \core_privacy\manager())->component_is_compliant('mod_flexbook'));
+    }
+
+    /**
+     * The export is of the request's subject, whoever runs it.
+     *
+     * Neither the privacy manager nor tool_dataprivacy's task switches $USER to the subject, so an
+     * export that read $USER would hand an administrator's own data, or the data of the user who
+     * happens to run the task, to the person who asked. Every other export test here runs as the
+     * subject and cannot tell the two apart. Here the export runs as the bystander, who holds a
+     * completion row, a log row and a file of their own in the same activity: the control that the
+     * wrong user's data was there to be exported.
+     *
+     * @return void
+     */
+    public function test_export_is_of_the_subject_when_another_user_runs_it(): void {
+        global $DB;
+        $mine = $this->seed_learner($this->learner, 'mine');
+        $theirs = $this->seed_learner($this->bystander, 'theirs');
+        $this->setUser($this->bystander);
+
+        // The control: the runner has data of their own in this activity.
+        $this->assertSame(1, $DB->count_records('flexbook_log', ['userid' => $this->bystander->id]));
+        $this->assertSame(1, $DB->count_records('flexbook_completion', ['userid' => $this->bystander->id]));
+
+        $context = \context_module::instance($this->flexbook->cmid);
+        provider::export_user_data(new approved_contextlist($this->learner, 'mod_flexbook', [$context->id]));
+        $writer = writer::with_context($context);
+
+        $logs = array_values((array) $writer->get_data(['log'])->log);
+        $this->assertCount(1, $logs);
+        $this->assertSame((int) $mine->id, (int) $logs[0]->itemid);
+        $this->assertSame((int) $this->learner->id, (int) $logs[0]->data['userid']);
+        $this->assertSame('mine', $logs[0]->data['text1']);
+
+        $completions = array_values((array) $writer->get_data(['completion'])->completion);
+        $this->assertCount(1, $completions);
+        $this->assertSame((int) $this->learner->id, (int) $completions[0]->data['userid']);
+
+        $this->assertArrayHasKey('submission.txt', $writer->get_files(['log', 'answer_' . $mine->id, 'attachments']));
+        $this->assertEmpty($writer->get_files(['log', 'answer_' . $theirs->id, 'attachments']));
     }
 }
