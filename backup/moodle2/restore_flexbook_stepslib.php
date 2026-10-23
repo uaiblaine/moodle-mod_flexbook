@@ -479,6 +479,7 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
         $this->add_related_files('mod_flexbook', 'itext1', 'annotationitems');
         $this->add_related_files('mod_flexbook', 'itext2', 'annotationitems');
         $this->add_related_files('mod_flexbook', 'itext3', 'annotationitems');
+        $this->add_related_files('mod_flexbook', 'asset', 'annotationitems');
         $this->add_related_files('mod_flexbook', 'text1', 'logdata');
         $this->add_related_files('mod_flexbook', 'text2', 'logdata');
         $this->add_related_files('mod_flexbook', 'text3', 'logdata');

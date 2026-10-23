@@ -150,6 +150,9 @@ class backup_flexbook_activity_structure_step extends backup_activity_structure_
         $item->annotate_files('mod_flexbook', 'itext1', 'id');
         $item->annotate_files('mod_flexbook', 'itext2', 'id');
         $item->annotate_files('mod_flexbook', 'itext3', 'id');
+        // Every item area of \mod_flexbook\util::ITEM_FILEAREAS travels; 'public' does not, because a
+        // content type recreates it from 'content' at view time and only when the item says it is public.
+        $item->annotate_files('mod_flexbook', 'asset', 'id');
 
         // Return the root element (flexbook), wrapped into standard activity structure.
         return $this->prepare_activity_structure($flexbook);

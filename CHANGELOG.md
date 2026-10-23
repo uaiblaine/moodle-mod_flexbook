@@ -28,10 +28,29 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A course backup carries an interaction's `asset` files** (version `2026102301`). The area travels
+  with an interaction on duplicate, import and pack, and pluginfile serves it, but the backup never
+  annotated it, so a course copy or restore pointed at files it had not copied. `public` stays out of
+  the backup on purpose: a content type rebuilds it from `content`.
+- **Ninety stylesheet selectors no longer reach pages outside Flexbook.** Every selector of
+  `styles.css` now names `path-mod-flexbook` (inside `:where()`, so no rule's specificity and no
+  cascade order changed); before, rules such as `.iv-type-inactive .title` and `#wrapper:fullscreen`
+  applied on every page of the site, mod_interactivevideo's among them.
 - **A second upload of the same name into a reused draft item no longer deletes the first file.**
   `draft_upload` stored the new file over the existing one; it now stores it under a unique name
   (`image (1).png`), never deleting a draft file, and the response carries the stored `filename`
   beside `itemid` and `url` (version `2026102300`).
+
+### Changed
+
+- **Plugins directory submission guidelines** (version `2026102301`). The package carries a `LICENSE`
+  (a copy of `COPYING.txt`) and ships English strings only: `lang/pt_br` and `lang/km` are
+  `export-ignore`d and stay in the repository. `amd/src/character.js` carries the GPL boilerplate (its
+  build changes only in the source map). The README states the mod_interactivevideo floor
+  `version.php` declares (it named an older one) and gains "Capabilities", "Settings", "Data stored",
+  "External services and paid content types" and "Translations". New
+  `tests/marketplace_readiness_test.php` from the fleet template; the privacy tests assert
+  `component_is_compliant()` and run an export as another user who holds data of their own.
 
 ### Added
 

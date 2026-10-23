@@ -11,11 +11,12 @@ Built with similar concepts and architecture as the Interactive Video plugin, Fl
 - **PHP 8.1 or later**, which is the minimum for Moodle 4.5 anyway. The plugin will not load at all
   on PHP 7.4: its `util` class overrides `interactivevideo_util::copy_item()` with a `mixed` return
   type, which PHP only reserves from 8.0 and otherwise reads as a class name.
-- **[mod_interactivevideo](https://github.com/uaiblaine/moodle-mod_interactivevideo) 2026090300 or
-  later**, as a hard dependency — Flexbook's classes extend its `interactivevideo_util` and its
-  shared report helper, and the content-type activation enforcement calls into its
-  `contenttype_activation` and `activation_notice`. Moodle will refuse to install Flexbook until
-  Interactive Video is present.
+- **[mod_interactivevideo](https://github.com/uaiblaine/moodle-mod_interactivevideo) 2026102100 or
+  later** (`$plugin->dependencies` in `version.php`), as a hard dependency — Flexbook's classes
+  extend its `interactivevideo_util`, its report pages and exports are built on its shared report
+  classes, its content types are Interactive Video's `ivplugin_*` subplugins, and the content-type
+  activation enforcement calls into its `contenttype_activation` and `activation_notice`. Moodle
+  will refuse to install Flexbook until Interactive Video is present.
 
 This repository is a fork of
 [sokunthearithmakara/moodle-mod_flexbook](https://github.com/sokunthearithmakara/moodle-mod_flexbook).
@@ -37,6 +38,9 @@ This repository is a fork of
 
 ## Optional content types: ##
 https://buymeacoffee.com/tsmakara
+
+Some optional content types are sold by the upstream author; see "External services and paid
+content types" below for what they need and what the plugin sends.
 
 ## Installing via uploaded ZIP file ##
 
@@ -60,6 +64,110 @@ Alternatively, you can run
     $ php admin/cli/upgrade.php
 
 to complete the installation from the command line.
+
+## Capabilities ##
+
+| Capability | Context | Given by default to | What it allows |
+|---|---|---|---|
+| `mod/flexbook:addinstance` | Course | Manager, editing teacher | Add a Flexbook to a course |
+| `mod/flexbook:view` | Activity | Guest, student, teacher, editing teacher, manager | Open a Flexbook |
+| `mod/flexbook:edit` | Activity | Manager, editing teacher | Add, edit, reorder and delete its interactions |
+| `mod/flexbook:viewreport` | Activity | Manager, editing teacher | Open the report of learners' progress and answers |
+| `mod/flexbook:editreport` | Activity | Manager, editing teacher | Delete learners' progress from the report and override their XP |
+| `mod/flexbook:manage` | Course | Manager, editing teacher | Open the course's "Manage Flexbook" page and its course-level defaults |
+
+## Settings ##
+
+Under _Site administration > Plugins > Activity modules > Flexbook_, all stored in the plugin's
+own configuration (`mod_flexbook/<name>`):
+
+- `enablecontenttypes` — which installed content types teachers may use. Unset means every
+  installed type.
+- `enablecoursesettings` — whether teachers may keep course-level defaults (the
+  `flexbook_settings` and `flexbook_defaults` tables).
+- `defaulttheme`, `allowcustomtheme` — the theme a Flexbook is shown in, and whether a teacher
+  may choose another.
+- `defaultappearance`, `defaultaspectratio` — the appearance options a new Flexbook starts with.
+- `defaultbehavior` — the behaviour options a new Flexbook starts with, among them whether
+  learners may delete their own progress.
+- `reportfields` — the user fields shown as columns in the report and its export (by default the
+  email address). See "Data stored" for who sees them.
+
+The report's population limit and the outcome settings are read from mod_interactivevideo's own
+settings.
+
+## Data stored ##
+
+Flexbook keeps its data in six tables of its own, in Moodle's file storage, in the gradebook and
+in Moodle's caches. Nothing expires on its own: everything below stays until one of the removals
+named for it happens.
+
+| Table | What it keeps | Removed by |
+|---|---|---|
+| `flexbook` | One row per activity: name, description, end screen text, completion threshold, grade, display options | Deleting the activity |
+| `flexbook_items` | The interactions of each activity and their settings and content (no user data) | Deleting the interaction or the activity |
+| `flexbook_completion` | One row per learner per activity: when they started, finished and last viewed it, the interactions they completed, their XP, their completion percentage and their reading position | Deleting the activity; a course reset with user data; a teacher deleting the learner's progress from the report (`mod/flexbook:editreport`); the learner deleting their own progress when the activity allows it; a privacy deletion request |
+| `flexbook_log` | One row per learner per interaction: what they answered or recorded (numbers, short texts and long texts the content type defines), with the files they attached | The same removals as `flexbook_completion`, row by row |
+| `flexbook_settings` | Per-course defaults for new activities (no user data) | Saving the defaults again replaces them; uninstalling the plugin. Deleting the course leaves its row behind |
+| `flexbook_defaults` | Per-course defaults for new interactions, by content type (no user data) | Resetting a content type's defaults; uninstalling the plugin. Deleting the course leaves its rows behind |
+
+- **Files** (component `mod_flexbook`, in the activity's context): `intro`, `endscreentext` and
+  `posterimage` of the activity; `content`, `itext1`-`itext3`, `asset` and `public` of each
+  interaction; and, for each learner's answer, `attachments` and `text1`-`text3` (uploads, images
+  in typed answers, recordings). The course-level end screen default keeps its images in the
+  course context under `endscreentext`. Learners' files are removed with the `flexbook_log` row
+  that owns them.
+- **Gradebook**: the activity grade, computed from the learner's XP, and the outcome ratings
+  computed from interaction scores, written through `grade_update()`. Core's gradebook keeps and
+  removes them.
+- **Caches**: `fb_settings` and `fb_items` (application caches of course defaults and
+  interactions) and `fb_progress` (a session cache holding the progress of guests and of preview
+  mode, which is never written to the database).
+- **Logs**: the events the activity raises (viewed, interaction created, updated or deleted,
+  progress deleted, XP overridden) go to the site's standard log.
+- **Report columns**: the report shows a learner's name and picture, the fields chosen in
+  `reportfields` and, when the site's identity settings show it to the viewer, the email address.
+  It is open to `mod/flexbook:viewreport` only.
+- A scheduled task, `\mod_flexbook\task\reconcile_completion` (nightly), merges duplicate
+  `flexbook_completion` rows of one learner into one; it deletes nothing else.
+
+**Privacy API.** The provider declares `flexbook_completion`, `flexbook_log` and the link to the
+gradebook. A data export carries, per activity, the learner's completion row, every log row with
+its files (each answer in its own folder, its links rewritten to the exported files) and the
+activity's own data. A deletion request removes the learner's completion and log rows and their
+files, under the learner's own completion lock so a save in flight cannot write them back.
+Deleting a whole activity context removes every learner's rows the same way.
+
+## External services and paid content types ##
+
+Flexbook itself is free and calls no external service. Through mod_interactivevideo, which owns
+the code below, a site with Flexbook installed reaches two services of the upstream author:
+
+- **The content type catalog.** When an administrator opens _Manage_ next to the content types
+  setting, mod_interactivevideo fetches the public catalog of content types from
+  `raw.githubusercontent.com` (the upstream repository's `plugins.json`). Nothing about the site
+  is sent beyond the request itself. Without internet access the dialog falls back to the catalog
+  bundled with mod_interactivevideo.
+- **The licence server for paid content types.** Some optional content types (`local_iv*`
+  plugins) are sold separately by the upstream author (the shop link in the "add content type"
+  dialog and the link above). Activating one sends the site URL, the content type's component
+  name, the purchase email address, a timestamp and a signature to
+  `https://license.tmakara.com/register.php`, and a scheduled task of mod_interactivevideo
+  re-confirms it. No credentials are configured in Flexbook. A paid content type that is not
+  activated on a public site cannot be used: Flexbook does not show its interactions to learners,
+  shows them to teachers marked inactive, and leaves them out of the completion percentage.
+  Development, staging and intranet sites need no activation (see mod_interactivevideo's README).
+  Flexbook and the content types that come with mod_interactivevideo work without either service.
+
+## Translations ##
+
+This repository is a fork. The plugins directory entry for `mod_flexbook` and its AMOS component
+belong to the upstream project, so translations of the upstream strings are contributed there.
+The repository keeps `lang/pt_br` (Brazilian Portuguese, complete) and `lang/km` (Khmer, from
+upstream, partial) for development, but the release package ships English only: both are
+`export-ignore`d in `.gitattributes`, as the plugins directory accepts only English strings in a
+package. A site that wants the Portuguese strings can copy `lang/pt_br/flexbook.php` into its
+language pack customisation.
 
 ## Standalone interaction embed ##
 
