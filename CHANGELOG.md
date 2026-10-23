@@ -33,8 +33,13 @@ All notable changes to this project will be documented in this file.
   `interactions.php` and the player keep only what the sequence names, so the interaction existed in
   the database and on no page until an editor save merged it in. The generator now places it as
   `util::create_instance()` does: a global interaction at the top, any other at the end. Test code
-  only, so no version bump; a new Behat scenario opens the interaction editor, the one route the
-  route feature had not.
+  only; a new Behat scenario opens the interaction editor, the one route the route feature had not.
+- **The interaction editor lists an interaction its sequence does not name** (version `2026102302`).
+  `amd/src/interactions.js` dropped such a row before ordering the list, so the only page that can
+  edit or delete it never showed it, although the next save of the order merges it in. The item form
+  and copying an interaction both insert the row and leave the sequence to that save, as do content
+  types that write `flexbook_items` from their own forms. Such rows are now listed after the
+  sequenced ones, by id, which is the order that save writes. The player is unchanged.
 - **A course backup carries an interaction's `asset` files** (version `2026102301`). The area travels
   with an interaction on duplicate, import and pack, and pluginfile serves it, but the backup never
   annotated it, so a course copy or restore pointed at files it had not copied. `public` stays out of

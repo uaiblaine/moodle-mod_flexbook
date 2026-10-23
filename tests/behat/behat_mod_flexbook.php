@@ -148,4 +148,32 @@ class behat_mod_flexbook extends behat_base {
 
         return (int) $courseid;
     }
+
+    /**
+     * Take one interaction out of its activity's sequence, leaving the row itself in place.
+     *
+     * The generator places every interaction in the sequence, as the editor does. A row the sequence
+     * does not name is still reachable in production, though: the item form inserts it and leaves the
+     * sequence to the browser's next save of the order, which a closed tab never makes.
+     *
+     * @Given the :title interaction of the :activity flexbook is out of its sequence
+     * @param string $title The interaction title.
+     * @param string $activity The activity name.
+     * @return void
+     * @throws Exception When no such interaction exists.
+     */
+    public function the_interaction_is_out_of_its_sequence(string $title, string $activity): void {
+        global $DB;
+
+        $cm = $this->get_cm_by_activity_name('flexbook', $activity);
+        $itemid = (int) $DB->get_field('flexbook_items', 'id', ['cmid' => $cm->id, 'title' => $title], IGNORE_MULTIPLE);
+        if (!$itemid) {
+            throw new Exception('There is no interaction titled "' . $title . '" in "' . $activity . '".');
+        }
+
+        \mod_flexbook\util::modify_sequence($cm->instance, function (array $sequence) use ($itemid) {
+            return array_values(array_diff($sequence, [(string) $itemid]));
+        });
+        \mod_flexbook\util::invalidate_items_cache((int) $cm->id);
+    }
 }

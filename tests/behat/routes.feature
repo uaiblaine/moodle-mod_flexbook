@@ -54,6 +54,18 @@ Feature: Every Flexbook page renders
     Given I am on the "Test flexbook" "mod_flexbook > Interactions" page logged in as "teacher1"
     Then I should see "First page" in the "#annotation-list" "css_element"
 
+  # Not a route test. A row the sequence does not name used to be dropped from the editor list, the
+  # only page that can edit or delete it. The first page is the control: the list did render.
+  @javascript
+  Scenario: The interaction editor lists an interaction its sequence does not name
+    Given the following "mod_flexbook > interactions" exist:
+      | flexbook      | title       |
+      | Test flexbook | Second page |
+    And the "Second page" interaction of the "Test flexbook" flexbook is out of its sequence
+    When I am on the "Test flexbook" "mod_flexbook > Interactions" page logged in as "teacher1"
+    Then I should see "First page" in the "#annotation-list" "css_element"
+    And I should see "Second page" in the "#annotation-list" "css_element"
+
   # The table is drawn by JavaScript once its data has answered, so this needs a browser.
   @javascript
   Scenario: A teacher opens the completion report
