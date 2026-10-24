@@ -118,9 +118,9 @@ const init = async(
             .addClass("d-flex align-items-center justify-content-center");
     }
 
-    // Order the annotations by sequence, then pin global interactions to the top.
-    annotations = sequence.map(x => annotations.find(y => y.id == x));
-    annotations = annotations.filter(x => x); // Remove null values.
+    // Order the annotations by sequence, then pin global interactions to the top. A row the sequence
+    // does not name is still listed, after the others: dropping it here hid it from the only page that
+    // can edit or delete it, while the next save of the order merges it in anyway.
     annotations = sortForEditList(annotations, sequence);
 
     annotations = annotations.map(x => {

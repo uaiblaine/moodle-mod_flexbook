@@ -189,6 +189,21 @@ class mod_flexbook_generator extends testing_module_generator {
 
         $record->id = (int) $DB->insert_record('flexbook_items', $record);
 
+        /*
+         * Both the editor and the player order the interactions by {flexbook}.sequence and drop any
+         * row it does not list, so an interaction left out of it exists in the database and is shown
+         * nowhere. Placed as {@see \mod_flexbook\util::create_instance()} places a new one: a global
+         * interaction at the top, any other at the end.
+         */
+        \mod_flexbook\util::modify_sequence($flexbookid, function (array $sequence) use ($record) {
+            if (\mod_flexbook\util::is_global_item($record)) {
+                array_unshift($sequence, $record->id);
+            } else {
+                $sequence[] = $record->id;
+            }
+            return $sequence;
+        });
+
         // The player reads its interactions through this cache, keyed by course module id.
         \mod_flexbook\util::invalidate_items_cache($record->cmid);
 

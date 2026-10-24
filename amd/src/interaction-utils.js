@@ -46,7 +46,8 @@ export const partitionAnnotations = (annotations) => ({
 
 /**
  * Order annotations for the editor list: globals pinned on top (stable by type
- * then id), followed by sequential items in the saved sequence order.
+ * then id), followed by sequential items in the saved sequence order, then any
+ * sequential item the sequence does not name.
  *
  * @param {Object[]} annotations The interaction records.
  * @param {Array} sequenceIds The saved sequence of sequential item ids.
@@ -57,12 +58,12 @@ export const sortForEditList = (annotations, sequenceIds) => {
     const sequenced = (sequenceIds || [])
         .map((id) => sequential.find((a) => String(a.id) === String(id)))
         .filter(Boolean);
-    // Append any sequential items missing from the sequence (defensive).
-    sequential.forEach((a) => {
-        if (!sequenced.includes(a)) {
-            sequenced.push(a);
-        }
-    });
+    // Append any sequential items missing from the sequence, by id: the order in which
+    // mod_flexbook_update_sequence merges them in on the next save.
+    sequential
+        .filter((a) => !sequenced.includes(a))
+        .sort((a, b) => a.id - b.id)
+        .forEach((a) => sequenced.push(a));
     global.sort((a, b) => String(a.type).localeCompare(String(b.type)) || a.id - b.id);
     return [...global, ...sequenced];
 };

@@ -354,7 +354,7 @@ load at all** — see the dependency gotcha below.
   in, which is the normal state before a test's first `setUser()`.
 - **Behat covers the routes, and only the routes** — with two deliberate
   exceptions, both properties no unit test can reach. `tests/behat/routes.feature`
-  opens each of the five pages and asserts an element unique to that page —
+  opens each of the six pages and asserts an element unique to that page —
   never the activity name, which the breadcrumb renders on all of them and
   which would therefore pass on a page whose body died. Interactions are
   declared with `the following "mod_flexbook > interactions" exist`, keyed by

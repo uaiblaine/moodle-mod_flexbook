@@ -6,7 +6,7 @@ Feature: Every Flexbook page renders
 
   # These are deliberately thin. Nothing here tests behaviour -- that belongs in PHPUnit, and the
   # logic these pages drive is already covered there. What no other test does is execute the pages
-  # at all, so a fatal, a missing template or an unresolvable string in any of the five routes was
+  # at all, so a fatal, a missing template or an unresolvable string in any of these routes was
   # invisible to the whole suite.
   #
   # Each scenario asserts an element that only its own route renders, not just the activity name.
@@ -46,6 +46,25 @@ Feature: Every Flexbook page renders
   Scenario: A student opens the player
     Given I am on the "Test flexbook" "mod_flexbook > View" page logged in as "student1"
     Then "#interactivevideo-container" "css_element" should exist
+
+  # The editor draws its list in JavaScript, and only the interactions {flexbook}.sequence names, so
+  # this also proves the generator places what it creates where the editor looks for it.
+  @javascript
+  Scenario: A teacher opens the interaction editor
+    Given I am on the "Test flexbook" "mod_flexbook > Interactions" page logged in as "teacher1"
+    Then I should see "First page" in the "#annotation-list" "css_element"
+
+  # Not a route test. A row the sequence does not name used to be dropped from the editor list, the
+  # only page that can edit or delete it. The first page is the control: the list did render.
+  @javascript
+  Scenario: The interaction editor lists an interaction its sequence does not name
+    Given the following "mod_flexbook > interactions" exist:
+      | flexbook      | title       |
+      | Test flexbook | Second page |
+    And the "Second page" interaction of the "Test flexbook" flexbook is out of its sequence
+    When I am on the "Test flexbook" "mod_flexbook > Interactions" page logged in as "teacher1"
+    Then I should see "First page" in the "#annotation-list" "css_element"
+    And I should see "Second page" in the "#annotation-list" "css_element"
 
   # The table is drawn by JavaScript once its data has answered, so this needs a browser.
   @javascript
