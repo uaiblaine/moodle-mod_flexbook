@@ -138,6 +138,16 @@ activity's own data. A deletion request removes the learner's completion and log
 files, under the learner's own completion lock so a save in flight cannot write them back.
 Deleting a whole activity context removes every learner's rows the same way.
 
+The files authors upload (an interaction's `content`, `itext1`-`itext3`, `asset` and `public`
+areas, and the activity's `intro`, `endscreentext` and `posterimage`, including the images content
+types such as Editor.js blocks or rich text store there) are course content, not the uploader's
+personal data, and the provider neither exports them as the author's nor deletes them on an
+author's request. This follows Moodle core: the Page, Book, File and Folder resources keep a
+teacher's files the same way and declare no personal data, and the Lesson activity exports its
+page files only beside a learner's attempt. A file record names its uploader, but erasing a
+teacher must not take the page away from every learner who reads it. Those files are removed
+with the interaction or the activity.
+
 ## External services and paid content types ##
 
 Flexbook itself is free and calls no external service. Through mod_interactivevideo, which owns

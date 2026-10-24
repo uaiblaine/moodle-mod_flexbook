@@ -282,6 +282,120 @@ final class privacy_test extends \advanced_testcase {
     }
 
     /**
+     * Put a file in every area an author writes, each record naming the author as its uploader.
+     *
+     * The interaction areas are keyed by the item id, the activity's by its instance id, as the
+     * editors store them; the itemid does not decide anything the tests below assert.
+     *
+     * @param \stdClass $author The teacher who uploads the files.
+     * @return array Area name => itemid, one entry per file created.
+     */
+    private function seed_authored_files(\stdClass $author): array {
+        $item = $this->create_item($this->flexbook);
+        $areas = array_fill_keys(array_merge(util::ITEM_FILEAREAS, ['public']), (int) $item->id)
+            + array_fill_keys(['intro', 'endscreentext', 'posterimage'], (int) $this->flexbook->id);
+        foreach ($areas as $area => $itemid) {
+            get_file_storage()->create_file_from_string([
+                'contextid' => $this->flexbook->contextid,
+                'component' => 'mod_flexbook',
+                'filearea' => $area,
+                'itemid' => $itemid,
+                'filepath' => '/',
+                'filename' => 'image.png',
+                'userid' => $author->id,
+            ], 'png');
+        }
+        return $areas;
+    }
+
+    /**
+     * The areas from {@see seed_authored_files()} that still hold their file.
+     *
+     * @param array $areas Area name => itemid.
+     * @return array The names of the areas whose file survives.
+     */
+    private function surviving_authored_areas(array $areas): array {
+        $fs = get_file_storage();
+        return array_keys(array_filter(
+            $areas,
+            fn($itemid, $area) => $fs->file_exists($this->flexbook->contextid, 'mod_flexbook', $area, $itemid, '/', 'image.png'),
+            ARRAY_FILTER_USE_BOTH
+        ));
+    }
+
+    /**
+     * An author's uploads are course content: they put the author in no context and on no user list.
+     *
+     * Core's precedent ({@see provider} says which modules): the uploader's userid on a file record
+     * does not make the file the uploader's personal data. The learner in the same activity is the
+     * control that the queries ran and do find the people this plugin holds data on.
+     *
+     * @return void
+     */
+    public function test_authored_files_give_the_author_no_context(): void {
+        $this->seed_learner($this->learner, 'mine');
+        $author = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($author->id, $this->flexbook->courseid, 'editingteacher');
+        $areas = $this->seed_authored_files($author);
+        $context = \context_module::instance($this->flexbook->cmid);
+
+        // The precondition: every authored file exists and names the author as its uploader.
+        $this->assertSame(array_keys($areas), $this->surviving_authored_areas($areas));
+        foreach ($areas as $area => $itemid) {
+            $file = get_file_storage()->get_file($context->id, 'mod_flexbook', $area, $itemid, '/', 'image.png');
+            $this->assertSame((int) $author->id, (int) $file->get_userid(), $area);
+        }
+
+        $this->assertEquals([$context->id], provider::get_contexts_for_userid($this->learner->id)->get_contextids());
+        $this->assertEmpty(provider::get_contexts_for_userid($author->id)->get_contextids());
+
+        $userlist = new \core_privacy\local\request\userlist($context, 'mod_flexbook');
+        provider::get_users_in_context($userlist);
+        $this->assertContains((int) $this->learner->id, array_map('intval', $userlist->get_userids()));
+        $this->assertNotContains((int) $author->id, array_map('intval', $userlist->get_userids()));
+
+        // No core_files link: the learners' files are this plugin's own areas, exported and deleted here.
+        $links = array_map(
+            fn($item) => $item->get_name(),
+            provider::get_metadata(new \core_privacy\local\metadata\collection('mod_flexbook'))->get_collection()
+        );
+        $this->assertContains('core_grades', $links, 'control: the subsystem links are read');
+        $this->assertNotContains('core_files', $links);
+    }
+
+    /**
+     * No erasure path takes an author's uploads, while the same calls do take a learner's files.
+     *
+     * The author is erased by both per-user paths, as the privacy subsystem would if a request named
+     * them anyway, and then the whole context is cleared: the learner's attachment going is the
+     * control that the last call ran.
+     *
+     * @return void
+     */
+    public function test_erasure_leaves_authored_files_in_place(): void {
+        $mine = $this->seed_learner($this->learner, 'mine');
+        $author = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($author->id, $this->flexbook->courseid, 'editingteacher');
+        $areas = $this->seed_authored_files($author);
+        $context = \context_module::instance($this->flexbook->cmid);
+        $this->assertSame(array_keys($areas), $this->surviving_authored_areas($areas));
+
+        provider::delete_data_for_user(new approved_contextlist($author, 'mod_flexbook', [$context->id]));
+        $this->assertSame(array_keys($areas), $this->surviving_authored_areas($areas));
+
+        provider::delete_data_for_users(new \core_privacy\local\request\approved_userlist(
+            $context,
+            'mod_flexbook',
+            [$author->id]
+        ));
+        $this->assertSame(array_keys($areas), $this->surviving_authored_areas($areas));
+
+        provider::delete_data_for_all_users_in_context($context);
+        $this->assertSame(0, $this->attachment_count($mine->id), 'control: the context was cleared');
+        $this->assertSame(array_keys($areas), $this->surviving_authored_areas($areas));
+    }
+
+    /**
      * The plugin counts as compliant: it implements the metadata provider and a data provider.
      *
      * Core's own compliance test sweeps every component but is not in the plugin's testsuite, which
