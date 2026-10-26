@@ -72,6 +72,15 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **The player scrolls into view when the activity opens in the normal layout** (version `2026102600`),
+  as mod_interactivevideo's does: the page moves past the navbar, the activity header and the secondary
+  navigation to the book, smoothly unless the reader prefers reduced motion. The whole player comes into
+  view when it fits, its top when it does not. Distraction-free mode, the iframe, the embed and the app
+  are unchanged, and so is a user with editing on, who stays next to the secondary navigation. The
+  browser keeps the last word: an address with a fragment, or a scroll position restored on a reload or
+  a back navigation, is left alone. A deep link to an interaction (`aid`) scrolls like any other open.
+  `util::scroll_player_into_view()` decides; `tests/player_scroll_test.php` pins it and its wiring.
+
 - **The report pages on the server above the learner limit** (version `2026102100`). Above
   mod_interactivevideo's `reportmaxlearners` (10,000 by default, 0 for no limit) the report table no
   longer shows a message: it loads one page at a time from the new `mod_flexbook_get_report_page`, with
