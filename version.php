@@ -25,26 +25,26 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'mod_flexbook';
-$plugin->release      = '1.5++++++';
-$plugin->version      = 2026102600;
+$plugin->release      = '1.6+';
+$plugin->version      = 2026102601;
 $plugin->requires = 2024100700;
 $plugin->supported = [405, 503];
 $plugin->maturity = MATURITY_STABLE;
 $plugin->dependencies = [
-    // The floor is the release whose report classes take a module descriptor (report_module, and the
-    // respond()/parameters()/require_window() halves of its two report services) and whose tab-bound export
-    // reads its chunk service from the page: this module's server-side report is built on them.
-    // Before that, it was the release that ships the server-graded item contract this one calls: the projection
-    // helpers (project_items_for_viewer(), project_item_for_viewer(), get_items_for_viewer()),
-    // get_contenttype_handler() and is_server_graded_type(), and the content type's learner_item() and
-    // $servergraded. Before that, it was the release that ships the security fixes: resolve_report_group(),
-    // which \mod_flexbook\util inherits, ivplugin_contentbank\main::can_use_content() and
-    // content_in_course_scope(), and the sanitiseReportHtml() export of the report_view AMD module.
-    // Before that, it was the release that ships the outcome rating (outcome_mapping, outcome_source_base and
-    // the rate_outcomes task), recording_store, report_helper::mark_graded(), the report_outcomes AMD
-    // module and the player/outcomelist template, all of which 1.5 calls. It also covers the earlier
-    // reasons for raising it: read_from_primary() and pin_tables_to_primary(), which custom_completion
-    // inherits through \mod_flexbook\util, and contenttype_activation::is_paid(), which
-    // resolve_activation_fields() calls.
-    'mod_interactivevideo' => 2026102100,
+    // The floor is the fork's merge of Interactive Video 2.3, whose stylesheet carries the rules 1.6's chapter panel
+    // and player layout rely on (the chapter title's width, the embedded wrapper's radius, the dark controller
+    // buttons). Before that, it was the release whose report classes take a module descriptor (report_module, and the
+    // respond()/parameters()/require_window() halves of its two report services) and whose tab-bound export reads its
+    // chunk service from the page: this module's server-side report is built on them. Before that, it was the release
+    // that ships the server-graded item contract this one calls: the projection helpers (project_items_for_viewer(),
+    // project_item_for_viewer(), get_items_for_viewer()), get_contenttype_handler() and is_server_graded_type(), and
+    // the content type's learner_item() and $servergraded. Before that, it was the release that ships the security
+    // fixes: resolve_report_group(), which \mod_flexbook\util inherits, ivplugin_contentbank\main::can_use_content()
+    // and content_in_course_scope(), and the sanitiseReportHtml() export of the report_view AMD module. Before that,
+    // it was the release that ships the outcome rating (outcome_mapping, outcome_source_base and the rate_outcomes
+    // task), recording_store, report_helper::mark_graded(), the report_outcomes AMD module and the player/outcomelist
+    // template, all of which 1.5 calls. It also covers the earlier reasons for raising it: read_from_primary() and
+    // pin_tables_to_primary(), which custom_completion inherits through \mod_flexbook\util, and
+    // contenttype_activation::is_paid(), which resolve_activation_fields() calls.
+    'mod_interactivevideo' => 2026102601,
 ];

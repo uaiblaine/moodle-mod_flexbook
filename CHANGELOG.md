@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Upstream 1.6 merged (version `2026102601`, release `1.6+`)
+
+- **Upstream's 1.6 interface work is in**: the floating chapter panel, the full-width player card, colours
+  read from the theme for Bootstrap 5's dark mode, the start screen's top shade, and the player shell
+  hidden until it is revealed. `limitedwidth` now defaults to off, as upstream decided.
+- **A returning learner skips a start screen that has nothing on it but the play button.** The book
+  opens through the start routine itself, as the `aid` resume already does here, never through a
+  synthetic click on the button: a scripted click carries no user activation.
+- **Shadows survive on Moodle 5.x.** Upstream wrote two shadows as `var(--bs-box-shadow-sm, <colour>)`,
+  but Bootstrap 5 defines that token as a whole shadow, so on 5.x the declaration was invalid and the
+  item close badge and the embed fullscreen toggle lost their shadow. They name the colour directly.
+- Requires the Interactive Video fork at `2026102601` (its merge of 2.3), whose stylesheet carries the
+  rules 1.6 relies on.
+
 ### Security
 
 - **The report sends a learner's email address only to a viewer who may read it.** The client-side
@@ -391,6 +405,12 @@ and `a1765b4` (formatting). Upstream files the notes under 1.4.0, kept as releas
 
 - The `(string)` cast before decoding `details` in `delete_completion_data()` (`f1109fd`) has been
   here since 1.2.2.
+
+## [1.6.0] - 2026-10-26
+
+Requires **Interactive Video 2.2.0** or later.
+### Changed
+- UI improvements, especially for BS5 dark mode.
 
 ## [1.4.0] - 2026-09-22
 

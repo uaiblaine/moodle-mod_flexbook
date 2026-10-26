@@ -488,6 +488,28 @@ future sync needs:
   checkout and the runner reports it as a change); mutations were run by patching and re-running `mdl ci --only phpunit`.
 - `local_ivpeerwork` is not checked out locally, so its calls here are checked only against the sibling's usage.
 
+## The 1.6 sync (2026-10-26)
+
+Merged upstream `453b03f` (their 1.6: interface work for Bootstrap 5's dark mode, the floating chapter panel,
+the full-width card, `limitedwidth` off by default, an empty start screen skipped for a returning learner).
+Version `2026102601`, release `1.6+`; the `mod_interactivevideo` floor is `2026102601`, the fork's merge of
+IV 2.3, whose stylesheet carries rules 1.6 relies on. Nothing in `db/`. Facts a future sync needs:
+
+- Upstream still resumes with `$('#play').trigger('click')`; here the page calls `startOrResume(false)`, and
+  `tests/mobile_start_contract_test.php` fails on the synthetic click. Upstream's new empty-start-screen case
+  joined the `aid` case in `shouldOpenOnLoad()`, which also keeps `init`'s eslint complexity under 20 (the
+  merged shape measured 22, and this repo's grunt cap is 0).
+- Upstream's colour fallbacks name tokens Bootstrap does not define (`--bs-body-bg-subtle`,
+  `--bs-danger-hover`, `--bs-body-secondary-color`): harmless, the fallback always applies. One is not
+  harmless: `--bs-box-shadow-sm` is a whole shadow in Bootstrap 5, so `0 2px 5px var(--bs-box-shadow-sm, x)`
+  is invalid on 5.x and the shadow disappears. The fork names the colour; check new `box-shadow` lines on
+  every sync.
+- `styles.css` conflicts are the fork's `:where(.path-mod-flexbook *)` scoping against upstream's new values:
+  keep our selector lines and take their declarations.
+- The readiness test splits a selector list on every comma, `:not(a, b)` included, so upstream's
+  `:not(.kidtheme, .default-mode)` read as unscoped fragments; it is spelled `:not(.kidtheme):where(:not(.default-mode))`,
+  the same specificity. The splitter is the fleet template's (`moodle-dev/templates/tests/`).
+
 ## Known gaps
 
 Recorded so nobody rediscovers them; none are fixed yet.
