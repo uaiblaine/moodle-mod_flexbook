@@ -111,6 +111,29 @@ const bringPlayerIntoView = (enabled) => {
     });
 };
 
+/**
+ * Whether the player opens by itself once the page has loaded.
+ *
+ * It does for an 'aid' in the URL naming an item of this book (or the end screen), and for a start
+ * screen with nothing on it but the play button. An 'aid' naming nothing is dropped from the URL with
+ * a notice, and the start screen then decides.
+ *
+ * @returns {Promise<boolean>}
+ */
+const shouldOpenOnLoad = async() => {
+    const url = new URL(window.location);
+    const aid = url.searchParams.get('aid');
+    if (aid) {
+        if (annotations.find(x => x.id == aid) || aid == 'endscreen') {
+            return true;
+        }
+        url.searchParams.delete('aid');
+        window.history.replaceState({}, '', url);
+        addToast(await getString('annotationnotfound', 'mod_flexbook'), {type: 'warning', emoji: '🔍'});
+    }
+    return $startscreen.is('[data-empty]');
+};
+
 const init = async config => {
     // Move toast-wrapper to the #wrapper element so it can be displayed on top of the video in fullscreen mode.
     let $toast = $('.toast-wrapper').detach();
@@ -1551,23 +1574,12 @@ const init = async config => {
 
     bringPlayerIntoView(config.scrollintoview);
 
-    // Automatically resume if 'aid' is in the URL.
-    const url = new URL(window.location);
-    const aid = url.searchParams.get('aid');
-    if (aid) {
-        if (annotations.find(x => x.id == aid) || aid == 'endscreen') {
-            /* Call the function rather than firing a synthetic click on the button: a
-               jQuery-triggered click carries no user activation, so it reached the handler with
-               every gesture-only API guaranteed to fail, and it depended on the button being
-               bound and enabled at exactly the right moment. */
-            await startOrResume(false);
-        } else {
-            // Invalid aid, notify user and clean up URL.
-            url.searchParams.delete('aid');
-            window.history.replaceState({}, '', url);
-
-            addToast(await getString('annotationnotfound', 'mod_flexbook'), {type: 'warning', emoji: '🔍'});
-        }
+    if (await shouldOpenOnLoad()) {
+        /* Call the function rather than firing a synthetic click on the button: a
+           jQuery-triggered click carries no user activation, so it reached the handler with
+           every gesture-only API guaranteed to fail, and it depended on the button being
+           bound and enabled at exactly the right moment. */
+        await startOrResume(false);
     }
 };
 

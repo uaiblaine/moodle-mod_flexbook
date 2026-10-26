@@ -108,13 +108,13 @@
 /* Redesigned Editor Layout */
 .page-interactions #flexbook-container:where(.path-mod-flexbook *) {
     height: calc(100vh - 80px);
-    background-color: #fff;
     max-width: 100%;
     overflow: hidden;
     margin: 0 !important;
     padding: 0 !important;
     display: flex;
     flex-direction: column;
+    border-top: 1px solid var(--bs-border-color, #dee2e6);
 }
 
 /* Ensure Moodle region fills height */
@@ -657,7 +657,7 @@
     width: auto;
     height: auto !important;
     min-height: 0 !important;
-    padding: 0.5rem !important;
+    padding: 0.5rem 0.75rem !important;
     background: transparent !important;
     border: 0;
     z-index: 1001;
@@ -667,7 +667,6 @@
     bottom: 0;
     top: unset;
 }
-
 /* IV platform styles reserve a 50px title band — reclaim it when header is hidden. */
 .path-mod-interactivevideo.path-mod-flexbook #message.header-hidden #content {
     height: 100% !important;
@@ -769,6 +768,23 @@
     width: 35px !important;
 }
 
+/* Start screen: shade only the top fifth, behind the title, instead of IV's diagonal wash. */
+.path-mod-flexbook #start-screen #video-info {
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.75), transparent 20%);
+}
+
+/* Below md the title sits at the bottom (IV), so the shade follows it there. */
+@media (max-width: 767.98px) {
+    .path-mod-flexbook #start-screen #video-info {
+        background: linear-gradient(to top, rgba(0, 0, 0, 0.75), transparent 20%);
+    }
+}
+
+/* Keep the player shell hidden until the player is revealed, so it doesn't flash at the top. */
+.path-mod-flexbook #wrapper:has(> #video-wrapper.fb.d-none) {
+    visibility: hidden;
+}
+
 /* Below Bootstrap sm (576px) — matches d-sm-* in templates. */
 @media (max-width: 575.98px) {
     .path-mod-flexbook #message #title .btns {
@@ -808,6 +824,7 @@
     }
 
     .path-mod-flexbook #message #title.hide-header .btns > .fb-title-action,
+    .path-mod-flexbook #message #title.hide-header .btns > .fb-header-actions > .fb-title-action,
     .path-mod-flexbook #message #title.hide-header .btns > #completiontoggle,
     .path-mod-flexbook #message #title.hide-header .btns > i.info {
         height: 26px !important;
@@ -817,6 +834,7 @@
     }
 
     .path-mod-flexbook #message #title.hide-header .btns > .fb-title-action i,
+    .path-mod-flexbook #message #title.hide-header .btns > .fb-header-actions > .fb-title-action i,
     .path-mod-flexbook #message #title.hide-header .btns > #completiontoggle i,
     .path-mod-flexbook #message #title.hide-header .btns > i.info::before {
         font-size: 13px !important;
@@ -1082,7 +1100,7 @@
     z-index: 1;
 }
 
-.path-mod-flexbook.kidtheme #chapter-container-left.fb .chapter-panel-heading .h4 {
+.path-mod-flexbook.kidtheme #chapter-container-left.fb .chapter-panel-heading .h5 {
     position: relative;
     z-index: 1;
     font-size: 2rem;
@@ -2125,17 +2143,17 @@
     justify-content: space-between;
     padding: 0.5rem 1rem;
     min-height: 50px;
-    background-color: #f8f9fa !important;
-    color: #212529 !important;
+    background-color: var(--bs-body-bg, #fff) !important;
+    color: var(--bs-body-color, #212529) !important;
     border-bottom: 1px solid rgba(0, 0, 0, 0.125) !important;
 }
 
 .path-mod-flexbook .fb-instructions-header .modal-title {
-    color: #212529 !important;
+    color: var(--bs-body-color, #212529) !important;
 }
 
 .path-mod-flexbook .fb-instructions-header .fb-title-action i {
-    color: #212529 !important;
+    color: var(--bs-body-color, #212529) !important;
 }
 
 .path-mod-flexbook .fb-instructions-body,
@@ -2149,8 +2167,8 @@
     padding: 1rem;
     font-size: 0.95rem;
     line-height: 1.5;
-    background: #fff !important;
-    color: #212529 !important;
+    background: var(--bs-body-bg, #fff) !important;
+    color: var(--bs-body-color, #212529) !important;
 }
 
 .path-mod-flexbook .fb-instructions-body > :last-child {
@@ -2210,16 +2228,16 @@
 /* Header actions menu — always light, isolated from dark #title chrome. */
 .path-mod-flexbook #video-wrapper.fb #message #title .fb-header-actions .fb-header-actions-menu,
 .path-mod-flexbook #annotation-modal #message #title .fb-header-actions .fb-header-actions-menu {
-    --bs-dropdown-link-color: #212529;
-    --bs-dropdown-link-hover-color: #212529;
-    --bs-dropdown-link-hover-bg: #f1f3f5;
+    --bs-dropdown-link-color: var(--bs-body-color, #212529);
+    --bs-dropdown-link-hover-color: var(--bs-body-color, #212529);
+    --bs-dropdown-link-hover-bg: var(--bs-gray-200, #f1f3f5);
     min-width: 11.5rem;
     z-index: 1070;
     padding: 0.375rem;
     border: 1px solid rgba(0, 0, 0, 0.08);
     border-radius: 12px;
-    background: #fff !important;
-    color: #212529 !important;
+    background: var(--bs-body-bg, #fff) !important;
+    color: var(--bs-body-color, #212529) !important;
     box-shadow:
         0 4px 6px rgba(0, 0, 0, 0.04),
         0 12px 28px rgba(0, 0, 0, 0.14);
@@ -2250,7 +2268,7 @@
     background: transparent !important;
     font-weight: 500;
     line-height: 1.25;
-    color: #212529 !important;
+    color: var(--bs-body-color, #212529) !important;
     text-align: start;
     text-decoration: none;
     transition: background-color 0.15s ease;
@@ -2260,8 +2278,8 @@
 .path-mod-flexbook #video-wrapper.fb #message #title .fb-header-actions-menu .fb-header-action-item:focus,
 .path-mod-flexbook #annotation-modal #message #title .fb-header-actions-menu .fb-header-action-item:hover,
 .path-mod-flexbook #annotation-modal #message #title .fb-header-actions-menu .fb-header-action-item:focus {
-    background-color: #f1f3f5 !important;
-    color: #212529 !important;
+    background-color: var(--bs-gray-200, #f1f3f5) !important;
+    color: var(--bs-body-color, #212529) !important;
 }
 
 .path-mod-flexbook #video-wrapper.fb #message #title .fb-header-actions-menu .fb-header-action-item i,
@@ -2272,7 +2290,7 @@
     width: 1.125rem;
     font-size: 1rem;
     text-align: center;
-    color: #495057 !important;
+    color: var(--bs-body-secondary-color, #495057) !important;
 }
 
 .path-mod-flexbook #video-wrapper.fb #message #title .fb-header-actions-menu .fb-header-action-item--danger,
@@ -2286,7 +2304,7 @@
 .path-mod-flexbook #video-wrapper.fb #message #title .fb-header-actions-menu .fb-header-action-item--danger:focus,
 .path-mod-flexbook #annotation-modal #message #title .fb-header-actions-menu .fb-header-action-item--danger:hover,
 .path-mod-flexbook #annotation-modal #message #title .fb-header-actions-menu .fb-header-action-item--danger:focus {
-    background-color: rgba(220, 53, 69, 0.08) !important;
+    background-color: var(--bs-danger-bg-subtle, rgba(220, 53, 69, 0.08)) !important;
     color: var(--bs-danger, #dc3545) !important;
 }
 
@@ -2294,12 +2312,12 @@
 .path-mod-flexbook #annotation-modal #message #title .fb-header-actions-menu .fb-header-action-divider {
     height: 0;
     margin: 0.375rem 0;
-    border-top: 1px solid rgba(0, 0, 0, 0.08);
+    border-top: 1px solid var(--bs-border-color-translucent, rgba(0, 0, 0, 0.08));
 }
 
 .path-mod-flexbook #message #title .fb-header-actions-toggle[aria-expanded="true"] {
     border-radius: 8px;
-    background-color: rgba(255, 255, 255, 0.12);
+    background-color: var(--bs-body-bg-subtle, rgba(255, 255, 255, 0.12));
 }
 
 /* Block interaction content clicks while the header actions menu is open. */
@@ -2341,8 +2359,8 @@
     right: -10px;
     width: 20px;
     height: 20px;
-    background: #ff4d4f;
-    color: white;
+    background: var(--bs-danger, #ff4d4f);
+    color: var(--bs-white, #fff);
     border-radius: 50%;
     display: flex;
     align-items: center;
@@ -2375,8 +2393,8 @@
     right: -10px;
     width: 24px;
     height: 24px;
-    background: #ff4b4b;
-    color: white;
+    background: var(--bs-danger, #ff4b4b);
+    color: var(--bs-white, #fff);
     border: none;
     border-radius: 50%;
     display: flex;
@@ -2384,18 +2402,18 @@
     justify-content: center;
     font-size: 12px;
     cursor: pointer;
-    box-shadow: 0 2px 0 #d33;
+    box-shadow: 0 2px 0 var(--bs-danger, #d33);
     transition: all 0.2s ease;
     z-index: 10;
 }
 
 #fb-mascot-bubble .bubble-close:hover:where(.path-mod-flexbook *) {
-    background: #ff2b2b;
+    background: var(--bs-danger-hover, #ff2b2b);
     transform: scale(1.1);
 }
 
 .bg-dark #clicktopreview:where(.path-mod-flexbook *) {
-    color: #fff;
+    color: var(--bs-white, #fff);
 }
 
 #clicktopreview:where(.path-mod-flexbook *) {
@@ -2410,7 +2428,7 @@
 }
 
 .path-mod-flexbook.darkmode.embed-mode #interactivevideo-container {
-    background: #000;
+    background: var(--bs-black, #000);
     height: calc(var(--ivdvh) - 55px);
     align-items: center;
     display: flex;
@@ -2429,7 +2447,7 @@
 }
 
 .path-mod-flexbook.darkmode #video-wrapper.fb #message #title:not(.hide-header) .btn-secondary i {
-    color: #000;
+    color: var(--bs-black, #000);
 }
 
 @media (min-width: 1199.98px) {
@@ -2506,7 +2524,7 @@ body.fb-embed-interaction:where(.path-mod-flexbook) {
     padding: 0 !important;
     height: 100% !important;
     overflow: hidden;
-    background: #fff;
+    background: var(--bs-body-bg, #fff);
 }
 
 .fb-embed-interaction #message.hasiframe .preview-iframe iframe:where(.path-mod-flexbook *),
@@ -2535,8 +2553,8 @@ body.fb-embed-interaction:where(.path-mod-flexbook) {
     align-items: center;
     justify-content: center;
     border-radius: 0.25rem;
-    background: rgba(255, 255, 255, 0.65);
-    color: #212529;
+    background: var(--bs-body-bg-subtle, rgba(255, 255, 255, 0.65));
+    color: var(--bs-body-color, #212529);
     font-size: 0.8125rem;
     line-height: 1;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
@@ -2544,25 +2562,25 @@ body.fb-embed-interaction:where(.path-mod-flexbook) {
 
 .fb-embed-interaction .fb-embed-fullscreen-toggle:hover:where(.path-mod-flexbook *),
 .fb-embed-interaction .fb-embed-fullscreen-toggle:focus:where(.path-mod-flexbook *) {
-    background: rgba(255, 255, 255, 0.85);
-    color: #212529;
+    background: var(--bs-body-bg-subtle, rgba(255, 255, 255, 0.85));
+    color: var(--bs-body-color, #212529);
 }
 
 .darkmode.fb-embed-interaction .fb-embed-fullscreen-toggle:where(.path-mod-flexbook *) {
-    background: rgba(33, 37, 41, 0.55);
+    background: var(--bs-body-bg-subtle, rgba(33, 37, 41, 0.55));
     color: #fff;
 }
 
 .darkmode.fb-embed-interaction .fb-embed-fullscreen-toggle:hover:where(.path-mod-flexbook *),
 .darkmode.fb-embed-interaction .fb-embed-fullscreen-toggle:focus:where(.path-mod-flexbook *) {
-    background: rgba(33, 37, 41, 0.75);
+    background: var(--bs-body-bg-subtle, rgba(33, 37, 41, 0.75));
     color: #fff;
 }
 
 /* Override player fullscreen letterboxing — embed uses a plain white canvas. */
 .fb-embed-interaction #wrapper:fullscreen:where(.path-mod-flexbook *),
 .fb-embed-interaction #wrapper.fullscreen:where(.path-mod-flexbook *) {
-    background: #fff;
+    background: var(--bs-body-bg, #fff);
 }
 
 .darkmode.fb-embed-interaction #wrapper:fullscreen:where(.path-mod-flexbook *),
@@ -2576,7 +2594,7 @@ body.fb-embed-interaction:where(.path-mod-flexbook) {
 }
 
 .path-mod-flexbook #video-wrapper.fb > #background-loading {
-    background: #fff !important;
+    background: var(--bs-body-bg, #fff) !important;
 }
 
 .path-mod-flexbook.embed #video-wrapper.fb #message #title .fb-header-actions-menu .fb-header-action-item[data-action="edit"] {
@@ -2595,4 +2613,90 @@ body.fb-embed-interaction:where(.path-mod-flexbook) {
 
 .iv-type-inactive .type-icon:where(.path-mod-flexbook *) {
     color: var(--bs-warning, var(--warning, #f0ad4e));
+}
+
+/* Upstream wrote these as :not(.kidtheme, .default-mode[, .embed-mode]). The readiness test splits a
+   selector list on every comma, so the list is spelled without one; :where() keeps the specificity of
+   the single :not() it replaces. */
+@media (min-width: 768px) {
+    .path-mod-interactivevideo.path-mod-flexbook:not(.kidtheme):where(:not(.default-mode)):where(:not(.embed-mode))
+    [data-region="chapterwrapper"] {
+        background: var(--bs-white, #fff);
+        top: 0.75rem;
+        z-index: 100;
+        overflow: hidden;
+        width: calc(100% - 15px);
+        left: 0.75rem;
+        border-radius: 1rem;
+        max-width: calc(400px - 0.75rem);
+        max-height: calc(100% - 1.5rem);
+    }
+}
+
+.path-mod-interactivevideo.path-mod-flexbook:not(.kidtheme):where(:not(.default-mode))
+[data-region="chapterwrapper"] .chapter-panel-heading {
+    flex-shrink: 0;
+}
+
+.path-mod-interactivevideo.path-mod-flexbook:not(.kidtheme):where(:not(.default-mode)) [data-region="chapterlists"] {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+#page-mod-flexbook-view.fb-full-width:not(.embed-mode) #wrapper {
+    border-radius: 1rem;
+    background: var(--bs-white, #fff);
+}
+
+@media (max-width: 767.98px) {
+    #page-mod-flexbook-view.fb-full-width.distraction-free:not(.embed-mode) #wrapper,
+    #page-mod-flexbook-view.fb-full-width.distraction-free:not(.embed-mode) #video-wrapper.fb {
+        border-radius: 0;
+    }
+
+    #page-mod-flexbook-view.fb-full-width.distraction-free:not(.embed-mode) #video-wrapper.fb {
+        height: calc(var(--ivdvh) - 125px);
+    }
+}
+
+#page-mod-flexbook-view.fb-full-width.default-mode #wrapper {
+    border: 1px solid var(--bs-border-color, #dee2e6);
+}
+
+#page-mod-flexbook-view.fb-full-width #video-wrapper.fb {
+    border-radius: 1rem 1rem 0 0;
+}
+
+.path-mod-interactivevideo.fb-full-width:not(.embed-mode) #wrapper:not(.fullscreen) #controller.fb:where(.path-mod-flexbook *) {
+    margin: 0 !important;
+    max-width: 100% !important;
+    position: relative !important;
+    width: 100% !important;
+}
+
+.path-mod-flexbook:not(.darkmode).fb-full-width #wrapper:not(.fullscreen) #controller.fb .btn-dark {
+    background-color: transparent;
+}
+
+#page-mod-flexbook-view.fb-full-width.embed-mode:not(.darkmode) #controller.fb {
+    background: var(--bs-white, #fff);
+}
+
+/* :not(.embed-mode) matches the light rule's specificity, so dark mode wins outside embeds too.
+   A literal colour: dark themes swap --bs-black and --bs-white. */
+#page-mod-flexbook-view.fb-full-width.darkmode #wrapper,
+#page-mod-flexbook-view.fb-full-width.darkmode:not(.embed-mode) #wrapper {
+    background: #1d2125;
+}
+
+.path-mod-flexbook #completiontoggle {
+    background-color: transparent;
+    font-weight: 500;
+    margin: 0 !important;
+}
+
+.path-mod-flexbook.darkmode #completiontoggle,
+[data-bs-theme="dark"] .path-mod-flexbook #completiontoggle {
+    color: #fff;
 }
