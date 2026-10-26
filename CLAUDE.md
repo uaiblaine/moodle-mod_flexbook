@@ -506,9 +506,9 @@ IV 2.3, whose stylesheet carries rules 1.6 relies on. Nothing in `db/`. Facts a 
   every sync.
 - `styles.css` conflicts are the fork's `:where(.path-mod-flexbook *)` scoping against upstream's new values:
   keep our selector lines and take their declarations.
-- The readiness test splits a selector list on every comma, `:not(a, b)` included, so upstream's
-  `:not(.kidtheme, .default-mode)` read as unscoped fragments; it is spelled `:not(.kidtheme):where(:not(.default-mode))`,
-  the same specificity. The splitter is the fleet template's (`moodle-dev/templates/tests/`).
+- The readiness test splits a selector list at top-level commas only, so upstream's
+  `:not(.kidtheme, .default-mode)` reads as one scoped selector: keep upstream's spelling. The splitter is the
+  fleet template's (`moodle-dev/templates/tests/`).
 
 ## Known gaps
 
