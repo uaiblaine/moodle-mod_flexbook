@@ -331,6 +331,26 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Whether the player scrolls itself into view when the activity page opens.
+     *
+     * Only in the normal layout, where the theme's navbar, the activity header and the secondary
+     * navigation sit above the player; distraction-free mode, the iframe, the embed and the app give
+     * the player the whole viewport already. A user with editing on stays at the top of the page, next
+     * to the secondary navigation that leads to the settings, the interactions and the report. view.js
+     * leaves the page alone when the address has a fragment or the browser already restored a scroll
+     * position, so this decides only that the page may move, never that it must.
+     *
+     * @param array $displayoptions The activity's display options, after the address overrides them.
+     * @param bool $framed Whether the page renders in an iframe, an embed or the mobile app.
+     * @param bool $editing Whether the user has editing on.
+     * @return bool
+     */
+    public static function scroll_player_into_view(array $displayoptions, bool $framed, bool $editing): bool {
+        // Unset means distraction-free, as view.php defaults it.
+        return empty($displayoptions['distractionfreemode'] ?? 1) && !$framed && !$editing;
+    }
+
+    /**
      * Drop the cached interaction list of one activity.
      *
      * Every server-side write to flexbook_items has to call this. The key is the course module id,

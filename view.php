@@ -162,7 +162,8 @@ if ($preview) {
     $PAGE->add_body_class('preview-mode');
 }
 
-if (optional_param('mobileapp', 0, PARAM_INT)) {
+$mobileapp = optional_param('mobileapp', 0, PARAM_INT);
+if ($mobileapp) {
     $PAGE->set_pagelayout('embedded');
     $PAGE->add_body_class('mobiletheme mobileapp');
 }
@@ -511,6 +512,11 @@ $PAGE->requires->js_call_amd('mod_flexbook/view', 'init', [[
     'isGuest' => isguestuser(),
     'firstname' => $USER->firstname,
     'new' => $new,
+    'scrollintoview' => mod_flexbook\util::scroll_player_into_view(
+        $moduleinstance->displayoptions,
+        (bool) ($iframe || $embed || $mobileapp),
+        $PAGE->user_is_editing()
+    ),
 ]]);
 
 echo $OUTPUT->footer();

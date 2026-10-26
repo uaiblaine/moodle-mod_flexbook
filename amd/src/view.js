@@ -75,6 +75,42 @@ const isRtl = () => {
     return window.getComputedStyle(document.documentElement).direction === 'rtl';
 };
 
+/**
+ * Scroll the player into the viewport once, as mod_interactivevideo does when its player is ready.
+ *
+ * The server decides whether the layout wants it ({@see \mod_flexbook\util::scroll_player_into_view()});
+ * the browser keeps the last word, so a fragment in the address or a scroll position it restored on a
+ * reload or a back navigation is left alone. The page does not always scroll the window: core's drawers
+ * layout scrolls #page and Boost Union scrolls #page-wrapper, so the check and the navbar offset are
+ * taken against whichever ancestor actually scrolls. 'nearest' brings in the whole player when it fits
+ * and its top when it does not; the scroll margin keeps that top clear of the theme's fixed navbar.
+ *
+ * @param {boolean} enabled The server's decision, passed to init() as scrollintoview.
+ */
+const bringPlayerIntoView = (enabled) => {
+    const wrapper = $wrapper.get(0);
+    if (!enabled || !wrapper || window.location.hash) {
+        return;
+    }
+    let scroller = wrapper.parentElement;
+    while (scroller && scroller !== document.body
+        && !(/auto|scroll/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)) {
+        scroller = scroller.parentElement;
+    }
+    const inDocument = !scroller || scroller === document.body;
+    if (inDocument ? window.scrollY > 0 : scroller.scrollTop > 0) {
+        return;
+    }
+    const navbar = document.querySelector('.navbar.fixed-top');
+    const scrollerTop = inDocument ? 0 : scroller.getBoundingClientRect().top;
+    const offset = navbar ? Math.max(0, navbar.getBoundingClientRect().bottom - scrollerTop) : 0;
+    wrapper.style.scrollMarginTop = offset + 'px';
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.requestAnimationFrame(() => {
+        wrapper.scrollIntoView({behavior: reducedMotion ? 'auto' : 'smooth', block: 'nearest'});
+    });
+};
+
 const init = async config => {
     // Move toast-wrapper to the #wrapper element so it can be displayed on top of the video in fullscreen mode.
     let $toast = $('.toast-wrapper').detach();
@@ -1512,6 +1548,8 @@ const init = async config => {
     // Every handler is bound now, so the start button can be trusted to do something.
     $playbutton.prop('disabled', false);
     $playbutton.get(0)?.focus({preventScroll: true});
+
+    bringPlayerIntoView(config.scrollintoview);
 
     // Automatically resume if 'aid' is in the URL.
     const url = new URL(window.location);
