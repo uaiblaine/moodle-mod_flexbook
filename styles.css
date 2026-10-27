@@ -2615,12 +2615,8 @@ body.fb-embed-interaction:where(.path-mod-flexbook) {
     color: var(--bs-warning, var(--warning, #f0ad4e));
 }
 
-/* Upstream wrote these as :not(.kidtheme, .default-mode[, .embed-mode]). The readiness test splits a
-   selector list on every comma, so the list is spelled without one; :where() keeps the specificity of
-   the single :not() it replaces. */
 @media (min-width: 768px) {
-    .path-mod-interactivevideo.path-mod-flexbook:not(.kidtheme):where(:not(.default-mode)):where(:not(.embed-mode))
-    [data-region="chapterwrapper"] {
+    .path-mod-interactivevideo.path-mod-flexbook:not(.kidtheme, .default-mode, .embed-mode) [data-region="chapterwrapper"] {
         background: var(--bs-white, #fff);
         top: 0.75rem;
         z-index: 100;
@@ -2633,12 +2629,11 @@ body.fb-embed-interaction:where(.path-mod-flexbook) {
     }
 }
 
-.path-mod-interactivevideo.path-mod-flexbook:not(.kidtheme):where(:not(.default-mode))
-[data-region="chapterwrapper"] .chapter-panel-heading {
+.path-mod-interactivevideo.path-mod-flexbook:not(.kidtheme, .default-mode) [data-region="chapterwrapper"] .chapter-panel-heading {
     flex-shrink: 0;
 }
 
-.path-mod-interactivevideo.path-mod-flexbook:not(.kidtheme):where(:not(.default-mode)) [data-region="chapterlists"] {
+.path-mod-interactivevideo.path-mod-flexbook:not(.kidtheme, .default-mode) [data-region="chapterlists"] {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
