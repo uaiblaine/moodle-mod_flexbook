@@ -141,6 +141,13 @@ final class startscreenonly_test extends \advanced_testcase {
         $this->setUser($student);
         $this->assertArrayHasKey('html', get_cover::execute($cm->id));
 
+        // Guest access on, so the course lets the guest in and the guest check is what refuses.
+        $guestplugin = enrol_get_plugin('guest');
+        foreach (enrol_get_instances($course->id, false) as $enrolinstance) {
+            if ($enrolinstance->enrol === 'guest') {
+                $guestplugin->update_status($enrolinstance, ENROL_INSTANCE_ENABLED);
+            }
+        }
         $this->setGuestUser();
         $this->expectException(\moodle_exception::class);
         $this->expectExceptionMessage(get_string('guestsarenotallowed', 'error'));
