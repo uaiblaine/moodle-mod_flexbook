@@ -17,7 +17,7 @@
 namespace mod_flexbook;
 
 /**
- * Tests the poster image reaching three attribute sinks as the URL it is.
+ * Tests the poster image reaching its attribute sinks as the URL it is.
  *
  * The value was interpolated with a triple stash into two CSS contexts and one data attribute, the
  * same shape fixed in mod_interactivevideo, which this plugin is a fork of and is meant to stay in
@@ -46,7 +46,7 @@ final class output_escaping_test extends \advanced_testcase {
     private const ATTRIBUTE_BREAKOUT = 'https://example.com/p.png" onmouseover="alert(1)';
 
     /**
-     * The start screen escapes the poster image into both of the attributes it carries.
+     * The start screen, which is the cover since 1.6.1, escapes the poster image into its image source.
      *
      * @return void
      */
@@ -56,18 +56,9 @@ final class output_escaping_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->setAdminUser();
 
-        $css = $OUTPUT->render_from_template('mod_flexbook/canvas/startscreen', [
-            'startscreendocument' => false,
-            'posterimage' => self::CSS_BREAKOUT,
-            'title' => 'Book',
-        ]);
-        $this->assertStringNotContainsString("p.png') ", $css);
-        $this->assertStringContainsString('p.png&#039;)', $css);
-
+        $cover = ['cmid' => 1, 'title' => 'Book', 'button' => 'Start', 'hasexpect' => false, 'hasoutcomes' => false];
         $attribute = $OUTPUT->render_from_template('mod_flexbook/canvas/startscreen', [
-            'startscreendocument' => false,
-            'posterimage' => self::ATTRIBUTE_BREAKOUT,
-            'title' => 'Book',
+            'cover' => ['poster' => self::ATTRIBUTE_BREAKOUT] + $cover,
         ]);
         $this->assertStringNotContainsString('p.png" onmouseover', $attribute);
         $this->assertStringNotContainsString('onmouseover="alert(1)"', $attribute);
@@ -75,12 +66,9 @@ final class output_escaping_test extends \advanced_testcase {
         /* The control. Without it the assertions above also pass on a template that stopped
            rendering the poster at all, which is the same observation as a template that escapes it. */
         $legitimate = $OUTPUT->render_from_template('mod_flexbook/canvas/startscreen', [
-            'startscreendocument' => false,
-            'posterimage' => 'https://example.com/p.png?a=1&b=2',
-            'title' => 'Book',
+            'cover' => ['poster' => 'https://example.com/p.png?a=1&b=2'] + $cover,
         ]);
-        $this->assertStringContainsString("url('https://example.com/p.png?a=1&amp;b=2')", $legitimate);
-        $this->assertStringContainsString('data-poster="https://example.com/p.png?a=1&amp;b=2"', $legitimate);
+        $this->assertStringContainsString('src="https://example.com/p.png?a=1&amp;b=2"', $legitimate);
     }
 
     /**
@@ -131,6 +119,14 @@ final class output_escaping_test extends \advanced_testcase {
             "clean_param(\$cm->customdata['posterimage'], PARAM_URL)",
             $view,
             'view.php must normalise the poster image to a URL before the templates see it'
+        );
+
+        $cover = file_get_contents($CFG->dirroot . '/mod/flexbook/classes/local/cover.php');
+        $this->assertNotFalse($cover);
+        $this->assertStringContainsString(
+            "clean_param(\$cm->customdata['posterimage'] ?? '', PARAM_URL)",
+            $cover,
+            'The cover must normalise the poster image to a URL before its template sees it'
         );
     }
 

@@ -510,6 +510,35 @@ IV 2.3, whose stylesheet carries rules 1.6 relies on. Nothing in `db/`. Facts a 
   `:not(.kidtheme, .default-mode)` reads as one scoped selector: keep upstream's spelling. The splitter is the
   fleet template's (`moodle-dev/templates/tests/`).
 
+## The 1.6.1 sync (2026-11-10)
+
+Merged upstream `9e0b0a1` (their 1.6.1: "show start screen only", where the page shows a cover and the book opens
+in a full-viewport popup; the cover as the player's start screen in every mode; Interactive Video's generated
+sound effects; dark-mode colours). Version `2026110902`, release `1.6.1+`; the `mod_interactivevideo` floor is
+`2026111001`, the fork's merge of IV 2.4, for `mod_interactivevideo/sound` (2.4 deleted the MP3 files the old
+code loaded). Nothing in `db/`. Facts a future sync needs:
+
+- `mod_flexbook_get_cover` is `classes/external/get_cover.php`, not upstream's `actions::get_cover()`: the
+  context comes from the course module id, the posted `contextid` is optional and refused when it is not that
+  context, guests are refused, `mod/flexbook:view` is required. An upstream edit to `actions::get_cover()`
+  merges into `actions.php`, where the method no longer is: port it to `get_cover.php` by hand.
+- The popup opens `view.php?embed=1&autostart=1`. Upstream reads `autostart` into its `$('#play')` trigger;
+  here it is one more case of `shouldOpenOnLoad()`, which `startOrResume(false)` follows.
+- `canvas/startscreen.mustache` is only `{{> mod_flexbook/cover}}` now, so `id="play"` lives in `cover.mustache`
+  (non-standalone). `mobile_start_contract_test` reads the partials the start screen includes, and
+  `output_escaping_test` checks the poster in the cover's `<img src>` plus `cover.php`'s own `PARAM_URL`.
+- The cover escapes once: `get_formatted_name(['escape' => false])` into double stashes, and the outcome rows
+  from `outcome_mapping::screen_rows()` (already `format_string()`-escaped) into triple stashes. Upstream
+  double-escaped the title and the rating; IV's `player/outcomelist` still double-escapes them.
+- `cover.php` is a fifth `grade_item::fetch(` site, pinned to `itemnumber` 0; the structural scan's inventory
+  and a cover scenario in `outcome_grade_item_test` carry it. The cover lists no interactions, so the learner
+  projection is not involved; its `flexbook_completion` read decides no write, so it is not pinned to the
+  primary (a replica can show a cover one save behind).
+- Upstream's new selectors (`.fb-cover*`, `.fb-launch-*`, `.fb-startscreenonly`) got the fork's
+  `:where(.path-mod-flexbook *)`. They keep upstream's `@container` queries, `max()` in `padding-inline` and the
+  `!important` visually-hidden heading: core stylelint on 4.5, 5.2 and 5.3 passes all three.
+- `gha.yml` and the root `phpunit.xml` stay deleted; upstream edited both.
+
 ## Known gaps
 
 Recorded so nobody rediscovers them; none are fixed yet.

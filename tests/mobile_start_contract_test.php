@@ -251,13 +251,21 @@ final class mobile_start_contract_test extends \basic_testcase {
      *
      * init() focused #start, which exists in neither branch of the start screen template, so the
      * call had always been a silent no-op on an empty jQuery set and keyboard focus never reached
-     * the one control that screen exists to offer.
+     * the one control that screen exists to offer. The screen is the cover partial since 1.6.1, so
+     * the partials it includes are read with it.
      *
      * @return void
      */
     public function test_start_screen_focuses_an_element_that_exists(): void {
         $source = $this->amd_source('view.js');
         $template = (string) file_get_contents(__DIR__ . '/../templates/canvas/startscreen.mustache');
+        // The start screen draws the cover through a partial, so the controls it offers live there.
+        $partials = [];
+        preg_match_all('/\{\{>\s*mod_flexbook\/([a-z0-9_\/]+)\s*\}\}/i', $template, $partials);
+        $this->assertNotEmpty($partials[1], 'The start screen includes no partial: re-read what it renders.');
+        foreach ($partials[1] as $partial) {
+            $template .= (string) file_get_contents(__DIR__ . '/../templates/' . $partial . '.mustache');
+        }
         $matches = [];
         preg_match_all('/\$startscreen\.find\(\'#([a-z0-9_-]+)\'\)/i', $source, $matches);
         $this->assertNotEmpty($matches[1], 'Nothing is looked up inside the start screen: the test is vacuous.');

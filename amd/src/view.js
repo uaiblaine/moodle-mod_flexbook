@@ -30,9 +30,11 @@ import Templates from 'core/templates';
 import Notification from 'core/notification';
 import 'mod_interactivevideo/libraries/jquery-ui';
 import state from './state';
+import {effects} from 'mod_interactivevideo/sound';
 import {safeParse} from './utils';
 import {isGlobalInteraction, buildNavigationSequence} from './interaction-utils';
 import {init as initInstructions} from './instructions';
+import {init as initCover} from './cover';
 
 const isBS5 = $('body').hasClass('bs-5');
 const bsAffix = isBS5 ? '-bs' : '';
@@ -131,7 +133,8 @@ const shouldOpenOnLoad = async() => {
         window.history.replaceState({}, '', url);
         addToast(await getString('annotationnotfound', 'mod_flexbook'), {type: 'warning', emoji: '🔍'});
     }
-    return $startscreen.is('[data-empty]');
+    // The start-screen-only popup asks to start straight away: the learner already clicked Start on the page.
+    return url.searchParams.get('autostart') == '1' || $startscreen.is('[data-empty]');
 };
 
 const init = async config => {
@@ -266,7 +269,7 @@ const init = async config => {
     };
 
     /**
-     * Redraws the outcome lists on the start and end screens.
+     * Redraws the outcome lists on the start screen (the cover) and the end screen.
      *
      * Both screens were rendered before this attempt, so the ratings they show are stale as
      * soon as the learner completes anything.
@@ -275,23 +278,28 @@ const init = async config => {
      * @returns {void}
      */
     const refreshOutcomeLists = (response) => {
-        const $lists = $('[data-region="outcomelist"]');
-        if ($lists.length === 0) {
+        const lists = [
+            ['[data-region="outcomelist"]', 'mod_interactivevideo/player/outcomelist'],
+            ['[data-region="fbcover-outcomes"]', 'mod_flexbook/cover_outcomes'],
+        ].filter(([selector]) => $(selector).length);
+        if (lists.length === 0) {
             return;
         }
         const rows = outcomeRowsFrom(response);
         if (!rows) {
             return;
         }
-        Templates.render('mod_interactivevideo/player/outcomelist', {outcomes: rows})
-            .then((html) => {
-                $('[data-region="outcomelist"]').replaceWith(html);
-                return html;
-            })
-            .catch(() => {
-                // Leave the list as it was rendered on load.
-                return false;
-            });
+        lists.forEach(([selector, template]) => {
+            Templates.render(template, {outcomes: rows})
+                .then((html) => {
+                    $(selector).replaceWith(html);
+                    return html;
+                })
+                .catch(() => {
+                    // Leave the list as it was rendered on load.
+                    return false;
+                });
+        });
     };
 
     $(document).on('completionupdated', function(e) {
@@ -357,6 +365,10 @@ const init = async config => {
         return saveInteractionData(reachend, force);
     };
 
+    // The start-screen-only popup saves the learner's place this way before it closes.
+    // Nothing is open yet if it closes before the book starts, and saving then would lose the resume point.
+    window.flexbookSaveProgress = () => (state.currentanno ? saveInteractionData(false, true) : Promise.resolve());
+
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') {
             saveInteractionData();
@@ -372,6 +384,8 @@ const init = async config => {
     window.addEventListener('beforeunload', () => {
         saveInteractionData();
     });
+
+    initCover();
 
     const toggleFullscreen = () => {
         const elem = document.getElementById('wrapper');
@@ -771,15 +785,8 @@ const init = async config => {
     // Render the annotations on the control bar.
     renderAnnotationItems(annotations);
     state.annotations = annotations;
-    // Preload audio.
-    const pop = new Audio(M.cfg.wwwroot + '/mod/interactivevideo/sounds/pop.mp3');
-    const point = new Audio(
-        M.cfg.wwwroot + '/mod/interactivevideo/sounds/point-awarded.mp3'
-    );
-    state.audio = {
-        pop,
-        point
-    };
+    // Sound effects, for the interaction plugins too.
+    state.audio = effects();
 
     const validateAnnotationAccess = async annotation => {
         // If it's the same annotation, always allow access (used for refreshing).

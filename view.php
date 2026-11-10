@@ -103,6 +103,11 @@ if ($moduleinstance->displayoptions) {
 } else {
     $moduleinstance->displayoptions = [];
 }
+// Dark mode is a distraction-free option. Activities saved in default mode may still carry it,
+// and the start screen popup's embed (distraction-free) would otherwise turn it on.
+if (isset($moduleinstance->displayoptions['distractionfreemode']) && !$moduleinstance->displayoptions['distractionfreemode']) {
+    $moduleinstance->displayoptions['darkmode'] = 0;
+}
 
 if (!isset($moduleinstance->displayoptions['limitedwidth'])) {
     $moduleinstance->displayoptions['limitedwidth'] = 1;
@@ -170,6 +175,17 @@ if ($mobileapp) {
 
 $PAGE->add_body_class('path-mod-interactivevideo');
 
+// Start screen only: the page shows just the start screen, and Start opens the book in a popup (an embed iframe).
+// Deep links, previews, embeds and the mobile app keep the normal book.
+$startscreenonly = !empty($moduleinstance->displayoptions['startscreenonly'])
+    && empty($moduleinstance->displayoptions['distractionfreemode'])
+    && !$iframe && !$embed && !$preview && !$moment
+    && !optional_param('aid', '', PARAM_ALPHANUMEXT)
+    && !$mobileapp;
+if ($startscreenonly) {
+    $PAGE->add_body_class('fb-startscreenonly');
+}
+
 // Learner facing: an unactivated content type is dropped outright, so it cannot resolve to a
 // renderer here. It is still counted by the completion rule -- see the note in CLAUDE.md.
 $contentoptions = \mod_flexbook\util::get_usable_activitytypes();
@@ -185,8 +201,10 @@ if ($cm->completion != COMPLETION_TRACKING_NONE) {
     $cmcompletion = new completion_info($course);
 }
 
-// Log view.
-if (!$preview) {
+// Log view. The start-screen-only page logs nothing: the popup's iframe logs the view when it opens.
+if ($preview) {
+    $getcompletion = false;
+} else if (!$startscreenonly) {
     $event = \mod_flexbook\event\course_module_viewed::create([
         'objectid' => $moduleinstance->id,
         'context' => $modulecontext,
@@ -200,8 +218,6 @@ if (!$preview) {
         $cmcompletion = new completion_info($course);
         $cmcompletion->set_module_viewed($cm);
     }
-} else {
-    $getcompletion = false;
 }
 
 if ($cm->completion == COMPLETION_TRACKING_NONE) {
@@ -282,6 +298,10 @@ if ($moduleinstance->displayoptions['distractionfreemode'] == 1) {
     $PAGE->add_body_class('distraction-free');
 } else {
     $PAGE->add_body_class('default-mode');
+    if ($startscreenonly) {
+        // The cover has the title, completion and dates.
+        $PAGE->activityheader->disable();
+    }
     if ($moduleinstance->displayasstartscreen == 1 || $moduleinstance->displayoptions['showdescriptiononheader'] == 0) {
         // Don't repeat the description in the header unless it is specifically requested.
         $PAGE->activityheader->set_attrs(['description' => '']);
@@ -343,6 +363,17 @@ $PAGE->requires->js(
 );
 
 echo $OUTPUT->header();
+
+if ($startscreenonly) {
+    // Just the cover. The launch module opens the book in a popup from its button, and redraws it on close.
+    echo $OUTPUT->render_from_template(
+        'mod_flexbook/cover',
+        ['standalone' => true] + \mod_flexbook\local\cover::export($cm, (int) $USER->id)
+    );
+    $PAGE->requires->js_call_amd('mod_flexbook/launch', 'init');
+    echo $OUTPUT->footer();
+    die();
+}
 
 // Display page navigation.
 $courseindex = '';
@@ -451,12 +482,12 @@ $datafortemplate = [
 ];
 
 /* Get poster image. The value is a URL and nothing else — a pluginfile URL this plugin built in
-   flexbook_get_coursemodule_info() — but it reaches three sinks that are CSS contexts or attributes
-   (the start screen's background and data-poster, the chapter panel's background image), and
-   Mustache escaping does not close a CSS context: the HTML parser decodes the entity before the CSS
-   parser sees the value. Normalised once here so all three consumers get the same clean value, and
-   anything that is not a URL renders no poster rather than reaching an attribute. The same
-   declaration is in mod_interactivevideo's view.php, for the same reason. */
+   flexbook_get_coursemodule_info() — but it reaches the chapter panel's background image, a CSS
+   context, and Mustache escaping does not close a CSS context: the HTML parser decodes the entity
+   before the CSS parser sees the value. Normalised here so anything that is not a URL renders no
+   poster rather than reaching an attribute. The start screen is the cover since 1.6.1, and
+   \mod_flexbook\local\cover::export() normalises its copy the same way. The same declaration is in
+   mod_interactivevideo's view.php, for the same reason. */
 if (!empty($cm->customdata['posterimage'])) {
     $datafortemplate['posterimage'] = clean_param($cm->customdata['posterimage'], PARAM_URL);
 }
@@ -482,21 +513,17 @@ $outcomerows = \mod_interactivevideo\local\outcome_mapping::screen_rows(
     (int) $USER->id,
     $modulecontext
 );
-$showoutcomesonstartscreen = !empty($outcomerows)
-    && !empty($moduleinstance->displayoptions['showoutcomesonstartscreen']);
 $showoutcomesonendscreen = !empty($outcomerows)
     && !empty($moduleinstance->displayoptions['showoutcomesonendscreen']);
 $datafortemplate['outcomes'] = $outcomerows;
-$datafortemplate['showoutcomesonstartscreen'] = $showoutcomesonstartscreen;
 $datafortemplate['showoutcomesonendscreen'] = $showoutcomesonendscreen;
-$datafortemplate['startscreendocument'] = !empty($moduleinstance->displayasstartscreen) || $showoutcomesonstartscreen;
 $datafortemplate['endscreendocument'] = !empty($moduleinstance->endscreentext) || $showoutcomesonendscreen;
-// The description is shown on the start screen only when the teacher asked for it.
-$datafortemplate['showintro'] = !empty($moduleinstance->displayasstartscreen)
-    && !empty($datafortemplate['hasintro']);
-$datafortemplate['hascontent'] = $datafortemplate['showintro'] || $showoutcomesonstartscreen;
+// The start screen is the book's cover, in every mode.
+$cover = \mod_flexbook\local\cover::export($cm, (int) $USER->id);
+$datafortemplate['cover'] = $cover;
 // No description or outcomes to show: a returning learner skips straight past the start screen.
-$datafortemplate['startscreenempty'] = !$datafortemplate['hascontent'] && !$new;
+$datafortemplate['startscreenempty'] = !$new && empty($cover['intro']) && !$cover['hasoutcomes'];
+
 echo $OUTPUT->render_from_template('mod_flexbook/canvas/player', $datafortemplate);
 
 $PAGE->requires->js_call_amd('mod_flexbook/view', 'init', [[

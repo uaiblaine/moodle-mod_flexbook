@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Upstream 1.6.1 merged (version `2026110902`, release `1.6.1+`)
+
+- **Upstream's "Show start screen only" is in**: the activity page shows a cover (title, poster, progress,
+  description, outcome ratings, due date, points and completion conditions) and its button opens the book in
+  a full-window popup; closing it saves the learner's place and redraws the cover. The cover is also the
+  player's start screen in every mode. Sound effects come from Interactive Video's generated tones.
+- **The cover service is a class of its own and decides on the course module.**
+  `mod_flexbook_get_cover` lives in `classes/external/get_cover.php` (upstream put it in `actions`), resolves
+  the context from the course module id rather than the posted context id, which is still accepted and must
+  match, refuses guests, and declares `mod/flexbook:view`.
+- **The cover escapes the activity name once.** Upstream passed the already-escaped formatted name to a double
+  stash, so a name with `&` showed `&amp;`; the outcome rating, already escaped on the server, is no longer
+  escaped a second time. The poster URL is normalised with `PARAM_URL`, as the player's already is.
+- **Every cover selector names `path-mod-flexbook`** (inside `:where()`, so no specificity changed), like the
+  rest of the stylesheet.
+- The popup still starts the book through the start routine, never a synthetic click, so it keeps the
+  mobile start contract; `autostart=1` joined the cases `shouldOpenOnLoad()` answers.
+- Requires the Interactive Video fork at `2026111001` (its merge of 2.4), which ships the `sound` module.
+
 ### Upstream 1.6 merged (version `2026102601`, release `1.6+`)
 
 - **Upstream's 1.6 interface work is in**: the floating chapter panel, the full-width player card, colours
@@ -405,6 +424,39 @@ and `a1765b4` (formatting). Upstream files the notes under 1.4.0, kept as releas
 
 - The `(string)` cast before decoding `details` in `delete_completion_data()` (`f1109fd`) has been
   here since 1.2.2.
+
+## [1.6.1] - 2026-11-09
+
+Requires **Interactive Video 2.4** or later.
+
+### Added
+- **Show start screen only:** A new appearance setting, available when distraction-free mode
+  is off. Instead of the book, the activity page shows a cover: the title and poster with a
+  Start, Resume or Review button and the learner's progress, the description, the learning
+  outcomes with the learner's rating on each, and what to expect (due date, points and the
+  completion conditions, with the ones met marked). The button opens the book in a popup that
+  fills the browser window. The book loads only when the popup opens, and the activity view is
+  recorded then. Closing the popup saves the learner's place and redraws the cover without
+  reloading the page.
+
+### Changed
+- **Start screen:** The player's start screen, in default and distraction-free modes, is now
+  the same cover. The description and the learning outcomes appear on it as the "Display as
+  start screen" and start screen outcome settings say, and a returning learner still skips it
+  when neither is shown.
+  In the player the cover fills the start screen edge to edge, and in distraction-free dark
+  mode it takes the player's colour instead of blending into the page.
+- **Sound effects:** Flexbook plays Interactive Video's generated sound effects instead of
+  loading its own audio files, and marking an interaction as not done plays its own sound.
+- **Manage page:** The page now has a heading.
+
+### Fixed
+- **Start screen popup:** When completing the book unlocks other activities, closing the popup
+  now reloads the page so they show.
+- **Embedded control bar:** In the popup, the control bar sits beside an open chapter panel
+  instead of running under it.
+- **Dark mode:** The close chapter button, the title button and the completion toggle have the
+  right colours.
 
 ## [1.6.0] - 2026-10-26
 

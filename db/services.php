@@ -70,6 +70,13 @@ $functions = [
         'type' => 'write',
         'ajax' => true,
     ],
+    'mod_flexbook_get_cover' => [
+        'classname' => 'mod_flexbook\external\get_cover',
+        'description' => 'Get the cover of a start-screen-only flexbook for the current user',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'mod/flexbook:view',
+    ],
     'mod_flexbook_get_report_data' => [
         'classname' => 'mod_flexbook\external\actions',
         'methodname' => 'get_report_data',

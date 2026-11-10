@@ -50,6 +50,7 @@ require_once($CFG->libdir . '/gradelib.php');
  * @covers     \mod_flexbook\util::override_completion_xp
  * @covers     \flexbook_update_grades
  * @covers     \flexbook_get_user_grades
+ * @covers     \mod_flexbook\local\cover::export
  */
 final class outcome_grade_item_test extends \advanced_testcase {
     /**
@@ -338,9 +339,30 @@ final class outcome_grade_item_test extends \advanced_testcase {
     }
 
     /**
+     * The start-screen cover reads the activity's own maximum grade, not the outcome's.
+     *
+     * @return void
+     */
+    public function test_cover_reads_the_activity_item(): void {
+        $this->resetAfterTest();
+        [$course, $instance, , , $student] = $this->setup_graded_activity();
+        $this->attach_outcome($course, $instance, $student);
+        $cm = get_fast_modinfo($course)->get_cm(
+            get_coursemodule_from_instance('flexbook', $instance->id, 0, false, MUST_EXIST)->id
+        );
+
+        $this->setUser($student);
+        $expect = \mod_flexbook\local\cover::export($cm, (int) $student->id)['expect'];
+        $this->assertContains(
+            ['text' => get_string('coverpoints', 'mod_flexbook', format_float(100, -1)), 'isgrade' => true],
+            $expect
+        );
+    }
+
+    /**
      * Every grade item lookup in production code names the item number.
      *
-     * The four tests above prove the fix on the paths they call; this one keeps view.php (pinned
+     * The tests above prove the fix on the paths they call; this one keeps view.php (pinned
      * before the bug was found) and any site added later from reintroducing the collision, which
      * the unit tests cannot see because only the paths they call would throw. Structural because a
      * page script has no test reaching it.
@@ -386,6 +408,7 @@ final class outcome_grade_item_test extends \advanced_testcase {
         sort($sites);
         $this->assertSame(
             [
+                'classes/local/cover.php',
                 'classes/util.php',
                 'classes/util.php',
                 'classes/util.php',
