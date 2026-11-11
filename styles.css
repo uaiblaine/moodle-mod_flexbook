@@ -538,9 +538,9 @@
         max-width: unset;
     }
 
-    /* Embed: container already shifts right — do not subtract 400px again. */
+    /* Embed: the bar is fixed to the window and spans it, so it gives the open chapter panel its 400px. */
     .path-mod-interactivevideo.embed-mode #interactivevideo-container.chapter-open #controller.fb:where(.path-mod-flexbook *) {
-        width: calc(100% - 2rem);
+        width: calc(100% - 400px);
     }
 }
 
@@ -570,6 +570,11 @@
     right: 1rem;
     position: absolute;
     align-items: center;
+}
+
+.path-mod-flexbook.darkmode #closechapter,
+[data-bs-theme="dark"] .path-mod-flexbook #closechapter {
+    color: #fff;
 }
 
 .path-mod-flexbook:not(.darkmode) #wrapper:not(.fullscreen) #controller.fb .btn-dark {
@@ -2447,7 +2452,7 @@
 }
 
 .path-mod-flexbook.darkmode #video-wrapper.fb #message #title:not(.hide-header) .btn-secondary i {
-    color: var(--bs-black, #000);
+    color: inherit;
 }
 
 @media (min-width: 1199.98px) {
@@ -2691,7 +2696,344 @@ body.fb-embed-interaction:where(.path-mod-flexbook) {
     margin: 0 !important;
 }
 
+/* No background here, so the completed state's white text would be invisible: dark text in light mode... */
+.path-mod-flexbook #completiontoggle.btn-success {
+    color: var(--bs-body-color, #1d2125);
+}
+
+/* ...and white text in dark mode. */
+.path-mod-flexbook.darkmode #completiontoggle.btn-success,
+[data-bs-theme="dark"] .path-mod-flexbook #completiontoggle.btn-success {
+    color: #fff;
+}
+
 .path-mod-flexbook.darkmode #completiontoggle,
 [data-bs-theme="dark"] .path-mod-flexbook #completiontoggle {
     color: #fff;
+}
+
+/* Start screen only: the cover the page shows instead of the book, laid out like a course card. */
+/* The cover has the title: the page heading stays for screen readers only. */
+.fb-startscreenonly #page-header .page-context-header:where(.path-mod-flexbook *) {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+}
+
+.fb-cover:where(.path-mod-flexbook *) {
+    --fb-cover-tint: var(--bs-tertiary-bg, #f0f6ff);
+    --fb-cover-line: var(--bs-border-color, #c1cbdb);
+    --fb-cover-muted: var(--bs-secondary-color, #48546e);
+    --fb-cover-link: var(--bs-link-color, #0056d2);
+    --fb-cover-done: var(--bs-success-text-emphasis, #197d12);
+    overflow: hidden;
+    max-width: 968px;
+    margin: 0 auto;
+    border: 1px solid var(--fb-cover-line);
+    border-radius: 16px;
+}
+
+.fb-cover button:not(.btn):where(.path-mod-flexbook *) {
+    padding: 0;
+    font-family: inherit;
+    color: inherit;
+    text-align: start;
+    border: 0;
+    background: none;
+}
+
+.fb-cover-hero:where(.path-mod-flexbook *) {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: 40px 48px;
+    background-color: var(--fb-cover-tint);
+}
+
+.fb-cover-lead:where(.path-mod-flexbook *) {
+    flex: 1;
+    min-width: 0;
+}
+
+.fb-cover .fb-cover-title:where(.path-mod-flexbook *) {
+    margin: 0 0 24px;
+    font-size: 32px;
+    font-weight: 600;
+    line-height: 40px;
+}
+
+.fb-cover-actions:where(.path-mod-flexbook *) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+}
+
+.fb-cover-open:where(.path-mod-flexbook *) {
+    padding: 12px 32px;
+    font-weight: 600;
+}
+
+.fb-cover-muted:where(.path-mod-flexbook *) {
+    color: var(--fb-cover-muted);
+}
+
+.fb-cover-art:where(.path-mod-flexbook *) {
+    flex: none;
+    width: 280px;
+}
+
+.fb-cover-poster:where(.path-mod-flexbook *) {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: 12px;
+    object-fit: cover;
+}
+
+.fb-cover-body:where(.path-mod-flexbook *) {
+    display: flex;
+    align-items: flex-start;
+    gap: 32px;
+    padding: 32px 48px 40px;
+}
+
+.fb-cover-about:where(.path-mod-flexbook *) {
+    flex: 1;
+    min-width: 0;
+}
+
+/* No description and no outcomes: the expectations take the body alone. */
+.fb-cover-about:not(:has(*)):where(.path-mod-flexbook *) {
+    display: none;
+}
+
+.fb-cover-clamp:where(.path-mod-flexbook *) {
+    max-height: 72px;
+    overflow: hidden;
+    font-size: 16px;
+    line-height: 24px;
+}
+
+.fb-cover-clamp.is-expanded:where(.path-mod-flexbook *) {
+    max-height: none;
+}
+
+.fb-cover-clamp p:last-child:where(.path-mod-flexbook *) {
+    margin-bottom: 0;
+}
+
+.fb-cover .fb-cover-link:where(.path-mod-flexbook *) {
+    margin-top: 8px;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 24px;
+    color: var(--fb-cover-link);
+}
+
+.fb-cover .fb-cover-link:hover:where(.path-mod-flexbook *) {
+    text-decoration: underline;
+}
+
+[aria-expanded="false"] > .fb-cover-when-expanded:where(.path-mod-flexbook *),
+[aria-expanded="true"] > .fb-cover-when-collapsed:where(.path-mod-flexbook *) {
+    display: none;
+}
+
+.fb-cover-outcomes:where(.path-mod-flexbook *) {
+    margin-top: 16px;
+}
+
+.fb-cover .fb-cover-outcomes-title:where(.path-mod-flexbook *) {
+    margin: 0 0 4px;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 24px;
+}
+
+/* Each outcome with the learner's rating on it. */
+.fb-cover-outcome-list:where(.path-mod-flexbook *) {
+    margin: 8px 0 0;
+    padding-inline-start: 24px;
+    font-size: 16px;
+    line-height: 24px;
+}
+
+.fb-cover-outcome-list > li + li:where(.path-mod-flexbook *) {
+    margin-top: 8px;
+}
+
+.fb-cover-outcome-name:where(.path-mod-flexbook *) {
+    margin-inline-end: 8px;
+}
+
+.fb-cover-outcome-list .badge:where(.path-mod-flexbook *) {
+    font-weight: 600;
+    vertical-align: text-bottom;
+}
+
+.fb-cover-outcome-list .fb-cover-rated:where(.path-mod-flexbook *) {
+    color: var(--bs-success-text-emphasis, #197d12);
+    background-color: var(--bs-success-bg-subtle, #e0f4dc);
+}
+
+.fb-cover-outcome-list .fb-cover-notrated:where(.path-mod-flexbook *) {
+    color: var(--fb-cover-muted);
+    background-color: var(--bs-secondary-bg, #e9eef7);
+}
+
+.fb-cover-expect:where(.path-mod-flexbook *) {
+    flex: none;
+    width: 320px;
+}
+
+.fb-cover .fb-cover-expect-title:where(.path-mod-flexbook *) {
+    margin: 0 0 12px;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.fb-cover-expect-list:where(.path-mod-flexbook *) {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.fb-cover-expect-list li:where(.path-mod-flexbook *) {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 2px 0;
+}
+
+.fb-cover-expect-list .bi:where(.path-mod-flexbook *) {
+    flex: none;
+    font-size: 18px;
+    line-height: inherit;
+}
+
+/* A condition wraps as a whole. */
+.fb-cover-condition:where(.path-mod-flexbook *) {
+    white-space: nowrap;
+}
+
+/* A completion condition already met. */
+.fb-cover-condition.is-done:where(.path-mod-flexbook *) {
+    color: var(--fb-cover-done);
+}
+
+@media (max-width: 767.98px) {
+    .fb-cover-hero:where(.path-mod-flexbook *),
+    .fb-cover-body:where(.path-mod-flexbook *) {
+        padding: 24px;
+    }
+
+    .fb-cover-body:where(.path-mod-flexbook *) {
+        flex-direction: column;
+    }
+
+    .fb-cover-expect:where(.path-mod-flexbook *) {
+        width: 100%;
+    }
+
+    .fb-cover .fb-cover-title:where(.path-mod-flexbook *) {
+        font-size: 24px;
+        line-height: 32px;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .fb-cover-art:where(.path-mod-flexbook *) {
+        display: none;
+    }
+}
+
+/* The cover as the player's start screen, in every mode: it fills the player edge to edge and scrolls within it,
+   with its content kept to 830px, and follows the player's width rather than the window's. */
+.path-mod-flexbook #start-screen.fb-start-screen {
+    container-type: inline-size;
+    overflow-y: auto;
+    background-color: var(--bs-body-bg, #fff);
+}
+
+.fb-start-screen .fb-cover:where(.path-mod-flexbook *) {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+}
+
+.fb-start-screen .fb-cover-hero:where(.path-mod-flexbook *) {
+    padding-inline: max(48px, calc((100% - 830px) / 2));
+}
+
+.fb-start-screen .fb-cover-body:where(.path-mod-flexbook *) {
+    flex: 1;
+    padding-inline: max(48px, calc((100% - 830px) / 2));
+}
+
+/* The player's own dark colour, so the cover stands apart from the page (--ivdark) around it. */
+.path-mod-flexbook.darkmode #start-screen.fb-start-screen {
+    color: #dee2e6;
+    background-color: #1d2125;
+}
+
+.path-mod-flexbook.darkmode .fb-cover {
+    --fb-cover-tint: #2b3035;
+    --fb-cover-line: #495057;
+    --fb-cover-muted: #adb5bd;
+    --fb-cover-link: #6ea8fe;
+    --fb-cover-done: #75b798;
+}
+
+@container (max-width: 767.98px) {
+    .fb-start-screen .fb-cover-hero:where(.path-mod-flexbook *),
+    .fb-start-screen .fb-cover-body:where(.path-mod-flexbook *) {
+        padding: 24px;
+    }
+
+    .fb-start-screen .fb-cover-body:where(.path-mod-flexbook *) {
+        flex-direction: column;
+    }
+
+    .fb-start-screen .fb-cover-expect:where(.path-mod-flexbook *) {
+        width: 100%;
+    }
+
+    .fb-start-screen .fb-cover .fb-cover-title:where(.path-mod-flexbook *) {
+        font-size: 24px;
+        line-height: 32px;
+    }
+}
+
+@container (max-width: 575.98px) {
+    .fb-start-screen .fb-cover-art:where(.path-mod-flexbook *) {
+        display: none;
+    }
+}
+
+/* The popup the book opens in (Interactive Video's full-screen modal). */
+.fb-launch-modal.iv-modal.modal-fullscreen > .modal-dialog .modal-body:where(.path-mod-flexbook *) {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+}
+
+/* The back arrow gets a bar of its own, so it covers none of the book's controls. */
+.fb-launch-modal .fb-launch-bar:where(.path-mod-flexbook *) {
+    height: 3rem;
+    padding: 0 0.5rem;
+    background: var(--bs-body-bg, #fff);
+    color: var(--bs-body-color, #1d2125);
+    border-bottom: 1px solid var(--bs-border-color, #dee2e6);
+}
+
+.fb-launch-modal .fb-launch-bar .btn:where(.path-mod-flexbook *) {
+    color: inherit;
 }

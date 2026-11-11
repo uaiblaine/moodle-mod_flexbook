@@ -451,7 +451,7 @@ final class security_audit_test extends \advanced_testcase {
         $view = file_get_contents($CFG->dirroot . '/mod/flexbook/view.php');
         $decided = strpos($view, '$preview = \mod_flexbook\util::resolve_preview($previewrequested, $modulecontext);');
         $this->assertNotFalse($decided, 'view.php must take preview from resolve_preview()');
-        $this->assertGreaterThan($decided, strpos($view, 'if (!$preview) {'));
+        $this->assertGreaterThan($decided, strpos($view, '\\mod_flexbook\\event\\course_module_viewed::create('));
         $this->assertSame(1, preg_match_all('/optional_param\(\'preview\'/', $view));
         $this->assertStringContainsString('$previewrequested = (bool) optional_param(\'preview\'', $view);
     }
