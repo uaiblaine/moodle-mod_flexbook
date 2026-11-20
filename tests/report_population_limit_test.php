@@ -18,6 +18,8 @@ namespace mod_flexbook;
 
 use mod_flexbook\external\actions;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversMethod;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -27,14 +29,12 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
 /**
  * The report data service holds to mod_interactivevideo's learner limit and holds no session lock.
  *
- * Metadata stays in docblocks: the plugin still supports 4.5, whose moodle-cs cannot read attributes.
- *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @runTestsInSeparateProcesses
- * @covers     \mod_flexbook\external\actions::get_report_data
  */
+#[RunTestsInSeparateProcesses]
+#[CoversMethod(\mod_flexbook\external\actions::class, 'get_report_data')]
 final class report_population_limit_test extends \advanced_testcase {
     use flexbook_fixture;
 

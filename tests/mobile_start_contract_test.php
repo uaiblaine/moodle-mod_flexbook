@@ -16,6 +16,8 @@
 
 namespace mod_flexbook;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * Guards the contract the start screen's Resume button depends on.
  *
@@ -37,8 +39,8 @@ namespace mod_flexbook;
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class mobile_start_contract_test extends \basic_testcase {
     /**
      * The backtick that opens a JavaScript template literal, spelled so phpcs does not see one.

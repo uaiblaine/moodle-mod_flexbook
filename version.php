@@ -26,12 +26,15 @@ defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'mod_flexbook';
 $plugin->release      = '1.6.1+';
-$plugin->version      = 2026110902;
-$plugin->requires = 2024100700;
-$plugin->supported = [405, 503];
+$plugin->version      = 2026112000;
+$plugin->requires = 2026100501;   // Requires Moodle 5.3.1 or later, as mod_interactivevideo does.
+$plugin->supported = [503, 503];  // Supported on Moodle 5.3 only.
 $plugin->maturity = MATURITY_STABLE;
 $plugin->dependencies = [
-    // The floor is the fork's merge of Interactive Video 2.4, which ships the mod_interactivevideo/sound module:
+    // The floor is the fork's release that ships report_field_visibility and the email_shown(\context) rule: the
+    // client-side report rows (util::get_report_data_by_group()) and the sortable columns report.php hands the page
+    // filter the report fields setting through them, so the setting caps the columns instead of granting them.
+    // Before that, it was the fork's merge of Interactive Video 2.4, which ships the mod_interactivevideo/sound module:
     // 1.6.1's player (view.js) and interaction editor (interactions.js) take their sound effects from its
     // effects(), including the undo sound the content types' mark-undone plays (type/base.js), in place of the
     // sounds/*.mp3 files 2.4 deleted. Nothing else 1.6.1 adds calls into 2.4: the cover's and the launch popup's
@@ -52,5 +55,5 @@ $plugin->dependencies = [
     // which 1.5 calls. It also covers the earlier reasons for raising it: read_from_primary() and
     // pin_tables_to_primary(), which custom_completion inherits through \mod_flexbook\util, and
     // contenttype_activation::is_paid(), which resolve_activation_fields() calls.
-    'mod_interactivevideo' => 2026111001,
+    'mod_interactivevideo' => 2026112002,
 ];

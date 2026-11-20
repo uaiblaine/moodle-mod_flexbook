@@ -20,6 +20,8 @@ use mod_flexbook\tests\fixtures\completion_lock_probe;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use mod_flexbook\tests\fixtures\throwing_lock_factory;
 use mod_flexbook\tests\fixtures\tracking_lock_factory;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversFunction;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -35,16 +37,15 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/completion_lock_probe
 /**
  * The reconciler's scheduling at scale: windows, watermark, cursor, retry list, and the command line.
  *
- * The merge itself is also covered by replica_and_locks_test. Metadata stays in docblocks while the
- * plugin supports 4.5, whose moodle-cs leg cannot see attributes.
+ * The merge itself is also covered by replica_and_locks_test.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\completion_reconciler
- * @covers     \mod_flexbook\task\reconcile_completion
- * @covers     ::xmldb_flexbook_upgrade
  */
+#[CoversClass(\mod_flexbook\completion_reconciler::class)]
+#[CoversClass(\mod_flexbook\task\reconcile_completion::class)]
+#[CoversFunction('xmldb_flexbook_upgrade')]
 final class completion_reconciler_test extends \advanced_testcase {
     use flexbook_fixture;
 

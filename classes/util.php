@@ -2477,12 +2477,13 @@ class util extends \interactivevideo_util {
     /**
      * Get report data by group.
      *
-     * A row keeps the learner's email address only for a viewer who may read it: when it is one of the
-     * report fields, or an identity field core shows this viewer (showuseridentity, read under
-     * moodle/site:viewuseridentity). The address is still selected, because the picture rendered here
-     * reads it (a deleted user's test, the Gravatar hash), and dropped once the picture is drawn. The
-     * same rule as {@see \mod_interactivevideo\local\report_rows::email_shown()}, which decides it for
-     * the server-side table; keep the two in step.
+     * The report fields setting is a cap, never a grant: a row carries only the fields the viewer may see
+     * as core decides them ({@see \mod_interactivevideo\local\report_field_visibility}), the same set the
+     * header and the server-side table use. A row keeps the learner's email address only when it is an
+     * identity field core shows this viewer, as
+     * {@see \mod_interactivevideo\local\report_rows::email_shown()} decides it; listing email in the
+     * setting grants nothing. The address is still selected, because the picture rendered here reads it
+     * (a deleted user's test, the Gravatar hash), and dropped once the picture is drawn.
      *
      * @param int $cmid
      * @param int $group
@@ -2503,11 +2504,11 @@ class util extends \interactivevideo_util {
         }
         $coursecontext = \context_course::instance($courseid);
 
-        // Prepare user fields using the modern Moodle API.
-        // This handles both core fields and custom profile fields efficiently with joins.
-        $identityfields = get_config('mod_flexbook', 'reportfields');
-        $extrafields = !empty($identityfields) ? explode(',', $identityfields) : [];
-        $extrafields = array_map('strtolower', $extrafields);
+        // The setting caps the columns; the viewer's rights decide which of them each row carries.
+        $extrafields = \mod_interactivevideo\local\report_field_visibility::filter(
+            \mod_interactivevideo\local\report_rows::report_fields(\mod_flexbook\local\report_descriptor::get()),
+            $context
+        );
 
         // Fetch custom field metadata once to avoid N+1 queries.
         $customfieldmetadata = [];
@@ -2556,8 +2557,7 @@ class util extends \interactivevideo_util {
 
         // We use for_userpic() as a base and add identity fields.
         $userfields = \core_user\fields::for_userpic()->with_identity($context)->including(...$extrafields);
-        $showemail = in_array('email', $extrafields, true)
-            || in_array('email', \core_user\fields::get_identity_fields($context, false), true);
+        $showemail = \mod_interactivevideo\local\report_rows::email_shown($context);
         $fieldsql = $userfields->get_sql('u', true, '', '', false);
 
         // Graded roles.

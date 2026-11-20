@@ -18,6 +18,9 @@ namespace mod_flexbook;
 
 use core_external\external_api;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -27,20 +30,20 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
 /**
  * The report sends a learner's email address only to a viewer who may read it, and searches it only then.
  *
- * The viewer is an editing teacher. The address is shown when it is a report field, or an identity field
- * (showuseridentity) the teacher may see (moodle/site:viewuseridentity); each case that hides it has a
- * control differing from it by one of those and showing it. Both ways the report loads its rows are read:
+ * The viewer is an editing teacher. The address is shown only when it is an identity field
+ * (showuseridentity) the teacher may see (moodle/site:viewuseridentity); listing it in the report fields
+ * setting grants nothing. Each case that hides it has a control differing from it by the capability alone
+ * and showing it. Both ways the report loads its rows are read:
  * the whole population through mod_flexbook_get_report_data, and one page, with its search, through
- * mod_flexbook_get_report_page. Metadata stays in docblocks: the plugin still supports 4.5, whose
- * moodle-cs cannot read attributes.
+ * mod_flexbook_get_report_page.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @runTestsInSeparateProcesses
- * @covers     \mod_flexbook\util::get_report_data_by_group
- * @covers     \mod_flexbook\external\get_report_page
  */
+#[RunTestsInSeparateProcesses]
+#[CoversMethod(\mod_flexbook\util::class, 'get_report_data_by_group')]
+#[CoversClass(\mod_flexbook\external\get_report_page::class)]
 final class report_email_test extends \advanced_testcase {
     use flexbook_fixture;
 
@@ -143,12 +146,30 @@ final class report_email_test extends \advanced_testcase {
     }
 
     /**
-     * A report field is shown and searched even to a teacher who may not see identity fields.
+     * Listing email in the report fields setting grants nothing to a teacher who may not see identity fields.
+     *
+     * The control is {@see self::test_email_as_a_report_field_follows_the_capability()}.
      *
      * @return void
      */
-    public function test_email_as_a_report_field_is_shown_and_searched(): void {
+    public function test_email_as_a_report_field_grants_nothing(): void {
         $this->viewer('email', false);
+        $row = $this->client_row();
+        $this->assertArrayNotHasKey('email', $row);
+        $this->assertStringNotContainsString('dora.dias', json_encode($row));
+        $this->assertSame('Dora Dias', $row['fullname'], 'the learner is still there');
+        $page = $this->page();
+        $this->assertNull($page['data'][0]['email']);
+        $this->assertSame(0, $this->page('dora.dias@')['recordsFiltered']);
+    }
+
+    /**
+     * The control of the case above: only the capability differs.
+     *
+     * @return void
+     */
+    public function test_email_as_a_report_field_follows_the_capability(): void {
+        $this->viewer('email', true);
         $this->assertSame('dora.dias@example.com', $this->client_row()['email']);
         $this->assertSame('dora.dias@example.com', $this->page()['data'][0]['email']);
         $this->assertSame(1, $this->page('dora.dias@')['recordsFiltered']);

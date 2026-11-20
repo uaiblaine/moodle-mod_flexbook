@@ -17,6 +17,8 @@
 namespace mod_flexbook;
 
 use mod_interactivevideo\local\outcome_mapping;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -32,10 +34,10 @@ require_once($CFG->libdir . '/gradelib.php');
  * @category   test
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_interactivevideo\local\outcome_mapping::screen_rows
- * @covers     \mod_flexbook\util::save_progress
- * @covers     \flexbook_display_options
  */
+#[CoversMethod(\mod_interactivevideo\local\outcome_mapping::class, 'screen_rows')]
+#[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
+#[CoversClass(\flexbook_display_options::class)]
 final class outcome_screen_test extends \advanced_testcase {
     /** @var \stdClass */
     private $course;

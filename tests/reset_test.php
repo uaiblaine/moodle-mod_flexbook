@@ -17,6 +17,7 @@
 namespace mod_flexbook;
 
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversFunction;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -35,8 +36,8 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     ::flexbook_reset_userdata
  */
+#[CoversFunction('flexbook_reset_userdata')]
 final class reset_test extends \advanced_testcase {
     use flexbook_fixture;
 

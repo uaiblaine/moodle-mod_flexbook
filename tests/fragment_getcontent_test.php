@@ -17,6 +17,7 @@
 namespace mod_flexbook;
 
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -37,8 +38,8 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/servergraded_contentt
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \flexbook_output_fragment_getcontent
  */
+#[CoversClass(\flexbook_output_fragment_getcontent::class)]
 final class fragment_getcontent_test extends \advanced_testcase {
     use flexbook_fixture;
 

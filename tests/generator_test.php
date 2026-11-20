@@ -16,6 +16,8 @@
 
 namespace mod_flexbook;
 
+use PHPUnit\Framework\Attributes\CoversFunction;
+
 /**
  * Tests for the mod_flexbook data generator.
  *
@@ -27,10 +29,10 @@ namespace mod_flexbook;
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     ::flexbook_add_instance
- * @covers     ::flexbook_grade_item_update
- * @covers     ::flexbook_display_options
  */
+#[CoversFunction('flexbook_add_instance')]
+#[CoversFunction('flexbook_grade_item_update')]
+#[CoversFunction('flexbook_display_options')]
 final class generator_test extends \advanced_testcase {
     /**
      * Create activities in a course until a Flexbook's cmid and instance id differ.

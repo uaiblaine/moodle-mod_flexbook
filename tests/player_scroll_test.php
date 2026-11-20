@@ -24,6 +24,8 @@
 
 namespace mod_flexbook;
 
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 /**
  * The player scrolls into view in the normal layout only.
  *
@@ -31,20 +33,14 @@ namespace mod_flexbook;
  * the view module, and that is what these tests pin. view.php is a page script and cannot be run here,
  * so its wiring is checked in the source, bounded on both sides.
  *
- * Metadata stays in docblocks while the plugin supports 4.5: moodle-cs on that leg cannot see
- * attributes.
- *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\util::scroll_player_into_view
  */
+#[CoversMethod(\mod_flexbook\util::class, 'scroll_player_into_view')]
 final class player_scroll_test extends \advanced_testcase {
     /**
      * Only the normal layout, unframed and with editing off, scrolls.
-     *
-     * One method over a table rather than a data provider: 4.5's moodle-cs cannot see the attribute,
-     * and PHPUnit 11 deprecates the annotation.
      *
      * @return void
      */

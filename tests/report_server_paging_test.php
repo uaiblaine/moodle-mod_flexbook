@@ -18,6 +18,8 @@ namespace mod_flexbook;
 
 use core_external\external_api;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -31,17 +33,16 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  * differ: this module keys its completion rows by the course module id, and a decoy row keyed by the
  * instance id (mod_interactivevideo's convention) is there to be read if any query takes the wrong one.
  * The services are called through call_external_function(), which applies the parameter and return
- * cleaning the browser's request gets. Metadata stays in docblocks: the plugin still supports 4.5, whose
- * moodle-cs cannot read attributes.
+ * cleaning the browser's request gets.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @runTestsInSeparateProcesses
- * @covers     \mod_flexbook\external\get_report_page
- * @covers     \mod_flexbook\external\get_report_export_chunk
- * @covers     \mod_flexbook\local\report_descriptor
  */
+#[RunTestsInSeparateProcesses]
+#[CoversClass(\mod_flexbook\external\get_report_page::class)]
+#[CoversClass(\mod_flexbook\external\get_report_export_chunk::class)]
+#[CoversClass(\mod_flexbook\local\report_descriptor::class)]
 final class report_server_paging_test extends \advanced_testcase {
     use flexbook_fixture;
 

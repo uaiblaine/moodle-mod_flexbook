@@ -19,6 +19,7 @@ namespace mod_flexbook;
 use mod_flexbook\external\actions;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use mod_flexbook\tests\fixtures\unavailable_lock_factory;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -36,11 +37,11 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/unavailable_lock_fact
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\external\actions::upload_recording
- * @covers     \mod_flexbook\util::get_or_create_recording_log
- * @covers     \mod_flexbook\util::save_progress
- * @covers     \mod_flexbook\util::save_log
  */
+#[CoversMethod(\mod_flexbook\external\actions::class, 'upload_recording')]
+#[CoversMethod(\mod_flexbook\util::class, 'get_or_create_recording_log')]
+#[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
+#[CoversMethod(\mod_flexbook\util::class, 'save_log')]
 final class recording_log_test extends \advanced_testcase {
     use flexbook_fixture;
 

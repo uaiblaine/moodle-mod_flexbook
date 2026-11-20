@@ -20,6 +20,8 @@ use core_privacy\local\request\approved_contextlist;
 use core_privacy\local\request\writer;
 use mod_flexbook\privacy\provider;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -37,9 +39,9 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\privacy\provider
- * @covers     \mod_flexbook\util::delete_user_data_for_cm
  */
+#[CoversClass(\mod_flexbook\privacy\provider::class)]
+#[CoversMethod(\mod_flexbook\util::class, 'delete_user_data_for_cm')]
 final class privacy_test extends \advanced_testcase {
     use flexbook_fixture;
 

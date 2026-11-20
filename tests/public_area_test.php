@@ -17,6 +17,7 @@
 namespace mod_flexbook;
 
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -29,12 +30,12 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\util::copy_item
- * @covers     \mod_flexbook\util::copy_item_files
- * @covers     \mod_flexbook\util::import_items
- * @covers     \mod_flexbook\util::import_pack_from_draft
- * @covers     \mod_flexbook\util::download_items
  */
+#[CoversMethod(\mod_flexbook\util::class, 'copy_item')]
+#[CoversMethod(\mod_flexbook\util::class, 'copy_item_files')]
+#[CoversMethod(\mod_flexbook\util::class, 'import_items')]
+#[CoversMethod(\mod_flexbook\util::class, 'import_pack_from_draft')]
+#[CoversMethod(\mod_flexbook\util::class, 'download_items')]
 final class public_area_test extends \advanced_testcase {
     use flexbook_fixture;
 
