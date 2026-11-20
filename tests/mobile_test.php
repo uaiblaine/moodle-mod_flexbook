@@ -17,6 +17,7 @@
 namespace mod_flexbook;
 
 use mod_flexbook\output\mobile;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * Tests that the mobile app callback authorises the activity it is asked for.
@@ -31,8 +32,8 @@ use mod_flexbook\output\mobile;
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\output\mobile
  */
+#[CoversClass(\mod_flexbook\output\mobile::class)]
 final class mobile_test extends \advanced_testcase {
     /** @var \stdClass The course holding the activity. */
     private $course;

@@ -16,6 +16,8 @@
 
 namespace mod_flexbook;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * The report cleans what every content type draws into it.
  *
@@ -28,8 +30,8 @@ namespace mod_flexbook;
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class report_sanitiser_test extends \basic_testcase {
     /**
      * Read a file of this plugin.

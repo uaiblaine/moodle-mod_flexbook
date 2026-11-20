@@ -21,6 +21,8 @@ use mod_flexbook\tests\fixtures\flexbook_fixture;
 use mod_flexbook\tests\fixtures\recording_lock_factory;
 use mod_flexbook\tests\fixtures\throwing_lock_factory;
 use mod_flexbook\tests\fixtures\unavailable_lock_factory;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -43,20 +45,20 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/throwing_lock_factory
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\util::read_progress_from_primary
- * @covers     \mod_flexbook\util::get_or_create_progress
- * @covers     \mod_flexbook\util::get_progress
- * @covers     \mod_flexbook\util::get_course_settings
- * @covers     \mod_flexbook\util::modify_sequence
- * @covers     \mod_flexbook\util::append_to_sequence
- * @covers     \mod_flexbook\util::save_defaults
- * @covers     \mod_flexbook\util::delete_progress_by_id
- * @covers     \mod_flexbook\external\actions::update_sequence
- * @covers     \mod_flexbook\util::get_logs_by_userids
- * @covers     \mod_flexbook\util::save_progress
- * @covers     \mod_flexbook\completion_reconciler
- * @covers     \mod_flexbook\task\reconcile_completion
  */
+#[CoversMethod(\mod_flexbook\util::class, 'read_progress_from_primary')]
+#[CoversMethod(\mod_flexbook\util::class, 'get_or_create_progress')]
+#[CoversMethod(\mod_flexbook\util::class, 'get_progress')]
+#[CoversMethod(\mod_flexbook\util::class, 'get_course_settings')]
+#[CoversMethod(\mod_flexbook\util::class, 'modify_sequence')]
+#[CoversMethod(\mod_flexbook\util::class, 'append_to_sequence')]
+#[CoversMethod(\mod_flexbook\util::class, 'save_defaults')]
+#[CoversMethod(\mod_flexbook\util::class, 'delete_progress_by_id')]
+#[CoversMethod(\mod_flexbook\external\actions::class, 'update_sequence')]
+#[CoversMethod(\mod_flexbook\util::class, 'get_logs_by_userids')]
+#[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
+#[CoversClass(\mod_flexbook\completion_reconciler::class)]
+#[CoversClass(\mod_flexbook\task\reconcile_completion::class)]
 final class replica_and_locks_test extends \advanced_testcase {
     use flexbook_fixture;
 

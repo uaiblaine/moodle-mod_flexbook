@@ -18,6 +18,7 @@ namespace mod_flexbook;
 
 use core_external\external_api;
 use mod_flexbook\external\get_cover;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -34,10 +35,10 @@ require_once($CFG->libdir . '/completionlib.php');
  * @category   test
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \flexbook_display_options
- * @covers     \mod_flexbook\external\get_cover
- * @covers     \mod_flexbook\local\cover
  */
+#[CoversClass(\flexbook_display_options::class)]
+#[CoversClass(\mod_flexbook\external\get_cover::class)]
+#[CoversClass(\mod_flexbook\local\cover::class)]
 final class startscreenonly_test extends \advanced_testcase {
     /**
      * The option is off unless set, and is kept when set.

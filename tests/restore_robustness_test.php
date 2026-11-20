@@ -16,6 +16,8 @@
 
 namespace mod_flexbook;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -35,11 +37,11 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php')
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \restore_flexbook_activity_structure_step
- * @covers     \restore_flexbook_activity_task
- * @covers     \restore_flexbook_course_settings
- * @covers     \backup_flexbook_activity_task
  */
+#[CoversClass(\restore_flexbook_activity_structure_step::class)]
+#[CoversClass(\restore_flexbook_activity_task::class)]
+#[CoversClass(\restore_flexbook_course_settings::class)]
+#[CoversClass(\backup_flexbook_activity_task::class)]
 final class restore_robustness_test extends \advanced_testcase {
     /**
      * Reset, act as admin, and silence the backup logger.

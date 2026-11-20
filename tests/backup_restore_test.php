@@ -17,6 +17,7 @@
 namespace mod_flexbook;
 
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -38,9 +39,9 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \backup_flexbook_activity_structure_step
- * @covers     \restore_flexbook_activity_structure_step
  */
+#[CoversClass(\backup_flexbook_activity_structure_step::class)]
+#[CoversClass(\restore_flexbook_activity_structure_step::class)]
 final class backup_restore_test extends \advanced_testcase {
     use flexbook_fixture;
 

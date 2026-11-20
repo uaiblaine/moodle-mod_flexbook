@@ -16,6 +16,8 @@
 
 namespace mod_flexbook;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * Pins the Moodle plugins directory requirements no other gate checks.
  *
@@ -25,15 +27,11 @@ namespace mod_flexbook;
  * wherever the PHPUnit suite runs. The class is meant to be copied between
  * plugins: only COMPONENT and the core write map change.
  *
- * Coverage is declared in this docblock rather than with a CoversNothing
- * attribute, because the plugin still supports Moodle 4.5 and the moodle-cs
- * of the 4.5 leg cannot read attributes.
- *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class marketplace_readiness_test extends \basic_testcase {
     /** @var string The component under test. */
     private const COMPONENT = 'mod_flexbook';

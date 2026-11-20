@@ -18,6 +18,8 @@ namespace mod_flexbook;
 
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use mod_flexbook\tests\fixtures\unavailable_lock_factory;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -36,22 +38,22 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/unavailable_lock_fact
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\util::save_progress
- * @covers     \mod_flexbook\util::get_progress
- * @covers     \mod_flexbook\util::get_or_create_progress
- * @covers     \mod_flexbook\util::save_log
- * @covers     \mod_flexbook\util::write_owned_completion_fields
- * @covers     \mod_flexbook\util::delete_progress_by_id
- * @covers     \mod_flexbook\util::delete_completion_data
- * @covers     \mod_flexbook\util::delete_user_data_for_cm
- * @covers     \mod_flexbook\util::get_cached_items
- * @covers     \mod_flexbook\util::get_completion_inputs
- * @covers     \mod_flexbook\util::calculate_completion_percentage
- * @covers     \mod_flexbook\util::quick_edit
- * @covers     \mod_flexbook\util::invalidate_items_cache
- * @covers     \mod_flexbook\util::override_completion_xp
- * @covers     \flexbook_delete_instance
  */
+#[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
+#[CoversMethod(\mod_flexbook\util::class, 'get_progress')]
+#[CoversMethod(\mod_flexbook\util::class, 'get_or_create_progress')]
+#[CoversMethod(\mod_flexbook\util::class, 'save_log')]
+#[CoversMethod(\mod_flexbook\util::class, 'write_owned_completion_fields')]
+#[CoversMethod(\mod_flexbook\util::class, 'delete_progress_by_id')]
+#[CoversMethod(\mod_flexbook\util::class, 'delete_completion_data')]
+#[CoversMethod(\mod_flexbook\util::class, 'delete_user_data_for_cm')]
+#[CoversMethod(\mod_flexbook\util::class, 'get_cached_items')]
+#[CoversMethod(\mod_flexbook\util::class, 'get_completion_inputs')]
+#[CoversMethod(\mod_flexbook\util::class, 'calculate_completion_percentage')]
+#[CoversMethod(\mod_flexbook\util::class, 'quick_edit')]
+#[CoversMethod(\mod_flexbook\util::class, 'invalidate_items_cache')]
+#[CoversMethod(\mod_flexbook\util::class, 'override_completion_xp')]
+#[CoversClass(\flexbook_delete_instance::class)]
 final class progress_test extends \advanced_testcase {
     use flexbook_fixture;
 

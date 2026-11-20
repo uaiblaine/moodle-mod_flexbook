@@ -17,6 +17,7 @@
 namespace mod_flexbook;
 
 use mod_flexbook\local\installed_contenttypes;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * Tests for how the enabled content types are resolved.
@@ -30,8 +31,8 @@ use mod_flexbook\local\installed_contenttypes;
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\local\installed_contenttypes
  */
+#[CoversClass(\mod_flexbook\local\installed_contenttypes::class)]
 final class contenttypes_test extends \advanced_testcase {
     /**
      * An unset setting means every installed type, not none of them.

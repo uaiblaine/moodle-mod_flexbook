@@ -19,6 +19,7 @@ namespace mod_flexbook;
 use mod_flexbook\form\base_form;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use mod_interactivevideo\local\outcome_mapping;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -38,8 +39,8 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\form\base_form
  */
+#[CoversClass(\mod_flexbook\form\base_form::class)]
 final class dynamic_form_context_test extends \advanced_testcase {
     use flexbook_fixture;
 

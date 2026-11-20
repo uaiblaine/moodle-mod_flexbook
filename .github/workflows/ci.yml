@@ -29,9 +29,9 @@ permissions:
 jobs:
   # One reusable-workflow call per supported Moodle branch (version.php
   # $plugin->supported) — update these jobs when the supported range changes,
-  # in the same commit as the version.php change. The highest branch runs the
-  # full PHP x DB matrix; older branches run one DB only. PHPUnit and Behat
-  # run on every runtime leg.
+  # in the same commit as the version.php change. The plugin supports Moodle 5.3.1
+  # and later only, as mod_interactivevideo does, so the one job runs the full
+  # PHP x DB matrix. PHPUnit and Behat run on every runtime leg.
   #
   # mod_flexbook's classes extend interactivevideo_util and its classes/util.php
   # requires mod_interactivevideo/locallib.php at include time, so the dependency has
@@ -46,54 +46,6 @@ jobs:
     with:
       runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || '' }}
       moodle-core-branch: MOODLE_503_STABLE
-      plugin-dependencies: |
-        uaiblaine/moodle-mod_interactivevideo,main
-    secrets:
-      PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
-
-  ci-502:
-    name: Moodle 5.02
-    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
-    with:
-      runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || '' }}
-      moodle-core-branch: MOODLE_502_STABLE
-      one-db-only: true
-      plugin-dependencies: |
-        uaiblaine/moodle-mod_interactivevideo,main
-    secrets:
-      PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
-
-  ci-501:
-    name: Moodle 5.01
-    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
-    with:
-      runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || '' }}
-      moodle-core-branch: MOODLE_501_STABLE
-      one-db-only: true
-      plugin-dependencies: |
-        uaiblaine/moodle-mod_interactivevideo,main
-    secrets:
-      PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
-
-  ci-500:
-    name: Moodle 5.00
-    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
-    with:
-      runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || '' }}
-      moodle-core-branch: MOODLE_500_STABLE
-      one-db-only: true
-      plugin-dependencies: |
-        uaiblaine/moodle-mod_interactivevideo,main
-    secrets:
-      PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
-
-  ci-405:
-    name: Moodle 4.05
-    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
-    with:
-      runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || '' }}
-      moodle-core-branch: MOODLE_405_STABLE
-      one-db-only: true
       plugin-dependencies: |
         uaiblaine/moodle-mod_interactivevideo,main
     secrets:

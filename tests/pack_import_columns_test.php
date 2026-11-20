@@ -18,6 +18,7 @@ namespace mod_flexbook;
 
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use mod_flexbook\tests\fixtures\unavailable_lock_factory;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -31,9 +32,9 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/unavailable_lock_fact
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\util::import_pack_from_draft
- * @covers     \mod_flexbook\util::pack_item_record
  */
+#[CoversMethod(\mod_flexbook\util::class, 'import_pack_from_draft')]
+#[CoversMethod(\mod_flexbook\util::class, 'pack_item_record')]
 final class pack_import_columns_test extends \advanced_testcase {
     use flexbook_fixture;
 

@@ -16,6 +16,8 @@
 
 namespace mod_flexbook;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+
 /**
  * Tests that a draft upload never deletes a file and is refused before anything is written.
  *
@@ -25,11 +27,8 @@ namespace mod_flexbook;
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\draft_upload
- *
- * The coverage metadata stays in this docblock because the plugin still supports Moodle 4.5,
- * where moodle-cs cannot see PHP attributes.
  */
+#[CoversClass(\mod_flexbook\draft_upload::class)]
 final class draft_upload_test extends \advanced_testcase {
     /**
      * Write a small source file in a request directory.

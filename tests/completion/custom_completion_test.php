@@ -17,6 +17,7 @@
 namespace mod_flexbook\completion;
 
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -37,8 +38,8 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\completion\custom_completion
  */
+#[CoversClass(\mod_flexbook\completion\custom_completion::class)]
 final class custom_completion_test extends \advanced_testcase {
     use flexbook_fixture;
 

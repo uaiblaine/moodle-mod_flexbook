@@ -16,6 +16,8 @@
 
 namespace mod_flexbook;
 
+use PHPUnit\Framework\Attributes\CoversNothing;
+
 /**
  * Tests the poster image reaching its attribute sinks as the URL it is.
  *
@@ -32,8 +34,8 @@ namespace mod_flexbook;
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @coversNothing
  */
+#[CoversNothing]
 final class output_escaping_test extends \advanced_testcase {
     /**
      * A payload that closes the single-quoted CSS url() both style attributes use.

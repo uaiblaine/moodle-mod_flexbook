@@ -17,6 +17,8 @@
 namespace mod_flexbook;
 
 use mod_interactivevideo\local\outcome_mapping;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -32,12 +34,12 @@ require_once($CFG->libdir . '/gradelib.php');
  * @category   test
  * @copyright  2026 Sokunthearith Makara <sokunthearithmakara@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\local\outcome_source
- * @covers     \mod_flexbook\util::save_progress
- * @covers     \mod_flexbook\util::override_completion_xp
- * @covers     \mod_flexbook\util::delete_completion_data
- * @covers     \mod_flexbook\util::delete_progress_by_id
  */
+#[CoversClass(\mod_flexbook\local\outcome_source::class)]
+#[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
+#[CoversMethod(\mod_flexbook\util::class, 'override_completion_xp')]
+#[CoversMethod(\mod_flexbook\util::class, 'delete_completion_data')]
+#[CoversMethod(\mod_flexbook\util::class, 'delete_progress_by_id')]
 final class outcome_rating_test extends \advanced_testcase {
     /** @var array A three level threshold mapping. */
     private const SCORE = ['mode' => 'score', 'thresholds' => [0, 51, 86]];

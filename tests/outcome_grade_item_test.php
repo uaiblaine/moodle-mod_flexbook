@@ -16,6 +16,9 @@
 
 namespace mod_flexbook;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -44,14 +47,14 @@ require_once($CFG->libdir . '/gradelib.php');
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\util::save_progress
- * @covers     \mod_flexbook\util::delete_completion_data
- * @covers     \mod_flexbook\util::push_grade_from_xp
- * @covers     \mod_flexbook\util::override_completion_xp
- * @covers     \flexbook_update_grades
- * @covers     \flexbook_get_user_grades
- * @covers     \mod_flexbook\local\cover::export
  */
+#[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
+#[CoversMethod(\mod_flexbook\util::class, 'delete_completion_data')]
+#[CoversMethod(\mod_flexbook\util::class, 'push_grade_from_xp')]
+#[CoversMethod(\mod_flexbook\util::class, 'override_completion_xp')]
+#[CoversClass(\flexbook_update_grades::class)]
+#[CoversClass(\flexbook_get_user_grades::class)]
+#[CoversMethod(\mod_flexbook\local\cover::class, 'export')]
 final class outcome_grade_item_test extends \advanced_testcase {
     /**
      * Build a graded activity with two interactions and one enrolled learner.

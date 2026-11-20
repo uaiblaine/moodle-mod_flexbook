@@ -115,9 +115,7 @@ $PAGE->requires->js_call_amd('mod_flexbook/report', "init", [[
     'interactionsort' => !$servermode
         && \mod_interactivevideo\local\report_population::interaction_sort_allowed((int) $course->id, $group),
     // The sorts the server applies; every other column is not sortable in server mode.
-    'sortable' => array_keys(\mod_interactivevideo\local\report_page::sort_expressions(
-        \mod_interactivevideo\local\report_rows::report_fields($reportmodule)
-    )),
+    'sortable' => \mod_flexbook\local\report_descriptor::sortable_columns($context),
 ]]);
 
 echo $OUTPUT->footer();

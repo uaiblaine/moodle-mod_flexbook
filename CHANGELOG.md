@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### The report follows core's user field visibility (version `2026112000`)
+
+- **Moodle 5.3.1 or later only** (`requires 2026100501`, `supported [503, 503]`), the range of the
+  Interactive Video fork this module depends on since its 2026111900. Sites on Moodle 4.5 to 5.2 stay on
+  the previous release, which pairs with Interactive Video 2.4. CI runs the 5.3 job alone, and the tests
+  declare their coverage with PHP attributes instead of docblock annotations.
+- **The report fields setting is a cap, not a grant, in the client-side table too.** The rows
+  `mod_flexbook_get_report_data` sends and the sortable columns the report page offers now carry only the
+  fields core shows the viewer, as Interactive Video's `report_field_visibility` decides them: an identity
+  field (ID number, phone, department, institution, username, email, address) only when it is in
+  `showuseridentity` and the viewer holds `moodle/site:viewuseridentity`; city and country unless
+  `hiddenuserfields` hides them from a viewer without `moodle/course:viewhiddenuserfields`; a custom profile
+  field by its own visibility (`moodle/user:viewalldetails` for a private one). The header, the server-side
+  table and the export already followed it. On a default site, teachers no longer see the ID number, phone,
+  department, institution and username columns the setting used to grant.
+- **Listing email in the setting no longer shows it.** The address reaches a viewer only as an identity field
+  core shows them.
+- Requires the Interactive Video fork at `2026112002`, which ships `report_field_visibility`.
+
 ### Upstream 1.6.1 merged (version `2026110902`, release `1.6.1+`)
 
 - **Upstream's "Show start screen only" is in**: the activity page shows a cover (title, poster, progress,

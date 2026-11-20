@@ -20,6 +20,9 @@ use mod_flexbook\form\base_form;
 use mod_flexbook\form\settings_form;
 use mod_flexbook\tests\fixtures\base_form_probe;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -39,16 +42,16 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php')
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\form\base_form
- * @covers     \mod_flexbook\form\settings_form
- * @covers     ::flexbook_pluginfile_resolve
- * @covers     ::flexbook_can_access_log_file
- * @covers     ::flexbook_output_fragment_format_text
- * @covers     ::flexbook_validate_embed_access
- * @covers     \mod_flexbook\util::resolve_preview
- * @covers     \mod_flexbook\util::import_items
- * @covers     \mod_flexbook\util::import_pack_from_draft
  */
+#[CoversClass(\mod_flexbook\form\base_form::class)]
+#[CoversClass(\mod_flexbook\form\settings_form::class)]
+#[CoversFunction('flexbook_pluginfile_resolve')]
+#[CoversFunction('flexbook_can_access_log_file')]
+#[CoversFunction('flexbook_output_fragment_format_text')]
+#[CoversFunction('flexbook_validate_embed_access')]
+#[CoversMethod(\mod_flexbook\util::class, 'resolve_preview')]
+#[CoversMethod(\mod_flexbook\util::class, 'import_items')]
+#[CoversMethod(\mod_flexbook\util::class, 'import_pack_from_draft')]
 final class security_audit_test extends \advanced_testcase {
     use flexbook_fixture;
 

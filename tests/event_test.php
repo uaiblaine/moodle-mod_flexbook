@@ -18,6 +18,8 @@ namespace mod_flexbook;
 
 use mod_flexbook\external\actions;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -37,13 +39,13 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @runTestsInSeparateProcesses
- * @covers     \mod_flexbook\event\interaction_created
- * @covers     \mod_flexbook\event\interaction_deleted
- * @covers     \mod_flexbook\event\interaction_updated
- * @covers     \mod_flexbook\event\progress_deleted
- * @covers     \mod_flexbook\event\xp_overridden
  */
+#[RunTestsInSeparateProcesses]
+#[CoversClass(\mod_flexbook\event\interaction_created::class)]
+#[CoversClass(\mod_flexbook\event\interaction_deleted::class)]
+#[CoversClass(\mod_flexbook\event\interaction_updated::class)]
+#[CoversClass(\mod_flexbook\event\progress_deleted::class)]
+#[CoversClass(\mod_flexbook\event\xp_overridden::class)]
 final class event_test extends \advanced_testcase {
     use flexbook_fixture;
 

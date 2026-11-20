@@ -16,6 +16,9 @@
 
 namespace mod_flexbook;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
@@ -31,20 +34,18 @@ require_once(__DIR__ . '/fixtures/servergraded_bare_contenttype.php');
  * The fixture type fbtestfixture_graded keeps its answer key in text2 and strips it in learner_item();
  * richtext, which strips nothing and is not server-graded, is the control throughout.
  *
- * Metadata stays in docblocks while the plugin supports 4.5, whose moodle-cs cannot see attributes.
- *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \mod_flexbook\util::item_edit_capability
- * @covers     \mod_flexbook\util::save_progress
- * @covers     \mod_flexbook\util::record_graded_completion
- * @covers     \mod_flexbook\util::get_completion_inputs
- * @covers     \flexbook_output_fragment_getcontent
- * @covers     \mod_flexbook\external\actions::save_log
- * @covers     \mod_flexbook\external\actions::upload_recording
- * @covers     \mod_flexbook\external\actions::delete_own_completion_data
  */
+#[CoversMethod(\mod_flexbook\util::class, 'item_edit_capability')]
+#[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
+#[CoversMethod(\mod_flexbook\util::class, 'record_graded_completion')]
+#[CoversMethod(\mod_flexbook\util::class, 'get_completion_inputs')]
+#[CoversClass(\flexbook_output_fragment_getcontent::class)]
+#[CoversMethod(\mod_flexbook\external\actions::class, 'save_log')]
+#[CoversMethod(\mod_flexbook\external\actions::class, 'upload_recording')]
+#[CoversMethod(\mod_flexbook\external\actions::class, 'delete_own_completion_data')]
 final class server_graded_items_test extends \advanced_testcase {
     /** @var string The answer key the fixture type keeps in text2. */
     private const KEY = 'the correct answer is B';
