@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### An override on the activity reaches the report's user columns (version `2026112001`)
+
+- Requires the Interactive Video fork at `2026112004`, which decides every report user field in the activity's
+  module context. Before it, a prohibit of `moodle/site:viewuseridentity` (or `moodle/course:viewhiddenuserfields`)
+  on the activity alone, with the course allowing it, still let the report fields through: the shared filter decided
+  them in the course context. This module's own calls already passed the module context, so its code does not
+  change; the header, the server-side table and the export are the fork's classes and follow from the new floor.
+
 ### The report follows core's user field visibility (version `2026112000`)
 
 - **Moodle 5.3.1 or later only** (`requires 2026100501`, `supported [503, 503]`), the range of the

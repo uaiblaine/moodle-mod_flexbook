@@ -11,7 +11,7 @@ Built with similar concepts and architecture as the Interactive Video plugin, Fl
   `$plugin->requires = 2026100501` and `$plugin->supported = [503, 503]`, the same range as
   mod_interactivevideo, on which Flexbook depends. Earlier releases of this fork supported 4.5 to 5.3.
 - **PHP 8.2 or later**, the minimum for Moodle 5.3.
-- **[mod_interactivevideo](https://github.com/uaiblaine/moodle-mod_interactivevideo) 2026112002 or
+- **[mod_interactivevideo](https://github.com/uaiblaine/moodle-mod_interactivevideo) 2026112004 or
   later** (`$plugin->dependencies` in `version.php`), as a hard dependency — Flexbook's classes
   extend its `interactivevideo_util`, its report pages and exports are built on its shared report
   classes, its content types are Interactive Video's `ivplugin_*` subplugins, and the content-type
