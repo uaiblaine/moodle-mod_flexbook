@@ -1480,11 +1480,12 @@ export default class Base {
             classes += ' d-none ';
         }
         let title = annotation.formattedtitle;
-        title = title.replace(/'/g, '&apos;')
+        // The title is already HTML; this escapes it once for the single-quoted attribute, ampersands first.
+        title = title.replace(/&/g, '&amp;')
+            .replace(/'/g, '&apos;')
             .replace(/"/g, '&quot;')
             .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/&/g, '&amp;');
+            .replace(/>/g, '&gt;');
         let logourl = null;
         if ($('body').hasClass('kidtheme') && this.prop.component) {
             logourl = M.util.image_url('cicon', this.prop.component);

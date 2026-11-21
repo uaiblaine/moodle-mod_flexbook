@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Ids, grades and client text (version `2026112002`)
+
+- **The interaction form no longer takes id, context or type from the posted advanced settings or hidden
+  type field.** The type comes from the stored interaction, or from the form's content type when creating, and
+  the peer-work score resync follows the stored interaction type.
+- **An activity whose extended completion is an empty string no longer breaks its completion rules.** The
+  settings form stores an empty string when no extended condition is set; the rule descriptions, the sort order
+  and the course module info now read it as no conditions instead of throwing or warning.
+- **Deleting progress clears the learner's gradebook grade.** `delete_progress_by_id()` and
+  `delete_progress_by_ids()` push a null grade for each owner before the completion state is derived, so a grade
+  condition no longer reads the grade of progress that is gone. Other learners' grades are untouched.
+- **The report shows user fields as text.** The identity columns render a standard user field as text on display
+  (a custom profile field keeps the server's formatted HTML), and the learner's name and the column header are
+  escaped in the delete confirmation and its toast. The player's navigation tooltip escapes ampersands first, so
+  an apostrophe in a title no longer shows as `&amp;apos;`.
+
 ### An override on the activity reaches the report's user columns (version `2026112001`)
 
 - Requires the Interactive Video fork at `2026112004`, which decides every report user field in the activity's
