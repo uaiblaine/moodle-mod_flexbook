@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed (version `2026112003`)
+
+- **A report that names a learner outside the teacher's groups says why it shows no answers.** The server refuses
+  such a list whole (separate groups); the content types got a rejected call and showed nothing. The page now asks
+  the teacher to reload it, since group memberships changed since it opened.
+
 ### Content bank scope and usable types (after version `2026112002`)
 
 - **Exporting interactions packs a content bank item's file only for a user who may see it.** The package

@@ -243,6 +243,7 @@ $string['reachedend'] = 'Chegou ao fim';
 $string['removal'] = 'Remoção';
 $string['removal_desc'] = 'Se habilitado, a interação será removida da lista após a conclusão.';
 $string['report'] = 'Relatório';
+$string['reportlogsoutofgroup'] = 'As respostas não puderam ser exibidas: a lista inclui um aluno que não está nos seus grupos. A participação nos grupos pode ter mudado desde que esta página foi aberta; recarregue a página para ver os grupos atuais.';
 $string['reportsettings'] = 'Configurações do relatório';
 $string['rerun'] = 'Reexecutar';
 $string['rerun_desc'] = 'Se habilitado, o conteúdo da interação será redefinido quando ela for iniciada novamente. Caso contrário, o conteúdo será mantido.';
