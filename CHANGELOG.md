@@ -21,6 +21,10 @@ All notable changes to this project will be documented in this file.
   item this restore already created, a rebuild from the backup when the item lived in the source course's
   bank (which can leave a second copy of a file the target course already holds), the original item when
   the restorer may use it, or no link.
+- **Copying a content bank interaction into another course needs upload rights in that course's bank.** The
+  copy is created in the destination course's content bank, which `can_copy()` on the source never looked
+  at. The content type, in the destination course's context, must now also allow `can_upload()`; when it
+  does not, nothing is created there and the copied interaction keeps no link to the source course's item.
 
 ### Ids, groups, grades and client text (version `2026112002`)
 

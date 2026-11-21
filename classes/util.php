@@ -1605,7 +1605,10 @@ class util extends \interactivevideo_util {
             $content = $contentbank->get_content_from_id($record->id);
             $contenttype = $content->get_content_type_instance();
             $context = \context::instance_by_id($record->contextid, MUST_EXIST);
-            if (!$contenttype->can_copy($content)) {
+            // The copy is created in the destination course's bank, which can_copy() never looks at.
+            $destinationclass = get_class($contenttype);
+            $destination = new $destinationclass($newcoursecontext);
+            if (!$contenttype->can_copy($content) || !$destination->can_upload()) {
                 return $item;
             }
             $crecord = $content->get_content();

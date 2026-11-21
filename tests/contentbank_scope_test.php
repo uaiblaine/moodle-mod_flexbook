@@ -28,17 +28,19 @@ require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_contenttype.p
 require_once($CFG->dirroot . '/contentbank/tests/fixtures/testable_content.php');
 
 /**
- * Export carries a content bank item only where its user may have it.
+ * Export and copy carry a content bank item only where its user may have it.
  *
- * The same cases as mod_interactivevideo's download_annotations_test, against this plugin's packer (.fbz):
- * an exported package holds an item's file only for a user the content bank would show the item to, and
- * the export leaves nothing in tempdir.
+ * The same cases as mod_interactivevideo's download_annotations_test and import_annotations_test, against
+ * this plugin's packer (.fbz) and importer: an exported package holds an item's file only for a user the
+ * content bank would show the item to, the export leaves nothing in tempdir, and an interaction copied into
+ * another course gets a copy of its item only where the user may add to that course's bank.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversMethod(\mod_flexbook\util::class, 'download_items')]
+#[CoversMethod(\mod_flexbook\util::class, 'import_items')]
 final class contentbank_scope_test extends \advanced_testcase {
     use flexbook_fixture;
 
@@ -175,5 +177,99 @@ final class contentbank_scope_test extends \advanced_testcase {
 
         $this->assertContains($this->entry($used, 'used.h5p'), $names, 'control: the package was built from a temp file');
         $this->assertSame($before, glob($pattern));
+    }
+
+    /**
+     * An H5P item in a course's content bank, created from core's fixture.
+     *
+     * @param \stdClass $course The course.
+     * @param \stdClass $author Its author, who must be the current user.
+     * @return int The item id.
+     */
+    private function create_h5p(\stdClass $course, \stdClass $author): int {
+        global $CFG;
+        $file = get_file_storage()->create_file_from_pathname([
+            'contextid' => \context_user::instance($author->id)->id,
+            'component' => 'user',
+            'filearea' => 'draft',
+            'itemid' => file_get_unused_draft_itemid(),
+            'filepath' => '/',
+            'filename' => 'greeting-card.h5p',
+        ], $CFG->dirroot . '/h5p/tests/fixtures/greeting-card.h5p');
+        $content = (new \core_contentbank\contentbank())->create_content_from_file(
+            \context_course::instance($course->id),
+            (int) $author->id,
+            $file
+        );
+        return (int) $content->get_id();
+    }
+
+    /**
+     * A copy into a course whose bank the user may not add to copies nothing and leaves no contentid.
+     *
+     * The control copies the same interaction into a course where the teacher may upload, and the item
+     * arrives there as a new item. The refused course prohibits the upload capability in its own context
+     * only, so the source course's item stays copyable.
+     *
+     * @return void
+     */
+    public function test_a_copy_needs_upload_in_the_destination_bank(): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $source = $this->create_flexbook([], $course);
+        $teacher = $generator->create_and_enrol($course, 'editingteacher');
+        $this->setUser($teacher);
+        $contentid = $this->create_h5p($course, $teacher);
+        $item = $this->create_item($source, ['type' => 'contentbank', 'title' => 'linked', 'contentid' => $contentid]);
+        $roleid = (int) $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
+
+        $copy = function (bool $refuse) use ($generator, $teacher, $source, $item, $roleid): array {
+            global $PAGE;
+            $destination = $generator->create_course();
+            $generator->enrol_user($teacher->id, $destination->id, 'editingteacher');
+            $destinationcontext = \context_course::instance($destination->id);
+            if ($refuse) {
+                assign_capability('moodle/contentbank:upload', CAP_PROHIBIT, $roleid, $destinationcontext->id, true);
+            }
+            $target = $this->create_flexbook([], $destination);
+            \cache::make('core', 'contentbank_context_extensions')->purge();
+            // The import sets the page context, which a second import in one test may not change.
+            $PAGE = new \moodle_page();
+            util::import_items(
+                $source->courseid,
+                $target->courseid,
+                $target->cmid,
+                $source->cmid,
+                $target->id,
+                [$item],
+                $target->contextid
+            );
+            return [$destinationcontext, $target];
+        };
+        $link = function (\stdClass $target) use ($DB) {
+            return $DB->get_field(
+                'flexbook_items',
+                'contentid',
+                ['annotationid' => $target->id, 'title' => 'linked'],
+                MUST_EXIST
+            );
+        };
+
+        [$destinationcontext, $target] = $copy(false);
+        $copied = $link($target);
+        $this->assertNotNull($copied, 'control: the item is copied');
+        $this->assertNotEquals($contentid, $copied, 'control: the item is copied, not linked');
+        $this->assertEquals(
+            $destinationcontext->id,
+            $DB->get_field('contentbank_content', 'contextid', ['id' => $copied], MUST_EXIST),
+            'control: the copy lives in the destination course'
+        );
+
+        $before = $DB->count_records('contentbank_content');
+        [$destinationcontext, $target] = $copy(true);
+        $this->assertFalse(has_capability('moodle/contentbank:upload', $destinationcontext), 'precondition');
+        $this->assertNull($link($target), 'an item the teacher may not add to the destination leaves no contentid');
+        $this->assertSame($before, $DB->count_records('contentbank_content'), 'and nothing is created there');
     }
 }
