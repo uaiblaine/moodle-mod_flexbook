@@ -45,6 +45,8 @@ final class form_client_values_test extends \advanced_testcase {
     protected function setUp(): void {
         parent::setUp();
         $this->resetAfterTest();
+        // A save refuses a type the stored list leaves out, so the suite must not depend on the site's list.
+        set_config('enablecontenttypes', \mod_flexbook\local\installed_contenttypes::get_default_enabled(), 'mod_flexbook');
         $generator = $this->getDataGenerator();
         $owncourse = $generator->create_course();
         $foreigncourse = $generator->create_course();
@@ -240,5 +242,36 @@ final class form_client_values_test extends \advanced_testcase {
 
         $this->assertNotEquals((int) $this->own->item->id, (int) $saved->id);
         $this->assertSame('richtext', $DB->get_field('flexbook_items', 'type', ['id' => $saved->id]));
+    }
+
+    /**
+     * A save of a type the site does not enable is refused, on edit and on create.
+     *
+     * The content types' forms write what get_data() returns without calling the base save, so the
+     * refusal has to come from there. The control is the same save while the type is enabled.
+     *
+     * @return void
+     */
+    public function test_an_unusable_type_is_refused_on_save(): void {
+        global $DB;
+        $this->submit(['title' => 'Usable']);
+        $this->assertSame(
+            'Usable',
+            $DB->get_field('flexbook_items', 'title', ['id' => $this->own->item->id]),
+            'control: a usable type saves'
+        );
+        $before = $DB->count_records('flexbook_items', ['annotationid' => $this->own->instance->id]);
+
+        set_config('enablecontenttypes', 'ivplugin_iframe', 'mod_flexbook');
+        foreach (['edit' => ['title' => 'Refused'], 'create' => ['id' => 0, 'title' => 'Refused']] as $name => $fields) {
+            try {
+                $this->submit($fields);
+                $this->fail("the {$name} saved a disabled type");
+            } catch (\moodle_exception $e) {
+                $this->assertSame('contenttypeunknown', $e->errorcode, $name);
+            }
+        }
+        $this->assertSame('Usable', $DB->get_field('flexbook_items', 'title', ['id' => $this->own->item->id]));
+        $this->assertSame($before, $DB->count_records('flexbook_items', ['annotationid' => $this->own->instance->id]));
     }
 }

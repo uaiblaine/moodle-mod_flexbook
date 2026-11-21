@@ -25,6 +25,11 @@ All notable changes to this project will be documented in this file.
   copy is created in the destination course's content bank, which `can_copy()` on the source never looked
   at. The content type, in the destination course's context, must now also allow `can_upload()`; when it
   does not, nothing is created there and the copied interaction keeps no link to the source course's item.
+- **Saving an interaction refuses a content type the site does not enable or has not activated.** The
+  chooser hid such a type, but the interaction form's save never checked it. The check sits in the form's
+  `get_data()`, the one step every content type's form passes through, on the type derived from the stored
+  interaction or the form class. Content types' own tests that save through their Flexbook form now need
+  their type in `mod_flexbook/enablecontenttypes` (an unset setting enables every installed type).
 
 ### Ids, groups, grades and client text (version `2026112002`)
 
