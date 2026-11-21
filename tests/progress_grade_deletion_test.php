@@ -115,7 +115,8 @@ final class progress_grade_deletion_test extends \advanced_testcase {
         $this->resetAfterTest();
         [$instance, $first, $second, $firstrow] = $this->setup_two_graded_learners();
 
-        util::delete_progress_by_id(\context_module::instance($instance->cmid)->id, $firstrow->id, $instance->course, $instance->cmid);
+        $contextid = \context_module::instance($instance->cmid)->id;
+        util::delete_progress_by_id($contextid, $firstrow->id, $instance->course, $instance->cmid);
 
         $this->assertNull($this->grade($instance, (int) $first->id));
         $this->assertEqualsWithDelta(100.0, $this->grade($instance, (int) $second->id), 0.01);
@@ -130,7 +131,8 @@ final class progress_grade_deletion_test extends \advanced_testcase {
         $this->resetAfterTest();
         [$instance, $first, $second, $firstrow] = $this->setup_two_graded_learners();
 
-        util::delete_progress_by_ids(\context_module::instance($instance->cmid)->id, [$firstrow->id], $instance->course, $instance->cmid);
+        $contextid = \context_module::instance($instance->cmid)->id;
+        util::delete_progress_by_ids($contextid, [$firstrow->id], $instance->course, $instance->cmid);
 
         $this->assertNull($this->grade($instance, (int) $first->id));
         $this->assertEqualsWithDelta(100.0, $this->grade($instance, (int) $second->id), 0.01);
