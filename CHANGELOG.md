@@ -4,8 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Ids, grades and client text (version `2026112002`)
+### Ids, groups, grades and client text (version `2026112002`)
 
+- **Separate groups now apply to every web service acting on one learner's data** (progress, interaction data,
+  logs, completion deletion, the XP override) and to log files. A role without `moodle/site:accessallgroups`
+  reaches only the learners it shares a group with, and a learner in no group is out of its reach, as in core. A
+  learner's own data, visible groups and no groups are unchanged.
 - **The interaction form no longer takes id, context or type from the posted advanced settings or hidden
   type field.** The type comes from the stored interaction, or from the form's content type when creating, and
   the peer-work score resync follows the stored interaction type.
