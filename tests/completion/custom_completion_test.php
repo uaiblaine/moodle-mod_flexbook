@@ -146,6 +146,28 @@ final class custom_completion_test extends \advanced_testcase {
     }
 
     /**
+     * An activity whose extended completion is the empty string describes and sorts its rules without an exception.
+     *
+     * The settings form stores an empty string, not "{}", when no extended condition is set.
+     *
+     * @return void
+     */
+    public function test_empty_extendedcompletion_means_no_extended_rules(): void {
+        $this->resetAfterTest();
+
+        $flexbook = $this->create_tracked_flexbook(['completionpercentage' => 50, 'extendedcompletion' => '']);
+        $user = $this->getDataGenerator()->create_user();
+        $completion = new custom_completion($this->cm_info($flexbook), (int) $user->id);
+
+        $descriptions = $completion->get_custom_rule_descriptions();
+        $this->assertArrayHasKey('completionpercentage', $descriptions);
+        $this->assertArrayNotHasKey('nonexistent', $descriptions);
+        $order = $completion->get_sort_order();
+        $this->assertSame('completionview', $order[0]);
+        $this->assertContains('completionusegrade', $order);
+    }
+
+    /**
      * A rule the activity does not use is refused with a moodle_exception, not a PHP Error.
      *
      * Named exception on purpose: the unqualified throw this file used to carry resolved to
