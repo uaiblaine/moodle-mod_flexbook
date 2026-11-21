@@ -2805,6 +2805,9 @@ class util extends \interactivevideo_util {
         // The row's own learner, whether or not they had logs: their activity completion read this row.
         if ($owner) {
             $userids = array_values(array_unique(array_merge($userids, [(int) $owner])));
+            /* With no progress left there is no grade. Before the completion state below, which a grade
+               condition derives from the gradebook. No XP and no maximum write a null raw grade. */
+            self::push_grade_from_xp($cmid, (int) $owner, 0.0, 0.0);
         }
 
         // Update completion state.
@@ -2867,6 +2870,11 @@ class util extends \interactivevideo_util {
         }
         // Every row's own learner too, whether or not they had logs.
         $userids = array_values(array_unique(array_map('intval', array_merge($userids, $owners))));
+
+        // As in delete_progress_by_id(): the owners' grades go before their completion state is derived.
+        foreach (array_values(array_unique(array_map('intval', $owners))) as $userid) {
+            self::push_grade_from_xp($cmid, $userid, 0.0, 0.0);
+        }
 
         // Update completion state.
         $cm = get_coursemodule_from_id('flexbook', $cmid);
