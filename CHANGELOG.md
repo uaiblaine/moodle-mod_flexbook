@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Content bank scope and usable types (after version `2026112002`)
+
+- **Exporting interactions packs a content bank item's file only for a user who may see it.** The package
+  (`.fbz`) used to carry the file of every content bank item an exported interaction points at, so an
+  unlisted item reached an editor the content bank would not show it to. The file is now packed only when
+  Interactive Video's `can_use_content()` holds for the exporting user in the activity's course; the
+  interaction itself is still exported. The export also removes both temporary files `tempnam()` leaves in
+  `tempdir`, on every exit path.
+
 ### Ids, groups, grades and client text (version `2026112002`)
 
 - **Separate groups now apply to every web service acting on one learner's data** (progress, interaction data,
