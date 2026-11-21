@@ -12,6 +12,15 @@ All notable changes to this project will be documented in this file.
   Interactive Video's `can_use_content()` holds for the exporting user in the activity's course; the
   interaction itself is still exported. The export also removes both temporary files `tempnam()` leaves in
   `tempdir`, on every exit path.
+- **A restore binds a content bank item by file hash only when the hash names a file the restorer may use.**
+  The restore looked the target course's bank up by the hash the backup carries. The empty string's hash is
+  every directory entry's, so a backup carrying it bound the interaction to whichever item of the target
+  course came first, unlisted ones included, and a known hash bound an item the restoring user may not see.
+  The empty string and its hash are refused, directory entries are excluded, and a match is bound only when
+  `can_use_content()` holds for the restoring user. A refused match falls through to the existing cases: an
+  item this restore already created, a rebuild from the backup when the item lived in the source course's
+  bank (which can leave a second copy of a file the target course already holds), the original item when
+  the restorer may use it, or no link.
 
 ### Ids, groups, grades and client text (version `2026112002`)
 
