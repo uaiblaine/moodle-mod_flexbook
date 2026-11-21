@@ -228,10 +228,15 @@ class util extends \interactivevideo_util {
      * capability, and fails loudly: silently substituting the caller's own id would send a write
      * meant for one learner to another learner's record.
      *
+     * Under separate groups the other user must also be one the caller may see
+     * ({@see self::require_learner_in_visible_group()}).
+     *
      * @param int $userid The user whose data is being touched.
      * @param \context $context The module context of the activity.
      * @param string $capability The capability required to act on somebody else's data.
      * @return void
+     * @throws \required_capability_exception When the caller lacks the capability.
+     * @throws \moodle_exception groupnotamember when separate groups hide the user from the caller.
      */
     public static function require_user_access($userid, $context, $capability = 'mod/flexbook:viewreport') {
         global $USER;
@@ -239,6 +244,52 @@ class util extends \interactivevideo_util {
             return;
         }
         require_capability($capability, $context);
+        if ($context instanceof \context_module) {
+            self::require_learner_in_visible_group($context, (int) $userid);
+        }
+    }
+
+    /**
+     * Whether the current user may reach a user's data in an activity, as far as groups decide.
+     *
+     * The rule is core's ({@see groups_user_groups_visible()}): under separate groups a caller without
+     * moodle/site:accessallgroups sees only the members of the groups they share in the activity's
+     * grouping, so a learner in no group is seen by nobody short of that capability. Visible groups and
+     * no groups restrict nothing. The caller's own data is never restricted, nor the guest account's:
+     * preview acts as the guest, so it is nobody's learner data. Whether the caller may act on another
+     * user at all is a capability, which this does not check.
+     *
+     * @param \context_module $context The activity's module context.
+     * @param int $userid The user whose data is being reached.
+     * @return bool
+     */
+    public static function learner_in_visible_group(\context_module $context, int $userid): bool {
+        global $USER;
+        if ($userid === (int) $USER->id || isguestuser($userid)) {
+            return true;
+        }
+        if (has_capability('moodle/site:accessallgroups', $context)) {
+            return true;
+        }
+        [$course, $cm] = get_course_and_cm_from_cmid($context->instanceid);
+        return groups_user_groups_visible($course, $userid, $cm);
+    }
+
+    /**
+     * Require that the caller may see a user under the activity's separate groups.
+     *
+     * The user is the owner of the data acted on, so a caller acting on a stored record passes the
+     * record's owner, never a user id the request carried. See {@see self::learner_in_visible_group()}.
+     *
+     * @param \context_module $context The activity's module context.
+     * @param int $targetuserid The user whose data is being reached.
+     * @return void
+     * @throws \moodle_exception groupnotamember when separate groups hide the user from the caller.
+     */
+    public static function require_learner_in_visible_group(\context_module $context, int $targetuserid): void {
+        if (!self::learner_in_visible_group($context, $targetuserid)) {
+            throw new \moodle_exception('groupnotamember', 'group');
+        }
     }
 
     /**

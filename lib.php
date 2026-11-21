@@ -436,9 +436,13 @@ function flexbook_can_access_log_file($logid, $context, $cmid = 0) {
     if ((int) $log->userid === (int) $USER->id) {
         return true;
     }
-    if (has_capability('mod/flexbook:viewreport', $context)) {
+    if (
+        has_capability('mod/flexbook:viewreport', $context)
+        && \mod_flexbook\util::learner_in_visible_group($context, (int) $log->userid)
+    ) {
         return true;
     }
+    // An allocated peer reviewer is not held to groups: the allocation is the grant.
     if (class_exists(\local_ivpeerwork\access::class)) {
         return \local_ivpeerwork\access::reviewer_can_read('flexbook', (int) $log->id, (int) $USER->id);
     }
