@@ -33,6 +33,15 @@ class base_form extends \core_form\dynamic_form {
     /** @var \stdClass|null The course module this submission writes to, resolved once. */
     private $targetcm = null;
 
+    /** @var \stdClass|null The stored interaction (id, annotationid, cmid, type) when editing one. */
+    private $targetitem = null;
+
+    /** @var string|null The interaction type, resolved once; see authoritative_type(). */
+    private $targettype = null;
+
+    /** @var string[] Keys of the posted advanced JSON that are never merged into the form data. */
+    private const RESERVED_ADVANCED_KEYS = ['id', 'annotationid', 'cmid', 'courseid', 'contextid', 'type'];
+
     /**
      * The course module this form writes to, resolved from the record rather than from the request.
      *
@@ -55,7 +64,7 @@ class base_form extends \core_form\dynamic_form {
 
         $itemid = (int) $this->optional_param('id', 0, PARAM_INT);
         if ($itemid > 0) {
-            [, $cm] = \mod_flexbook\util::resolve_item_context($itemid);
+            [$this->targetitem, $cm] = \mod_flexbook\util::resolve_item_context($itemid);
             $this->targetcm = $cm;
             return $cm;
         }
@@ -75,7 +84,8 @@ class base_form extends \core_form\dynamic_form {
      *
      * contextid is a stored column, not decoration: the content types prepare and save their file
      * areas against it and the fragment renders pluginfile URLs from it, so a row written with a
-     * foreign context serves its files out of that context.
+     * foreign context serves its files out of that context. The type picks the content type that
+     * renders and grades the row, see authoritative_type().
      *
      * @return array Field name => value, keyed as the flexbook_items columns.
      */
@@ -87,7 +97,35 @@ class base_form extends \core_form\dynamic_form {
             'courseid' => (int) $cm->course,
             // From the course module, not get_context_for_dynamic_submission(), which content types override.
             'contextid' => (int) \context_module::instance($cm->id)->id,
+            'type' => $this->authoritative_type(),
         ];
+    }
+
+    /**
+     * The interaction type this form writes, never the one the browser posted.
+     *
+     * Editing, the stored row's type: a form cannot turn an interaction into another type. Creating,
+     * the type whose content type declares this form class as its flexbook form. A form no enabled
+     * content type declares gets the empty type.
+     *
+     * @return string The interaction type name.
+     */
+    private function authoritative_type(): string {
+        if ($this->targettype === null) {
+            $this->get_target_cm();
+            $this->targettype = '';
+            if ($this->targetitem !== null) {
+                $this->targettype = (string) $this->targetitem->type;
+            } else {
+                foreach (\mod_flexbook\util::get_all_activitytypes_unfiltered() as $properties) {
+                    if (ltrim((string) ($properties['fbform'] ?? ''), '\\') === static::class) {
+                        $this->targettype = (string) $properties['name'];
+                        break;
+                    }
+                }
+            }
+        }
+        return $this->targettype;
     }
 
     /**
@@ -191,7 +229,6 @@ class base_form extends \core_form\dynamic_form {
         }
         $data->contentform = $this->optional_param('content', '', PARAM_RAW);
         $data->iframeurl = $this->optional_param('iframeurl', '', PARAM_TEXT);
-        $data->type = $this->optional_param('type', 'richtext', PARAM_TEXT);
         $data->contentid = $this->optional_param('contentid', null, PARAM_INT);
         $data->completiontracking = $this->optional_param('completiontracking', null, PARAM_TEXT);
         $data->xp = $this->optional_param('xp', null, PARAM_INT);
@@ -239,9 +276,17 @@ class base_form extends \core_form\dynamic_form {
         // Advanced settings: is a single field that contains all the advanced settings.
         if (is_object($advancedsettings)) {
             foreach ($advancedsettings as $key => $value) {
-                $data->{$key} = $value;
+                if (!in_array((string) $key, self::RESERVED_ADVANCED_KEYS, true)) {
+                    $data->{$key} = $value;
+                }
             }
         }
+        /* The posted JSON is the browser's, and the content types prepare their draft areas from
+           $data->contextid and $data->id right after this: only the derived values may reach them. */
+        foreach ($this->authoritative_fields() as $field => $value) {
+            $data->{$field} = $value;
+        }
+        $data->id = $this->targetitem !== null ? (int) $this->targetitem->id : 0;
         // Prefilled against the activity the form was authorised for, not the posted annotationid.
         $data = \mod_interactivevideo\local\outcome_mapping::flatten_for_form(
             $data,

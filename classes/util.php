@@ -2399,7 +2399,9 @@ class util extends \interactivevideo_util {
             }
         }
 
-        if ($type === 'peerwork' && $completionid && class_exists(\local_ivpeerwork\score::class)) {
+        // The stored row's type, not the posted one: a forged label must not resync another item's score.
+        $storedtype = (string) ($completioninputs['types'][$toggledid] ?? '');
+        if ($storedtype === 'peerwork' && $completionid && class_exists(\local_ivpeerwork\score::class)) {
             \local_ivpeerwork\score::sync('flexbook', (int) $userid, (int) $completionid);
         }
 
