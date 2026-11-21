@@ -38,6 +38,29 @@ import {patchReportViewXp} from 'mod_interactivevideo/report_view';
 import {isGlobalInteraction} from '../interaction-utils';
 import {shouldShowInstructions} from '../instructions';
 import {notifyFilterContentUpdated as notifyFilter} from 'core_filters/events';
+import Notification from 'core/notification';
+
+/** @type {boolean} Whether this page has already said why the answers of a list were refused. */
+let logsRefusalShown = false;
+
+/**
+ * Say once per page why a content type shows no answers: mod_flexbook_get_logs refuses a whole list naming a learner
+ * the caller may not see under separate groups (util::require_user_access()), which on a page left open means that
+ * group memberships changed since it loaded. Any other failure is shown with the server's own message.
+ *
+ * @param {Object} error The web service's exception: errorcode, message.
+ * @returns {Promise<void>}
+ */
+const showLogsRefusal = async(error) => {
+    if (logsRefusalShown) {
+        return;
+    }
+    logsRefusalShown = true;
+    const message = error?.errorcode === 'groupnotamember'
+        ? await getString('reportlogsoutofgroup', 'mod_flexbook')
+        : (error?.message || await getString('anerroroccured', 'mod_flexbook'));
+    Notification.addNotification({message, type: 'error'});
+};
 
 /**
  * Whether the current page is an IV/Flexbook completion report.
@@ -1723,16 +1746,22 @@ export default class Base {
     async getLogs(annotation, userids) {
         let self = this;
         userids = userids.join(',');
-        const logs = await Ajax.call([{
-            methodname: 'mod_flexbook_get_logs',
-            args: {
-                contextid: M.cfg.contextid,
-                userids: userids,
-                annotationid: annotation.id,
-                type: self.prop.name,
-                cmid: self.cm,
-            }
-        }])[0];
+        let logs;
+        try {
+            logs = await Ajax.call([{
+                methodname: 'mod_flexbook_get_logs',
+                args: {
+                    contextid: M.cfg.contextid,
+                    userids: userids,
+                    annotationid: annotation.id,
+                    type: self.prop.name,
+                    cmid: self.cm,
+                }
+            }])[0];
+        } catch (error) {
+            showLogsRefusal(error);
+            return [];
+        }
         if (logs.status == 'success') {
             return JSON.parse(logs.data);
         } else {

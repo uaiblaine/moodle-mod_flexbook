@@ -243,6 +243,7 @@ $string['reachedend'] = 'Reached end';
 $string['removal'] = 'Removal';
 $string['removal_desc'] = 'If enabled, the interaction will be removed from the list after completion.';
 $string['report'] = 'Report';
+$string['reportlogsoutofgroup'] = 'The answers could not be shown: the list includes a learner who is not in your groups. Group memberships may have changed since this page was opened; reload the page to see the current groups.';
 $string['reportsettings'] = 'Report settings';
 $string['rerun'] = 'Re-run';
 $string['rerun_desc'] = 'If enabled, the interaction content will be reset when it is launched again. Otherwise, the content will be retained.';
