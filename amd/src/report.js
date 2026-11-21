@@ -47,6 +47,14 @@ import {init as initExport} from 'mod_interactivevideo/report_tab_export';
 import Base from 'mod_flexbook/type/base';
 
 /**
+ * Escape text for HTML, for a learner's name or an interaction title placed in a confirmation or a toast.
+ *
+ * @param {*} text
+ * @returns {string}
+ */
+const escapeText = (text) => $('<div>').text(String(text ?? '')).html();
+
+/**
  * Resolve the interaction type icon class from annotation prop JSON.
  *
  * @param {Object} annotation
@@ -245,15 +253,18 @@ const init = async(config) => {
     if ($identitycolumn.length > 0) {
         $identitycolumn.each(function() {
             let $this = $(this);
+            // A user field is plain text, which the learner may be able to edit; a custom field's
+            // formatted value is HTML the server rendered.
+            const plainText = (data, type) => (type === 'display' ? $.fn.dataTable.render.text().display(data) : data);
             columns.push({
                 data: $(this).attr('id'),
                 render: function(data, type, row) {
                     if (!row.customfields) {
-                        return data;
+                        return plainText(data, type);
                     }
                     let field = row.customfields.find(x => x.shortname === $this.attr('id').replace('profile_field_', ''));
                     if (!field) {
-                        return data;
+                        return plainText(data, type);
                     }
                     if (type === 'display') {
                         return field.formatted !== undefined ? field.formatted : data;
@@ -642,10 +653,10 @@ const init = async(config) => {
         }
         let rowData = tabledata.row($this.closest('tr')).data();
         let userid = rowData.id;
-        let userfullname = rowData.fullname;
+        let userfullname = escapeText(rowData.fullname);
         let recordid = rowData.completionid;
         let cellIndex = $this.index();
-        let title = $this.closest('table').find('th').eq(cellIndex).text();
+        let title = escapeText($this.closest('table').find('th').eq(cellIndex).text());
 
         const deleteCompletionData = async() => {
             // A confirmed delete runs once, however often the button is pressed while it does.

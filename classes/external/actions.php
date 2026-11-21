@@ -865,6 +865,8 @@ class actions extends external_api {
             if ((int) $completion->cmid !== (int) $cm->id) {
                 throw new \moodle_exception('nopermission', 'error', '', $context->id);
             }
+            // Before any row goes, so a batch naming one learner out of reach deletes nothing.
+            util::require_learner_in_visible_group($context, (int) $completion->userid);
             if (!$caneditreport) {
                 if (!$allowdeleteprogress || $completion->userid != $USER->id) {
                     throw new \moodle_exception('nopermission', 'error', '', $context->id);
@@ -1006,6 +1008,7 @@ class actions extends external_api {
 
         [$record, , $context] = util::resolve_completion_context($id);
         self::require_in_context($context, 'mod/flexbook:editreport');
+        util::require_learner_in_visible_group($context, (int) $record->userid);
 
         $result = util::delete_completion_data($id, $itemid, $userid, $context->id);
         $resdecode = json_decode($result);
@@ -1075,8 +1078,9 @@ class actions extends external_api {
             'reportview' => $reportview,
         ]);
 
-        [, , $context] = util::resolve_completion_context($id);
+        [$record, , $context] = util::resolve_completion_context($id);
         self::require_in_context($context, 'mod/flexbook:editreport');
+        util::require_learner_in_visible_group($context, (int) $record->userid);
 
         $result = util::override_completion_xp($id, $itemid, $userid, $context->id, $xp, $courseid, $reportview);
         $resdecode = json_decode($result);
