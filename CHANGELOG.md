@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Content bank scope and usable types (after version `2026112002`)
+
+- **Exporting interactions packs a content bank item's file only for a user who may see it.** The package
+  (`.fbz`) used to carry the file of every content bank item an exported interaction points at, so an
+  unlisted item reached an editor the content bank would not show it to. The file is now packed only when
+  Interactive Video's `can_use_content()` holds for the exporting user in the activity's course; the
+  interaction itself is still exported. The export also removes both temporary files `tempnam()` leaves in
+  `tempdir`, on every exit path.
+- **A restore binds a content bank item by file hash only when the hash names a file the restorer may use.**
+  The restore looked the target course's bank up by the hash the backup carries. The empty string's hash is
+  every directory entry's, so a backup carrying it bound the interaction to whichever item of the target
+  course came first, unlisted ones included, and a known hash bound an item the restoring user may not see.
+  The empty string and its hash are refused, directory entries are excluded, and a match is bound only when
+  `can_use_content()` holds for the restoring user. A refused match falls through to the existing cases: an
+  item this restore already created, a rebuild from the backup when the item lived in the source course's
+  bank (which can leave a second copy of a file the target course already holds), the original item when
+  the restorer may use it, or no link.
+- **Copying a content bank interaction into another course needs upload rights in that course's bank.** The
+  copy is created in the destination course's content bank, which `can_copy()` on the source never looked
+  at. The content type, in the destination course's context, must now also allow `can_upload()`; when it
+  does not, nothing is created there and the copied interaction keeps no link to the source course's item.
+- **Saving an interaction refuses a content type the site does not enable or has not activated.** The
+  chooser hid such a type, but the interaction form's save never checked it. The check sits in the form's
+  `get_data()`, the one step every content type's form passes through, on the type derived from the stored
+  interaction or the form class. Content types' own tests that save through their Flexbook form now need
+  their type in `mod_flexbook/enablecontenttypes` (an unset setting enables every installed type).
+
 ### Ids, groups, grades and client text (version `2026112002`)
 
 - **Separate groups now apply to every web service acting on one learner's data** (progress, interaction data,

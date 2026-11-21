@@ -185,10 +185,12 @@ class base_form extends \core_form\dynamic_form {
      * Forced here rather than in process_dynamic_submission() because the local_iv* content types
      * reimplement that method without calling parent and write what get_data() returns: this is
      * the one join point every form shares. The content bank check repeats validation() as a
-     * backstop for a content type whose validation() does not call parent.
+     * backstop for a content type whose validation() does not call parent. The type is the derived
+     * one, so the usable-type check here refuses a disabled or unactivated type on every save path.
      *
      * @return \stdClass|null The submitted data, or null when the form did not validate.
-     * @throws \moodle_exception When the data newly names a content bank item this course may not use.
+     * @throws \moodle_exception When the type is not one the site may use, or the data newly names a
+     *     content bank item this course may not use.
      */
     public function get_data() {
         $data = parent::get_data();
@@ -198,6 +200,7 @@ class base_form extends \core_form\dynamic_form {
         foreach ($this->authoritative_fields() as $field => $value) {
             $data->{$field} = $value;
         }
+        \mod_flexbook\util::require_usable_type($data->type);
         if ($this->is_unusable_new_content($data->contentid ?? 0)) {
             throw new \moodle_exception('invalidcontentid', 'ivplugin_contentbank');
         }

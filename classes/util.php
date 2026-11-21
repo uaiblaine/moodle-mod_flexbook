@@ -1478,8 +1478,9 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('selectinteraction', 'mod_interactivevideo');
         }
 
-        $items = array_map(function ($item) use ($contextid, $fs, $coursecontextid) {
+        $items = array_map(function ($item) use ($contextid, $fs, $coursecontextid, $courseid) {
             $item = (object) $item;
+            $item->id = (int) ($item->id ?? 0);
             $item->files = [];
             foreach (self::ITEM_FILEAREAS as $area) {
                 $areafiles = $fs->get_area_files($contextid, 'mod_flexbook', $area, $item->id, 'id ASC', false);
@@ -1496,9 +1497,14 @@ class util extends \interactivevideo_util {
                     ];
                 }
             }
-            // Content bank files live in the course context.
-            if ($item->type === 'contentbank' && !empty($item->contentid)) {
-                $cbfiles = $fs->get_area_files($coursecontextid, 'contentbank', 'public', $item->contentid);
+            // Content bank files live in the course context. An unlisted item stays out of the package
+            // for anyone the content bank would not show it to.
+            $contentid = (int) ($item->contentid ?? 0);
+            if (
+                ($item->type ?? '') === 'contentbank' && $contentid > 0
+                && \ivplugin_contentbank\main::can_use_content($contentid, (int) $courseid)
+            ) {
+                $cbfiles = $fs->get_area_files($coursecontextid, 'contentbank', 'public', $contentid);
                 foreach ($cbfiles as $file) {
                     if ($file->get_filename() === '.') {
                         continue;
@@ -1546,27 +1552,36 @@ class util extends \interactivevideo_util {
 
         // Build the .fbz archive.
         $zipper = new \zip_packer();
-        $tempzip = tempnam($CFG->tempdir, (string) $cmid) . '.fbz';
-        $archived = [];
-        foreach ($archivefiles as $file) {
-            $name = clean_param('$$' . $file->get_itemid() . '$$' . $file->get_filename(), PARAM_FILE);
-            $archived[$name] = $file;
-        }
-        $archived['items.json'] = $jsonfile;
-        $zipper->archive_to_pathname($archived, $tempzip);
+        // The name tempnam() reserves is a file of its own, so both it and the archive need removing.
+        $tempbase = tempnam($CFG->tempdir, (string) $cmid);
+        $tempzip = $tempbase . '.fbz';
+        try {
+            $archived = [];
+            foreach ($archivefiles as $file) {
+                $name = clean_param('$$' . $file->get_itemid() . '$$' . $file->get_filename(), PARAM_FILE);
+                $archived[$name] = $file;
+            }
+            $archived['items.json'] = $jsonfile;
+            $zipper->archive_to_pathname($archived, $tempzip);
 
-        $zipdraftid = file_get_unused_draft_itemid();
-        $zipinfo = [
-            'contextid' => $usercontext->id,
-            'component' => 'user',
-            'filearea' => 'draft',
-            'itemid' => $zipdraftid,
-            'filepath' => '/',
-            'filename' => $cmid . '.fbz',
-        ];
-        $fs->delete_area_files($usercontext->id, 'user', 'draft', $zipdraftid);
-        $fs->create_file_from_pathname($zipinfo, $tempzip);
-        @unlink($tempzip);
+            $zipdraftid = file_get_unused_draft_itemid();
+            $zipinfo = [
+                'contextid' => $usercontext->id,
+                'component' => 'user',
+                'filearea' => 'draft',
+                'itemid' => $zipdraftid,
+                'filepath' => '/',
+                'filename' => $cmid . '.fbz',
+            ];
+            $fs->delete_area_files($usercontext->id, 'user', 'draft', $zipdraftid);
+            $fs->create_file_from_pathname($zipinfo, $tempzip);
+        } finally {
+            foreach ([$tempzip, $tempbase] as $temppath) {
+                if (is_string($temppath) && file_exists($temppath)) {
+                    unlink($temppath);
+                }
+            }
+        }
 
         return \moodle_url::make_draftfile_url($zipdraftid, '/', $cmid . '.fbz')->out(false);
     }
@@ -1590,7 +1605,10 @@ class util extends \interactivevideo_util {
             $content = $contentbank->get_content_from_id($record->id);
             $contenttype = $content->get_content_type_instance();
             $context = \context::instance_by_id($record->contextid, MUST_EXIST);
-            if (!$contenttype->can_copy($content)) {
+            // The copy is created in the destination course's bank, which can_copy() never looks at.
+            $destinationclass = get_class($contenttype);
+            $destination = new $destinationclass($newcoursecontext);
+            if (!$contenttype->can_copy($content) || !$destination->can_upload()) {
                 return $item;
             }
             $crecord = $content->get_content();
