@@ -16,12 +16,14 @@
 
 namespace mod_flexbook;
 
+use mod_flexbook\local\reconciler_state;
 use mod_flexbook\tests\fixtures\completion_lock_probe;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use mod_flexbook\tests\fixtures\throwing_lock_factory;
 use mod_flexbook\tests\fixtures\tracking_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -46,6 +48,7 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/completion_lock_probe
 #[CoversClass(\mod_flexbook\completion_reconciler::class)]
 #[CoversClass(\mod_flexbook\task\reconcile_completion::class)]
 #[CoversFunction('xmldb_flexbook_upgrade')]
+#[CoversMethod(\mod_flexbook\util::class, 'delete_completion_data')]
 final class completion_reconciler_test extends \advanced_testcase {
     use flexbook_fixture;
 
@@ -112,6 +115,26 @@ final class completion_reconciler_test extends \advanced_testcase {
     private function merged(\stdClass $flexbook, int $userid): bool {
         global $DB;
         return $DB->count_records('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $userid]) === 1;
+    }
+
+    /**
+     * The stored retry list.
+     *
+     * @return array "cmid:userid" => ['n' => int, 'post' => bool]
+     */
+    private function retry_list(): array {
+        return reconciler_state::load()->retry_list();
+    }
+
+    /**
+     * Store a named value of the reconciler's state, as an earlier run would have left it.
+     *
+     * @param string $name One of the reconciler_state names.
+     * @param int $value A unix time.
+     * @return void
+     */
+    private function set_state(string $name, int $value): void {
+        reconciler_state::load()->set($name, (string) $value);
     }
 
     /**
@@ -196,7 +219,7 @@ final class completion_reconciler_test extends \advanced_testcase {
 
         // Without --since or --full, the window starts at the task's watermark less the overlap.
         $this->assertSame(0, completion_reconciler::options_from_cli([])['since'], 'before any run, everything');
-        set_config('reconcile_lastrun', 1000000, 'mod_flexbook');
+        $this->set_state(reconciler_state::LAST_RUN, 1000000);
         $this->assertSame(1000000 - completion_reconciler::WATERMARK_OVERLAP, completion_reconciler::options_from_cli([])['since']);
         $this->assertSame(0, completion_reconciler::options_from_cli(['full' => true])['since']);
     }
@@ -210,7 +233,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $source = file_get_contents(__DIR__ . '/../cli/reconcile_completion.php');
         $this->assertStringContainsString('completion_reconciler::options_from_cli($options)', $source);
         $this->assertStringContainsString('completion_reconciler::reconcile(', $source);
-        foreach (['run_scheduled(', 'set_config(', 'unset_config('] as $call) {
+        foreach (['run_scheduled(', 'set_config(', 'unset_config(', 'reconciler_state'] as $call) {
             $this->assertStringNotContainsString($call, $source, "the command line calls {$call}");
         }
         $this->assertStringContainsString("exit(\$summary['failed'] > 0 ? 1 : 0);", $source);
@@ -231,8 +254,8 @@ final class completion_reconciler_test extends \advanced_testcase {
         $now = time();
         $old = $this->duplicated_learner($flexbook, ['timecreated' => $now - 30 * DAYSECS]);
         $new = $this->duplicated_learner($flexbook, ['timecreated' => $now]);
-        set_config('reconcile_lastrun', $now - 3 * DAYSECS, 'mod_flexbook');
-        set_config('reconcile_lastfull', $now - DAYSECS, 'mod_flexbook');
+        $this->set_state(reconciler_state::LAST_RUN, $now - 3 * DAYSECS);
+        $this->set_state(reconciler_state::LAST_FULL, $now - DAYSECS);
 
         $summary = completion_reconciler::run_scheduled(null, function () use ($now) {
             return $now;
@@ -242,19 +265,19 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame($now - 4 * DAYSECS, $summary['since']);
         $this->assertTrue($this->merged($flexbook, $new), 'the control: the recent pair was merged');
         $this->assertFalse($this->merged($flexbook, $old), 'an incremental run merged rows created before its period');
-        $this->assertEquals($now, get_config('mod_flexbook', 'reconcile_lastrun'));
+        $this->assertEquals($now, reconciler_state::read(reconciler_state::LAST_RUN));
 
         // The command line's --full looks at everyone.
         completion_reconciler::reconcile(completion_reconciler::options_from_cli(['full' => true]));
         $this->assertTrue($this->merged($flexbook, $old));
 
-        set_config('reconcile_lastfull', $now - completion_reconciler::FULL_SWEEP_INTERVAL - 1, 'mod_flexbook');
+        $this->set_state(reconciler_state::LAST_FULL, $now - completion_reconciler::FULL_SWEEP_INTERVAL - 1);
         $summary = completion_reconciler::run_scheduled(null, function () use ($now) {
             return $now + 60;
         });
         $this->assertTrue($summary['full']);
         $this->assertSame(0, $summary['since']);
-        $this->assertEquals($now + 60, get_config('mod_flexbook', 'reconcile_lastfull'));
+        $this->assertEquals($now + 60, reconciler_state::read(reconciler_state::LAST_FULL));
     }
 
     /**
@@ -295,8 +318,8 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertTrue($first['stopped']);
         $this->assertSame(1, $first['windows']);
         $this->assertSame([true, false, false], $state());
-        $this->assertFalse(get_config('mod_flexbook', 'reconcile_lastrun'), 'a stopped run moved the watermark');
-        $this->assertNotEmpty(get_config('mod_flexbook', 'reconcile_cursor'));
+        $this->assertNull(reconciler_state::read(reconciler_state::LAST_RUN), 'a stopped run moved the watermark');
+        $this->assertNotEmpty(reconciler_state::read(reconciler_state::CURSOR));
 
         $second = completion_reconciler::run_scheduled(null, function () {
             return 5000;
@@ -307,9 +330,9 @@ final class completion_reconciler_test extends \advanced_testcase {
         // Merged learners are not pairs any more, so only the windows show a run that started over.
         $this->assertSame(2, $second['windows'], 'the resumed run started over instead of after the cursor');
         $this->assertSame([true, true, true], $state());
-        $this->assertFalse(get_config('mod_flexbook', 'reconcile_cursor'), 'a finished period kept its cursor');
-        $this->assertEquals(1000, get_config('mod_flexbook', 'reconcile_lastrun'), 'the watermark is not the period start');
-        $this->assertEquals(1000, get_config('mod_flexbook', 'reconcile_lastfull'));
+        $this->assertNull(reconciler_state::read(reconciler_state::CURSOR), 'a finished period kept its cursor');
+        $this->assertEquals(1000, reconciler_state::read(reconciler_state::LAST_RUN), 'the watermark is not the period start');
+        $this->assertEquals(1000, reconciler_state::read(reconciler_state::LAST_FULL));
     }
 
     /**
@@ -349,7 +372,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame(1, $next['pairs']);
         $this->assertSame(1, $next['windows'], 'the run after a crash started over');
         $this->assertTrue($this->merged($flexbook, $learners[2]));
-        $this->assertEquals(1000, get_config('mod_flexbook', 'reconcile_lastrun'));
+        $this->assertEquals(1000, reconciler_state::read(reconciler_state::LAST_RUN));
     }
 
     /**
@@ -399,7 +422,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $first = completion_reconciler::run_scheduled();
         $this->assertSame(2, $first['failed']);
         $this->assertFalse($this->merged($flexbook, $failing));
-        $retry = json_decode(get_config('mod_flexbook', 'reconcile_retry'), true);
+        $retry = $this->retry_list();
         $this->assertSame(["{$flexbook->cmid}:{$failing}", "{$flexbook->cmid}:{$stuck}"], array_keys($retry));
 
         // The next run is incremental: the rows are a month old, so only the retry list reaches them.
@@ -409,7 +432,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertSame(0, $second['windows']);
         $this->assertSame(1, $second['retried']);
         $this->assertTrue($this->merged($flexbook, $failing), 'the retry list did not merge the learner');
-        $retry = json_decode(get_config('mod_flexbook', 'reconcile_retry'), true);
+        $retry = $this->retry_list();
         $this->assertSame(["{$flexbook->cmid}:{$stuck}"], array_keys($retry));
 
         $said = [];
@@ -418,7 +441,7 @@ final class completion_reconciler_test extends \advanced_testcase {
                 $said[] = $message;
             });
         }
-        $this->assertFalse(get_config('mod_flexbook', 'reconcile_retry'), 'a learner that never succeeds stays forever');
+        $this->assertSame([], $this->retry_list(), 'a learner that never succeeds stays forever');
         $this->assertCount(1, array_filter($said, function ($message) {
             return strpos($message, '[DROP]') === 0;
         }));
@@ -458,14 +481,14 @@ final class completion_reconciler_test extends \advanced_testcase {
 
         $this->assertSame(1, $first['deduped']);
         $this->assertSame(1, $first['failed']);
-        $retry = json_decode(get_config('mod_flexbook', 'reconcile_retry'), true);
+        $retry = $this->retry_list();
         $this->assertSame(['n' => 0, 'post' => true], $retry["{$flexbook->cmid}:{$student->id}"]);
 
         $DB->import_record('course', $courserecord);
         $second = completion_reconciler::run_scheduled();
 
         $this->assertSame(1, $second['retried']);
-        $this->assertFalse(get_config('mod_flexbook', 'reconcile_retry'));
+        $this->assertSame([], $this->retry_list());
         $completion = new \completion_info(get_course($course->id));
         $cminfo = get_fast_modinfo($course->id)->get_cm($flexbook->cmid);
         $this->assertEquals(COMPLETION_COMPLETE, $completion->get_data($cminfo, false, $student->id)->completionstate);
@@ -646,7 +669,8 @@ final class completion_reconciler_test extends \advanced_testcase {
             $this->assertNotNull($declared, "install.xml does not declare {$name}");
             $this->assertSame($fields, $declared->getFields());
         }
-        $this->assertEquals(2026101401, get_config('mod_flexbook', 'version'));
+        // Every later step ran too, the reconciler state's table among them, up to the last savepoint.
+        $this->assertEquals(2026112008, get_config('mod_flexbook', 'version'));
     }
 
     /**
@@ -735,9 +759,9 @@ final class completion_reconciler_test extends \advanced_testcase {
             $this->assertSame('the run died', $e->getMessage());
         }
 
-        $retry = json_decode((string) get_config('mod_flexbook', 'reconcile_retry'), true);
-        $this->assertSame(["{$flexbook->cmid}:{$failing}"], array_keys((array) $retry), 'the failure died with the run');
-        $this->assertNotEmpty(get_config('mod_flexbook', 'reconcile_cursor'), 'the control: the cursor was stored');
+        $retry = $this->retry_list();
+        $this->assertSame(["{$flexbook->cmid}:{$failing}"], array_keys($retry), 'the failure died with the run');
+        $this->assertNotEmpty(reconciler_state::read(reconciler_state::CURSOR), 'the control: the cursor was stored');
     }
 
     /**
@@ -755,7 +779,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             $learners[] = $userid;
             $list["{$flexbook->cmid}:{$userid}"] = ['n' => 1, 'post' => false];
         }
-        set_config('reconcile_retry', json_encode($list), 'mod_flexbook');
+        reconciler_state::load()->save_retry_list($list);
         $first = $learners[0];
         $clock = function () use ($flexbook, $first) {
             return $this->merged($flexbook, $first) ? 1000000 : 0;
@@ -769,7 +793,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertFalse($this->merged($flexbook, $learners[2]), 'the walk ran past the deadline');
         $this->assertTrue($summary['stopped']);
         $this->assertSame(0, $summary['windows']);
-        $retry = json_decode(get_config('mod_flexbook', 'reconcile_retry'), true);
+        $retry = $this->retry_list();
         $this->assertSame(
             [
                 "{$flexbook->cmid}:{$learners[1]}" => ['n' => 1, 'post' => false],
@@ -854,7 +878,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertStringContainsString('1 failed, 0 retried from earlier runs.', $output);
         $this->assertStringContainsString("[FAIL] cmid={$flexbook->cmid} userid={$failing}", $output);
         $this->assertTrue($this->merged($flexbook, $merged));
-        $this->assertNotEmpty(get_config('mod_flexbook', 'reconcile_lastrun'));
+        $this->assertNotEmpty(reconciler_state::read(reconciler_state::LAST_RUN));
     }
 
     /**
@@ -883,11 +907,187 @@ final class completion_reconciler_test extends \advanced_testcase {
         $this->assertTrue($summary['stopped']);
         $this->assertSame(1, $summary['failed']);
         $this->assertFalse($this->merged($flexbook, $waiting), 'the control: the run stopped inside the window');
-        $retry = json_decode((string) get_config('mod_flexbook', 'reconcile_retry'), true);
+        $retry = $this->retry_list();
         $this->assertSame(
             ["{$flexbook->cmid}:{$failing}" => ['n' => 0, 'post' => false]],
             $retry,
             'the failure was not kept'
         );
+    }
+
+    /**
+     * Two completion rows for a new learner, each listing the interactions with a live detail for each.
+     *
+     * @param \stdClass $flexbook The activity.
+     * @param array $items The interaction ids both rows list.
+     * @param array $older The details of the older row, the survivor.
+     * @param array $newer The details of the newer row.
+     * @return array [learner id, older row id, newer row id]
+     */
+    private function two_rows(\stdClass $flexbook, array $items, array $older, array $newer): array {
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        $ids = [];
+        foreach ([$older, $newer] as $details) {
+            $ids[] = $this->rows_for($flexbook, $userid, 1, [
+                'completeditems' => json_encode(array_map('strval', $items)),
+                'completiondetails' => json_encode(array_map('json_encode', $details)),
+                'completionpercentage' => 100,
+                'xp' => 10 * count($items),
+            ])[0];
+        }
+        return [$userid, $ids[0], $ids[1]];
+    }
+
+    /**
+     * The learner's single row after a merge, with its details by interaction id.
+     *
+     * @param \stdClass $flexbook The activity.
+     * @param int $userid The learner.
+     * @return array [row, details by id]
+     */
+    private function merged_row(\stdClass $flexbook, int $userid): array {
+        global $DB;
+        $row = $DB->get_record('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $userid], '*', MUST_EXIST);
+        $details = [];
+        foreach (json_decode($row->completiondetails) as $entry) {
+            $detail = json_decode($entry);
+            $details[(int) $detail->id] = $detail;
+        }
+        return [$row, $details];
+    }
+
+    /**
+     * A clear of one interaction on either of a learner's two rows survives the merge: the interaction stays out
+     * of the completed list, keeps its tombstone and its XP stays off the stored total.
+     *
+     * The control is the same clear without the tombstone, as an un-mark leaves it: the other row brings the
+     * interaction and its XP back, which is what the merge did to every clear before.
+     *
+     * @return void
+     */
+    public function test_a_clear_survives_a_merge_of_duplicate_rows(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $flexbook = $this->create_flexbook();
+        $cleared = (int) $this->create_item($flexbook, ['xp' => 10])->id;
+        $kept = (int) $this->create_item($flexbook, ['xp' => 10])->id;
+        $before = (time() - HOURSECS) * 1000;
+        $details = [
+            ['id' => $cleared, 'xp' => 10, 'timecompleted' => $before],
+            ['id' => $kept, 'xp' => 10, 'timecompleted' => $before],
+        ];
+
+        // The teacher clears on the survivor for one learner, on the row merged away for another.
+        [$onsurvivor, $older] = $this->two_rows($flexbook, [$cleared, $kept], $details, $details);
+        util::delete_completion_data($older, $cleared, $onsurvivor, $flexbook->contextid);
+        [$onremoved, , $newer] = $this->two_rows($flexbook, [$cleared, $kept], $details, $details);
+        util::delete_completion_data($newer, $cleared, $onremoved, $flexbook->contextid);
+        // The control: the interaction taken off the survivor with no tombstone left behind.
+        [$untombstoned, $older] = $this->two_rows($flexbook, [$cleared, $kept], $details, [$details[0], $details[1]]);
+        $DB->update_record('flexbook_completion', (object) [
+            'id' => $older,
+            'completeditems' => json_encode([(string) $kept]),
+            'completiondetails' => json_encode([json_encode($details[1])]),
+            'xp' => 10,
+        ]);
+
+        completion_reconciler::run();
+
+        foreach (['on the survivor' => $onsurvivor, 'on the removed row' => $onremoved] as $case => $userid) {
+            [$row, $merged] = $this->merged_row($flexbook, $userid);
+            $this->assertSame([(string) $kept], json_decode($row->completeditems), "{$case}: the cleared interaction came back");
+            $this->assertTrue($merged[$cleared]->deleted, "{$case}: the tombstone was not kept as the detail");
+            $this->assertIsNumeric($merged[$cleared]->timedeleted, "{$case}: the clear carried no time");
+            $this->assertEquals(10, (float) $row->xp, "{$case}: the cleared interaction's XP came back");
+            $this->assertEquals(50, (int) $row->completionpercentage, $case);
+        }
+        [$row] = $this->merged_row($flexbook, $untombstoned);
+        $completed = json_decode($row->completeditems);
+        sort($completed);
+        $this->assertEquals([$cleared, $kept], $completed, 'the control: without a tombstone the other row brings it back');
+        $this->assertEquals(20, (float) $row->xp, 'the control: and its XP');
+    }
+
+    /**
+     * A row that completed the interaction again after the clear keeps it; a tombstone without a time, as clears
+     * before this version wrote them, beats a live detail whatever its time.
+     *
+     * @return void
+     */
+    public function test_a_clear_gives_way_only_to_a_later_completion(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $flexbook = $this->create_flexbook();
+        $item = (int) $this->create_item($flexbook, ['xp' => 10])->id;
+        $other = (int) $this->create_item($flexbook, ['xp' => 10])->id;
+        $after = (time() + HOURSECS) * 1000;
+        $before = (time() - HOURSECS) * 1000;
+        $redone = [['id' => $item, 'xp' => 10, 'timecompleted' => $after], ['id' => $other, 'xp' => 10]];
+        $stale = [['id' => $item, 'xp' => 10, 'timecompleted' => $before], ['id' => $other, 'xp' => 10]];
+
+        // The clear on the survivor is stamped now; the other row completed the interaction an hour later.
+        [$later, $older] = $this->two_rows($flexbook, [$item, $other], $redone, $redone);
+        util::delete_completion_data($older, $item, $later, $flexbook->contextid);
+        // The control: the other row's completion is an hour older than the clear.
+        [$earlier, $older] = $this->two_rows($flexbook, [$item, $other], $redone, $stale);
+        util::delete_completion_data($older, $item, $earlier, $flexbook->contextid);
+        // The same clear as a build before clears carried a time wrote it, against the later completion.
+        [$untimed, $older] = $this->two_rows($flexbook, [$item, $other], $redone, $redone);
+        util::delete_completion_data($older, $item, $untimed, $flexbook->contextid);
+        $tombstoned = array_map(function ($entry) use ($item) {
+            $detail = json_decode($entry);
+            return $detail->id == $item ? json_encode(['id' => $detail->id, 'deleted' => true]) : $entry;
+        }, json_decode($DB->get_field('flexbook_completion', 'completiondetails', ['id' => $older])));
+        $DB->set_field('flexbook_completion', 'completiondetails', json_encode($tombstoned), ['id' => $older]);
+
+        completion_reconciler::run();
+
+        [$row, $merged] = $this->merged_row($flexbook, $later);
+        $this->assertContains((string) $item, json_decode($row->completeditems), 'a completion after the clear was lost');
+        $this->assertEquals($after, $merged[$item]->timecompleted);
+        $this->assertEquals(20, (float) $row->xp);
+        [$row, $merged] = $this->merged_row($flexbook, $earlier);
+        $this->assertNotContains((string) $item, json_decode($row->completeditems), 'a completion before the clear won');
+        $this->assertTrue($merged[$item]->deleted);
+        $this->assertEquals(10, (float) $row->xp);
+        [$row, $merged] = $this->merged_row($flexbook, $untimed);
+        $this->assertNotContains((string) $item, json_decode($row->completeditems), 'an untimed clear was undone');
+        $this->assertTrue($merged[$item]->deleted);
+        $this->assertEquals(10, (float) $row->xp);
+    }
+
+    /**
+     * The stored XP after a merge that kept a clear is the worth of what is left: a legacy detail with no xp on the
+     * other row is credited its configured worth only for the interaction that stays.
+     *
+     * @return void
+     */
+    public function test_the_xp_after_a_kept_clear_is_what_is_left(): void {
+        $this->resetAfterTest();
+        $flexbook = $this->create_flexbook();
+        $cleared = (int) $this->create_item($flexbook, ['xp' => 7])->id;
+        $kept = (int) $this->create_item($flexbook, ['xp' => 5])->id;
+        $userid = (int) $this->getDataGenerator()->create_user()->id;
+        // The survivor is a legacy row: both listed, no xp in either detail, a stored total that holds the cleared 7.
+        $this->rows_for($flexbook, $userid, 1, [
+            'completeditems' => json_encode([(string) $cleared, (string) $kept]),
+            'completiondetails' => json_encode([json_encode(['id' => $cleared]), json_encode(['id' => $kept])]),
+            'xp' => 12,
+        ]);
+        $this->rows_for($flexbook, $userid, 1, [
+            'completeditems' => json_encode([(string) $kept]),
+            'completiondetails' => json_encode([
+                json_encode(['id' => $cleared, 'deleted' => true, 'timedeleted' => time() * 1000]),
+                json_encode(['id' => $kept, 'xp' => 5, 'timecompleted' => (time() - HOURSECS) * 1000]),
+            ]),
+            'xp' => 5,
+        ]);
+
+        completion_reconciler::run();
+
+        [$row, $merged] = $this->merged_row($flexbook, $userid);
+        $this->assertSame([(string) $kept], json_decode($row->completeditems));
+        $this->assertTrue($merged[$cleared]->deleted);
+        $this->assertEquals(5, (float) $row->xp, 'the merge kept the cleared XP of the legacy row\'s total');
     }
 }

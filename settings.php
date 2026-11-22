@@ -98,6 +98,16 @@ $gsettings->add(new admin_setting_configcheckbox(
     1,
 ));
 
+// How many windows of rows one run of the nightly merge task reads at most; the bounds are the reconciler's
+// MIN_WINDOWS_SETTING and MAX_WINDOWS_SETTING, which max_windows_setting() applies again to a forced value.
+$gsettings->add(new admin_setting_configtext(
+    'mod_flexbook/reconcilemaxwindows',
+    get_string('reconcilemaxwindows', 'mod_flexbook'),
+    get_string('reconcilemaxwindows_desc', 'mod_flexbook'),
+    \mod_flexbook\completion_reconciler::MAX_WINDOWS_PER_RUN,
+    '/^([1-9][0-9]{0,3}|10000)$/'
+));
+
 $ADMIN->add('modfbfolder', $gsettings);
 
 // Default appearance settings page.

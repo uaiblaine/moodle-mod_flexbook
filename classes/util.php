@@ -3032,6 +3032,11 @@ class util extends \interactivevideo_util {
     /**
      * Delete completion data.
      *
+     * Clears one interaction from a learner's completion row: the teacher's clear from the report and the
+     * learner's own both come here. The interaction's detail becomes a tombstone,
+     * {id, deleted: true, timedeleted: milliseconds}, which every reader skips as progress and which the
+     * reconciler's merge of duplicate rows weighs against the other rows' details.
+     *
      * @param int $id
      * @param int $itemid
      * @param int $userid
@@ -3079,12 +3084,17 @@ class util extends \interactivevideo_util {
             if (!is_array($completiondetails)) {
                 $completiondetails = [];
             }
-            $completiondetails = array_map(function ($item) use ($itemid) {
+            /* The tombstone carries the time of the clear, in milliseconds as a detail's timecompleted is, so the
+               reconciler's merge of a learner's duplicate rows can tell a completion made after the clear from one
+               the clear undid ({@see completion_reconciler::merge_rows()}). */
+            $timedeleted = time() * 1000;
+            $completiondetails = array_map(function ($item) use ($itemid, $timedeleted) {
                 $decoded = json_decode($item);
                 if (is_object($decoded) && isset($decoded->id) && $decoded->id == $itemid) {
                     $new = [
                         'id' => $decoded->id,
                         'deleted' => true,
+                        'timedeleted' => $timedeleted,
                     ];
                     return json_encode($new);
                 }

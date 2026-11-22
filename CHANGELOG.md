@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed (version `2026112008`)
+
+- **A cleared interaction stays cleared when a learner's duplicate progress records are merged.** When a
+  teacher clears one interaction of a learner from the report, or the learner clears their own, the clear is
+  now recorded with its time. The nightly task _Merge duplicate Flexbook progress records_ used to bring the
+  interaction back, with its XP, from the learner's other record; it now keeps it cleared unless the other
+  record completed it again after the clear. Clears made before this version have no time and count as later
+  than any completion.
+- **The nightly merge task keeps its place in a table of its own, not in the plugin settings.** It used to
+  store where it stopped, when it last ran and the learners to try again as plugin settings, rewriting them
+  after every 1000 rows it read; each rewrite made every web node of a cluster reload the plugin's settings.
+  They are now rows of a new table, `flexbook_reconcile`, and the settings are never touched during a run.
+  The upgrade moves the stored values into the table and removes the old settings (`reconcile_cursor`,
+  `reconcile_lastrun`, `reconcile_lastfull`, `reconcile_retry`), so a site upgraded while a sweep was half
+  done carries on where it was. The table names learners (those whose merge failed, at most 500, each kept
+  for a few nights at most), so the privacy provider declares it and a privacy deletion for a learner or an
+  activity removes their entries. What the task merges is otherwise unchanged.
+- **New setting: _Progress merge: windows per run_ (`reconcilemaxwindows`).** Under _Site administration >
+  Plugins > Activity modules > Flexbook > General settings_. One nightly run reads at most this many windows
+  of 1000 rows (500 by default, the value it always used; from 1 to 10000) before it stops and leaves the
+  rest to the next night; it still also stops after 15 minutes. `cli/reconcile_completion.php` gains
+  `--max-windows=N` to cap a run by hand; without it the command line reads every window, as before.
+
 ### Fixed (version `2026112007`)
 
 - **A PDF that is slow to load no longer counts as read before it shows.** The reading gate measured the PDF
