@@ -960,7 +960,7 @@ final class completion_reconciler_test extends \advanced_testcase {
      * A clear of one interaction on either of a learner's two rows survives the merge: the interaction stays out
      * of the completed list, keeps its tombstone and its XP stays off the stored total.
      *
-     * The control is the same clear without the tombstone, as an un-mark leaves it: the other row brings the
+     * The control is the same clear without the tombstone, as a grader's withdrawal leaves it: the other row brings the
      * interaction and its XP back, which is what the merge did to every clear before.
      *
      * @return void

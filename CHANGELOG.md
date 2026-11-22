@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed (version `2026112009`)
+
+- **Clearing an interaction recomputes the learner's completion.** When a teacher clears one interaction of a
+  learner from the report, or the learner clears their own, the completion percentage is now recomputed from
+  what is left, and a learner who no longer meets the activity's completion rule loses the stored completion
+  time; the activity's completion in the course goes back to incomplete when it depends on that rule. A clear
+  only ever takes a completion away: a learner who still meets the rule keeps the original completion time, and
+  one who meets it only because the rule was lowered since is not given one. Before, the percentage and the
+  completion stayed as they were until the learner's next save.
+- **An un-marked interaction stays un-marked when a learner's duplicate progress records are merged.** Un-marking
+  an interaction in the player now leaves the same dated record a clear leaves, so the nightly task _Merge
+  duplicate Flexbook progress records_ keeps it un-marked unless the other record completed it after the
+  un-mark. The XP and the percentage after an un-mark are unchanged. A server-graded content type's own
+  withdrawal of a completion is unchanged.
+- **The player reads a cleared or un-marked interaction as not earned.** It used to read the record the clear
+  leaves as the interaction's result, whose XP is not a number, so an XP figure the player showed afterwards
+  could read "NaN".
+
 ### Changed (version `2026112008`)
 
 - **A cleared interaction stays cleared when a learner's duplicate progress records are merged.** When a

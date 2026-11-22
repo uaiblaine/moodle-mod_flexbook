@@ -2126,7 +2126,8 @@ class util extends \interactivevideo_util {
             $cm,
             // A type that owns its log rows writes them through its own services; the browser's save of
             // its completion neither creates, overwrites nor deletes them. The stored type decides.
-            !self::is_log_owned_type($storedtype)
+            !self::is_log_owned_type($storedtype),
+            true
         );
     }
 
@@ -2170,6 +2171,34 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Whether a learner's stored progress meets the activity's completion rule, as the stored percentage counts it.
+     *
+     * With a threshold the stored percentage decides. Without one, the caller's answer decides when it has one,
+     * and otherwise every reachable interaction must be completed, which an activity with none never is.
+     *
+     * @param array $completioninputs What get_completion_inputs() returned.
+     * @param int $percentage The stored percentage, from calculate_completion_percentage().
+     * @param array $completeditems The completed interaction ids.
+     * @param bool|null $completed Without a threshold, the caller's answer, or null to derive it.
+     * @return bool
+     */
+    private static function meets_completion_rule(
+        array $completioninputs,
+        int $percentage,
+        array $completeditems,
+        ?bool $completed = null
+    ): bool {
+        if ($completioninputs['threshold'] > 0) {
+            return $percentage >= $completioninputs['threshold'];
+        }
+        if ($completed !== null) {
+            return $completed;
+        }
+        return !empty($completioninputs['reachable'])
+            && !array_diff($completioninputs['reachable'], array_map('strval', $completeditems));
+    }
+
+    /**
      * Bound a completion detail's XP to the interaction's maximum, and keep its percent and report view in step.
      *
      * The same rule as mod_interactivevideo's for a scored interaction: the report view embeds the XP as
@@ -2209,6 +2238,9 @@ class util extends \interactivevideo_util {
      * @param \stdClass $cm The activity's course module.
      * @param bool $writelog Whether the learner's log row for the interaction is written or deleted; false for
      *      a browser save of a type that owns its log rows (see is_log_owned_type()).
+     * @param bool $tombstone Whether an un-mark leaves a dated tombstone as the interaction's detail rather than
+     *      no detail. Not for a grader's withdrawal: local_ivquiz's completeexitquiz rule counts any detail
+     *      carrying the exit quiz's id, a tombstone included.
      * @return \stdClass The updated progress record.
      * @throws \moodle_exception When the completion lock cannot be acquired.
      */
@@ -2223,7 +2255,8 @@ class util extends \interactivevideo_util {
         bool $updatestate,
         array $completioninputs,
         \stdClass $cm,
-        bool $writelog = true
+        bool $writelog = true,
+        bool $tombstone = false
     ): \stdClass {
         global $DB, $CFG;
 
@@ -2269,6 +2302,14 @@ class util extends \interactivevideo_util {
             });
             if ($markdone) {
                 $cdetails[] = $completiondetails;
+            } else if ($tombstone) {
+                /* The shape delete_completion_data() writes, so a merge of duplicate rows keeps the un-mark unless
+                   another row completed the interaction after it ({@see completion_reconciler::merge_rows()}). */
+                $cdetails[] = json_encode([
+                    'id' => (int) $completion->id,
+                    'deleted' => true,
+                    'timedeleted' => time() * 1000,
+                ]);
             }
             $cdetails = array_values($cdetails);
             $record->completiondetails = json_encode($cdetails);
@@ -2291,15 +2332,12 @@ class util extends \interactivevideo_util {
             /* Derive completeness from the server state rather than the client's snapshot flag, and
                preserve the original completion instant once it has been reached: reports depend
                on it. */
-            $threshold = $completioninputs['threshold'];
-            if ($completed === null) {
-                // A grader has no client snapshot to offer, so without a threshold complete means every reachable one.
-                $completed = !empty($completioninputs['reachable'])
-                    && !array_diff($completioninputs['reachable'], array_map('strval', $storeditems));
-            }
-            $iscomplete = $threshold > 0
-                ? $record->completionpercentage >= $threshold
-                : $completed;
+            $iscomplete = self::meets_completion_rule(
+                $completioninputs,
+                (int) $record->completionpercentage,
+                $storeditems,
+                $completed
+            );
             if ($iscomplete) {
                 if (empty($record->timecompleted)) {
                     $record->timecompleted = time();
@@ -3035,7 +3073,9 @@ class util extends \interactivevideo_util {
      * Clears one interaction from a learner's completion row: the teacher's clear from the report and the
      * learner's own both come here. The interaction's detail becomes a tombstone,
      * {id, deleted: true, timedeleted: milliseconds}, which every reader skips as progress and which the
-     * reconciler's merge of duplicate rows weighs against the other rows' details.
+     * reconciler's merge of duplicate rows weighs against the other rows' details. The XP, the percentage and the
+     * completion instant follow what is left, the instant only ever taken away, and core's activity completion is
+     * re-derived from the row.
      *
      * @param int $id
      * @param int $itemid
@@ -3045,7 +3085,7 @@ class util extends \interactivevideo_util {
      * @throws \moodle_exception When the learner's completion lock cannot be acquired.
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
-        global $DB;
+        global $CFG, $DB;
         $owner = $DB->get_record('flexbook_completion', ['id' => $id], 'id, cmid, userid');
         if (!$owner) {
             return json_encode(['error' => 'Completion record not found']);
@@ -3112,13 +3152,30 @@ class util extends \interactivevideo_util {
                 array_values($completiondetails)
             );
             $inputs = self::get_completion_inputs((int) $owner->cmid);
-            $completion->xp = self::sum_completed_xp(
-                $decodeddetails,
-                json_decode($completion->completeditems) ?: [],
-                $inputs['items']
-            );
+            $remaining = json_decode($completion->completeditems) ?: [];
+            $completion->xp = self::sum_completed_xp($decodeddetails, $remaining, $inputs['items']);
 
-            self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails', 'xp']);
+            /* The percentage and the completion instant follow what is left, as an un-mark's save derives them; left
+               as they were, the report and core's completion would show a completion the learner no longer has. */
+            $completion->completionpercentage = self::calculate_completion_percentage(
+                $remaining,
+                $inputs['items'],
+                $completion->completionpercentage,
+                $inputs['reachable']
+            );
+            /* Only ever taken away: the rule is read under today's threshold, so a row saved under a higher one can
+               meet it here without an instant, and stamping one would award a completion the clear did not earn. */
+            if (!self::meets_completion_rule($inputs, (int) $completion->completionpercentage, $remaining)) {
+                $completion->timecompleted = 0;
+            }
+
+            self::write_owned_completion_fields($completion, [
+                'completeditems',
+                'completiondetails',
+                'xp',
+                'completionpercentage',
+                'timecompleted',
+            ]);
 
             /* Remove the per-item timespent and views. details is one of the columns
                save_interaction_data writes without the lock, so it is written on its own rather than
@@ -3144,17 +3201,31 @@ class util extends \interactivevideo_util {
         self::push_grade_from_xp((int) $owner->cmid, $userid, $earned, $totalmax);
 
         // The interaction no longer counts, so the outcomes it fed are recomputed from what was written.
-        $outcomecm = get_coursemodule_from_id('flexbook', (int) $owner->cmid, 0, false, IGNORE_MISSING);
-        if ($outcomecm) {
+        $cm = get_coursemodule_from_id('flexbook', (int) $owner->cmid, 0, false, IGNORE_MISSING);
+        if ($cm) {
             [$outcomedetails, $outcomecompleted] = \mod_interactivevideo\local\outcome_mapping::decode_progress($completion);
             \mod_interactivevideo\local\outcome_mapping::rate_user(
                 'flexbook',
-                (int) $outcomecm->instance,
+                (int) $cm->instance,
                 $userid,
-                \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $outcomecm->id),
+                \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cm->id),
                 $outcomedetails,
                 $outcomecompleted
             );
+
+            /* After the grade, which a grade condition reads: core re-derives the activity's completion from the row
+               written above. UNKNOWN, because a clear only moves a rule away from complete, and a COMPLETE hint lets
+               update_state() exit early on a completion the learner no longer has. */
+            require_once($CFG->libdir . '/completionlib.php');
+            if ((int) $cm->completion === COMPLETION_TRACKING_AUTOMATIC) {
+                // A real course record: completion_info reads its cacherev.
+                $completioninfo = new \completion_info(get_course($cm->course));
+                // For core's read of the stored state it compares against; the plugin's rules route their own.
+                if (self::uses_read_replica()) {
+                    self::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
+                }
+                $completioninfo->update_state($cm, COMPLETION_UNKNOWN, $userid);
+            }
         }
 
         return json_encode(['id' => $id, 'itemid' => $itemid]);
