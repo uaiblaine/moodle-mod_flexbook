@@ -2126,8 +2126,7 @@ class util extends \interactivevideo_util {
             $cm,
             // A type that owns its log rows writes them through its own services; the browser's save of
             // its completion neither creates, overwrites nor deletes them. The stored type decides.
-            !self::is_log_owned_type($storedtype),
-            true
+            !self::is_log_owned_type($storedtype)
         );
     }
 
@@ -2175,6 +2174,7 @@ class util extends \interactivevideo_util {
      *
      * With a threshold the stored percentage decides. Without one, the caller's answer decides when it has one,
      * and otherwise every reachable interaction must be completed, which an activity with none never is.
+     * Public so the reconciler's merge of duplicate rows judges a merged row by the same rule.
      *
      * @param array $completioninputs What get_completion_inputs() returned.
      * @param int $percentage The stored percentage, from calculate_completion_percentage().
@@ -2182,7 +2182,7 @@ class util extends \interactivevideo_util {
      * @param bool|null $completed Without a threshold, the caller's answer, or null to derive it.
      * @return bool
      */
-    private static function meets_completion_rule(
+    public static function meets_completion_rule(
         array $completioninputs,
         int $percentage,
         array $completeditems,
@@ -2228,7 +2228,8 @@ class util extends \interactivevideo_util {
      * @param int $cmid The course module id.
      * @param int $userid The user whose completion is written.
      * @param \stdClass $completion The constrained completion detail; its id names the interaction.
-     * @param bool $markdone True to mark the interaction done, false to un-mark it.
+     * @param bool $markdone True to mark the interaction done, false to un-mark it, which leaves the dated
+     *      tombstone delete_completion_data() writes as the interaction's detail.
      * @param string $type What the log row's char1 records.
      * @param string $details What the log row's text1 holds.
      * @param bool|null $completed Whether the activity counts as complete when it sets no threshold, or
@@ -2238,9 +2239,6 @@ class util extends \interactivevideo_util {
      * @param \stdClass $cm The activity's course module.
      * @param bool $writelog Whether the learner's log row for the interaction is written or deleted; false for
      *      a browser save of a type that owns its log rows (see is_log_owned_type()).
-     * @param bool $tombstone Whether an un-mark leaves a dated tombstone as the interaction's detail rather than
-     *      no detail. Not for a grader's withdrawal: local_ivquiz's completeexitquiz rule counts any detail
-     *      carrying the exit quiz's id, a tombstone included.
      * @return \stdClass The updated progress record.
      * @throws \moodle_exception When the completion lock cannot be acquired.
      */
@@ -2255,8 +2253,7 @@ class util extends \interactivevideo_util {
         bool $updatestate,
         array $completioninputs,
         \stdClass $cm,
-        bool $writelog = true,
-        bool $tombstone = false
+        bool $writelog = true
     ): \stdClass {
         global $DB, $CFG;
 
@@ -2302,7 +2299,7 @@ class util extends \interactivevideo_util {
             });
             if ($markdone) {
                 $cdetails[] = $completiondetails;
-            } else if ($tombstone) {
+            } else {
                 /* The shape delete_completion_data() writes, so a merge of duplicate rows keeps the un-mark unless
                    another row completed the interaction after it ({@see completion_reconciler::merge_rows()}). */
                 $cdetails[] = json_encode([
@@ -2540,7 +2537,8 @@ class util extends \interactivevideo_util {
      * @param array $detail The completion detail: xp, and any of reportView, duration, timecompleted
      *      and the type's own keys. id and hasDetails are set here; a missing xp counts as 0.
      * @param string $logdetails What the learner's log row for the interaction holds (its text1).
-     * @param bool $markdone True to record the completion, false to withdraw it with its log row.
+     * @param bool $markdone True to record the completion, false to withdraw it with its log row; a withdrawal leaves
+     *      the dated tombstone delete_completion_data() writes as the interaction's detail.
      * @param bool $replace Accepted for the parent's signature. Every write here already replaces the
      *      interaction's previous detail and recomputes the total, with no floor, so a lower retake lowers it.
      * @return \stdClass The updated progress record, as save_progress() returns it.
