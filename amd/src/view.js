@@ -35,6 +35,7 @@ import {safeParse} from './utils';
 import {isGlobalInteraction, buildNavigationSequence} from './interaction-utils';
 import {init as initInstructions} from './instructions';
 import {init as initCover} from './cover';
+import * as ReadingGate from './reading_gate';
 
 const isBS5 = $('body').hasClass('bs-5');
 const bsAffix = isBS5 ? '-bs' : '';
@@ -788,6 +789,17 @@ const init = async config => {
     // Sound effects, for the interaction plugins too.
     state.audio = effects();
 
+    ReadingGate.init({
+        iseditor: state.config.iseditor,
+        // The server's answer at load, before this visit completes anything.
+        completedonload: config.isCompleted,
+        preventskipping: doptions.preventskipping == 1,
+        describe: (id) => ({
+            annotation: annotations.find(x => String(x.id) === String(id)),
+            countable: getNavCounterAnnotations(annotations),
+        }),
+    });
+
     const validateAnnotationAccess = async annotation => {
         // If it's the same annotation, always allow access (used for refreshing).
         if (state.currentanno && state.currentanno.id == annotation.id) {
@@ -822,38 +834,11 @@ const init = async config => {
             return false;
         }
 
-        let advanced;
         if (state.currentanno && state.currentanno.id != 'endscreen') {
             state.currentanno = annotations.find(x => x.id == state.currentanno.id); // Update the currentanno with the latest data.
-            // Check if this current annotation can be dismissed or skipped.
-            advanced = safeParse(state.currentanno.advanced, {});
-            if (
-                (globalPreventskipping || advanced.preventskip == 1) &&
-                !state.config.iseditor &&
-                state.direction == 'next' &&
-                state.currentanno.hascompletion == 1 &&
-                state.currentanno.completed == false
-            ) {
-                addToast(
-                    await getString(
-                        'youmustcompletethisinteractionfirst',
-                        'mod_flexbook'
-                    ),
-                    {
-                        type: 'default',
-                        emoji: '🔐'
-                    }
-                );
-                return false;
-            }
-
-            // If interaction is locked till completed
-            if (
-                advanced.locked == 1 &&
-                !state.config.iseditor &&
-                state.currentanno.hascompletion == 1 &&
-                state.currentanno.completed == false
-            ) {
+            // Check if this current annotation can be dismissed or skipped: the rule the next button's lock shows.
+            const rules = {preventskipping: globalPreventskipping, iseditor: state.config.iseditor};
+            if (ReadingGate.completionHolds(state.currentanno, state.direction, rules)) {
                 addToast(
                     await getString(
                         'youmustcompletethisinteractionfirst',
@@ -1118,6 +1103,11 @@ const init = async config => {
     state.navigateToAnnotation = navigateToAnnotation;
 
     const nextAnnotation = async() => {
+        // Content left unread holds next: the press scrolls it instead (the button, the swipe and the arrow key).
+        if (ReadingGate.holdsNext()) {
+            ReadingGate.nudge();
+            return;
+        }
         state.direction = 'next';
         if (state.nextAnno) { // This can be used by subplugins to control the next annotation.
             await navigateToAnnotation(state.nextAnno.id);

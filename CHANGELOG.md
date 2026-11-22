@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added (version `2026112005`)
+
+- **Next waits until the page has been read to the end.** While the page on screen has content below the fold
+  that the learner has not scrolled to, a press on next (the button, the swipe or the arrow key) scrolls the
+  content down by most of a screen and says so, instead of moving on; pressing next again reaches the end.
+  It never applies to an editor, an activity complete when the page loaded, a page completed when it opened,
+  a page this user already read to the end in this browser, or the end screen. Content that fits, or that
+  sits in a frame of another origin, counts as read.
+- **The next button shows a lock whenever next is held**, by that reading rule or by the page's completion
+  settings (prevent skipping, locked until completed), with `aria-disabled` and a label that says why. The
+  button is never disabled, so it keeps its focus, tooltip and click. The completion rule is now one
+  function that both the navigation and the lock read.
+- **The counter reads "Page n/N"** on screens from the medium breakpoint up.
+- **A page that embeds the player hears the reading state**: the `flexbook:readingstate` event on the player's
+  document and two `data-` attributes on its body. Contract in `docs/reading-gate.md`.
+
 ### Security (version `2026112004`)
 
 - **Files are served by context level, and only the form of an interaction's type may edit it.** Core calls the
