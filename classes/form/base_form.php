@@ -104,9 +104,11 @@ class base_form extends \core_form\dynamic_form {
     /**
      * The interaction type this form writes, never the one the browser posted.
      *
-     * Editing, the stored row's type: a form cannot turn an interaction into another type. Creating,
-     * the type whose content type declares this form class as its flexbook form. A form no enabled
-     * content type declares gets the empty type.
+     * Editing, the stored row's type: only the form registered for that type may open the row
+     * ({@see self::require_registered_form()}), and process_dynamic_submission() writes this type again
+     * after a content type's own get_data() has run, so a form cannot turn an interaction into another
+     * type. Creating, the type whose content type declares this form class as its flexbook form. A form
+     * no enabled content type declares gets the empty type, which require_usable_type() refuses on save.
      *
      * @return string The interaction type name.
      */
@@ -146,6 +148,47 @@ class base_form extends \core_form\dynamic_form {
      */
     protected function check_access_for_dynamic_submission(): void {
         require_capability('mod/flexbook:edit', $this->get_context_for_dynamic_submission());
+        $this->require_registered_form();
+    }
+
+    /**
+     * Refuse this class unless it is a content type's form, and on edit the one registered for the row's type.
+     *
+     * The browser names the form class, and every save writes what that class collected: a form of
+     * another type would rewrite the row in its own shape, and this class, which declares no field,
+     * would blank it. Creating, a subclass no content type declares is left to require_usable_type(),
+     * which refuses its empty type on save. Editing a row whose type no enabled content type declares
+     * is left to it as well: get_data() keeps the stored type, which it refuses, so no form can write
+     * that row, and the editor still opens it for a teacher as it did.
+     *
+     * @return void
+     * @throws \moodle_exception nopermissionform, core's refusal of a form class.
+     */
+    protected function require_registered_form(): void {
+        $this->get_target_cm();
+        $refused = static::class === self::class;
+        if (!$refused && $this->targetitem !== null) {
+            $registered = $this->registered_form_class((string) $this->targetitem->type);
+            $refused = $registered !== null && $registered !== static::class;
+        }
+        if ($refused) {
+            throw new \moodle_exception('nopermissionform', 'core_form');
+        }
+    }
+
+    /**
+     * The flexbook form class the content type of an interaction type declares.
+     *
+     * @param string $type The interaction type name.
+     * @return string|null The class name without a leading backslash; null when no enabled content type has that name.
+     */
+    protected function registered_form_class(string $type): ?string {
+        foreach (\mod_flexbook\util::get_all_activitytypes_unfiltered() as $properties) {
+            if ((string) ($properties['name'] ?? '') === $type) {
+                return ltrim((string) ($properties['fbform'] ?? ''), '\\');
+            }
+        }
+        return null;
     }
 
     /**
@@ -499,6 +542,10 @@ class base_form extends \core_form\dynamic_form {
         global $DB;
         // We're going to submit the data to database. If id is not 0, we're updating an existing record.
         $fromform = $this->get_data();
+        /* Pinned again here because a content type's get_data() runs after the parent's and may set them:
+           the row written is the one authorised, and keeps its type. */
+        $fromform->id = $this->targetitem !== null ? (int) $this->targetitem->id : 0;
+        $fromform->type = $this->authoritative_type();
         $fromform = $this->pre_processing_data($fromform);
         $fromform->advanced = $this->process_advanced_settings($fromform);
 

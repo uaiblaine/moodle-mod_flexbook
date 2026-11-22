@@ -4,7 +4,7 @@ BEGIN {
     $from = q~        foreach ($this->authoritative_fields() as $field => $value) {
             $data->{$field} = $value;
         }
-        if ($this->is_unusable_new_content($data->contentid ?? 0)) {~;
-    $to = q~        if ($this->is_unusable_new_content($data->contentid ?? 0)) {~;
+        \mod_flexbook\util::require_usable_type($data->type);~;
+    $to = q~        \mod_flexbook\util::require_usable_type($data->type);~;
 }
 s/\Q$from\E/$to/;

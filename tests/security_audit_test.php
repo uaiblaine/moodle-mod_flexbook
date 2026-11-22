@@ -143,7 +143,8 @@ final class security_audit_test extends \advanced_testcase {
         assign_capability('mod/flexbook:edit', CAP_PROHIBIT, $roleid, $locked->contextid, true);
         $this->act_as($teacher);
 
-        $own = new base_form(null, null, 'post', '', [], true, ['id' => 0, 'annotationid' => $mine->id]);
+        // A content type's form, which inherits the check: base_form itself is refused (base_form_registered_form_test).
+        $own = new \ivplugin_richtext\fbform(null, null, 'post', '', [], true, ['id' => 0, 'annotationid' => $mine->id]);
         $this->call($own, 'check_access_for_dynamic_submission');
         $this->assertTrue(has_capability('mod/flexbook:addinstance', \context_course::instance($course->id)));
 
