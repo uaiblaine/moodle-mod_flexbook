@@ -24,13 +24,15 @@ use core_privacy\local\request\helper;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use mod_flexbook\local\reconciler_state;
 use stdClass;
 
 /**
  * Privacy API implementation for the Flexbook activity.
  *
  * The personal data here is the learner's: their completion rows and their log rows, with the files
- * each log row owns ({@see \mod_flexbook\util::LOG_FILEAREAS}).
+ * each log row owns ({@see \mod_flexbook\util::LOG_FILEAREAS}), and their entries on the reconciler's
+ * retry list ({@see reconciler_state}), which are erased with the rest and not exported.
  *
  * The files authors put into the activity are not declared, on purpose: an interaction's `content`,
  * `itext1`-`itext3`, `asset` and `public` areas, and the activity's `intro`, `endscreentext` and
@@ -94,6 +96,17 @@ class provider implements
             "text3" => "privacy:metadata:text3",
         ], "privacy:metadata:flexbook_log");
 
+        /* The scheduled reconciler's retry list: a learner whose merge failed, in an activity, to be tried again.
+           The table's other rows (the reconciler's cursor and watermarks) hold no user. Nothing is exported for
+           it: an entry says only that the learner's completion rows, which are exported, await a merge, and it
+           lives for a few nightly runs at most. */
+        $collection->add_database_table(reconciler_state::TABLE, [
+            'userid' => 'privacy:metadata:userid',
+            'cmid' => 'privacy:metadata:reconcile:cmid',
+            'value' => 'privacy:metadata:reconcile:value',
+            'timemodified' => 'privacy:metadata:reconcile:timemodified',
+        ], 'privacy:metadata:flexbook_reconcile');
+
         // Outcome ratings computed from interaction scores live in the gradebook.
         $collection->add_subsystem_link('core_grades', [], 'privacy:metadata:core_grades');
 
@@ -136,6 +149,15 @@ class provider implements
                 WHERE ivc.userid = :userid";
         $contextlist->add_from_sql($sql, $params);
 
+        // Retry entries of the scheduled reconciler, keyed by course module id like the completion rows.
+        $sql = "SELECT ctx.id
+                FROM {context} ctx
+                JOIN {course_modules} cm ON cm.id = ctx.instanceid AND ctx.contextlevel = :contextlevel
+                JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                JOIN {flexbook_reconcile} r ON r.cmid = cm.id
+                WHERE r.userid = :userid";
+        $contextlist->add_from_sql($sql, $params);
+
         return $contextlist;
     }
 
@@ -170,6 +192,13 @@ class provider implements
                 JOIN {flexbook} iv ON iv.id = cm.instance
                 JOIN {flexbook_log} d ON d.cmid = cm.id
                 WHERE cm.id = :instanceid";
+        $userlist->add_from_sql("userid", $sql, $params);
+
+        $sql = "SELECT d.userid
+                FROM {course_modules} cm
+                JOIN {modules} m ON m.id = cm.module AND m.name = :modulename
+                JOIN {flexbook_reconcile} d ON d.cmid = cm.id
+                WHERE cm.id = :instanceid AND d.userid > 0";
         $userlist->add_from_sql("userid", $sql, $params);
     }
 
@@ -355,6 +384,8 @@ class provider implements
         foreach ($userids as $userid) {
             \mod_flexbook\util::delete_user_data_for_cm($context->instanceid, $userid);
         }
+        // The retry list keys by course module id too, so a module context of another plugin matches no entry.
+        reconciler_state::forget_learners([(int) $context->instanceid]);
     }
 
     /**
@@ -374,6 +405,7 @@ class provider implements
         foreach ($userlist->get_userids() as $userid) {
             \mod_flexbook\util::delete_user_data_for_cm($context->instanceid, $userid);
         }
+        reconciler_state::forget_learners([(int) $context->instanceid], $userlist->get_userids());
     }
 
     /**
@@ -387,11 +419,14 @@ class provider implements
 
         // Under the learner's own completion lock in each activity, for the reason given on
         // \mod_flexbook\util::delete_user_data_for_cm().
+        $cmids = [];
         foreach ($contextlist->get_contexts() as $context) {
             if ($context->contextlevel != CONTEXT_MODULE) {
                 continue;
             }
             \mod_flexbook\util::delete_user_data_for_cm($context->instanceid, $userid);
+            $cmids[] = (int) $context->instanceid;
         }
+        reconciler_state::forget_learners($cmids, [(int) $userid]);
     }
 }

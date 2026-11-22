@@ -46,6 +46,7 @@ require_once($CFG->libdir . '/clilib.php');
         'since' => '',
         'full' => false,
         'time-limit' => 0,
+        'max-windows' => 0,
     ],
     [
         'h' => 'help',
@@ -89,12 +90,16 @@ Options:
                         YYYY-MM-DD (midnight, server timezone). Overrides the watermark.
       --full            Ignore the watermark and look at every learner.
       --time-limit=S    Stop after S seconds and print where it stopped (0 = no limit).
+      --max-windows=N   Stop after reading N windows of 1000 rows and print where it stopped (0 = no
+                        cap, the default). The site setting reconcilemaxwindows caps the scheduled
+                        task only; this flag sets the cap of this run instead.
 
 Exits with status 1 when any learner's merge failed.
 
 Examples:
   php cli/reconcile_completion.php --dry-run
   php cli/reconcile_completion.php --full --time-limit=1800
+  php cli/reconcile_completion.php --full --max-windows=200
   php cli/reconcile_completion.php --instanceid=123 --full
   php cli/reconcile_completion.php --cmid=456 --dry-run
   php cli/reconcile_completion.php --courseid=45 --since=2026-10-01
@@ -135,7 +140,8 @@ cli_writeln("  Skipped (rerun):      {$summary['skipped']}");
 cli_writeln("  Failed (see [FAIL]):  {$summary['failed']}");
 cli_writeln("  Windows read:         {$summary['windows']}");
 if ($summary['stopped']) {
-    cli_writeln("  Stopped by --time-limit after row id {$summary['cursor']['id']}; the rows after it were not examined.");
+    cli_writeln("  Stopped by --time-limit or --max-windows after row id {$summary['cursor']['id']}; "
+        . "the rows after it were not examined.");
 }
 if ($dryrun) {
     cli_writeln('  (dry run, nothing was written)');

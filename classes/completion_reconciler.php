@@ -16,6 +16,7 @@
 
 namespace mod_flexbook;
 
+use mod_flexbook\local\reconciler_state;
 use stdClass;
 
 /**
@@ -37,6 +38,13 @@ use stdClass;
  * Every pair key here is flexbook_completion's own: cmid is a course_modules.id, as it is in
  * flexbook_log, never an instance id.
  *
+ * Nothing here is node-local. The walk reads the database; the cursor, the watermarks and the retry list
+ * are rows of flexbook_reconcile ({@see reconciler_state}), read from the primary and written without
+ * touching the config cache, which every node would otherwise reload after each window; the learner's
+ * completion lock comes from the core lock factory. A cold node, or a cron container that is new on every
+ * run, resumes from the stored cursor as the node that left it would, and the scheduled task's own lock
+ * keeps two nodes from running it at once.
+ *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -51,8 +59,17 @@ class completion_reconciler {
     /** @var int Rows of the completion table per window; 1000 to 2000 measured cheapest per row on block_feedback_tracker. */
     public const WINDOW_SIZE = 1000;
 
-    /** @var int Windows the scheduled run reads at most, whatever the clock says. */
+    /** @var int Windows the scheduled run reads at most, whatever the clock says, unless reconcilemaxwindows says otherwise. */
     public const MAX_WINDOWS_PER_RUN = 500;
+
+    /** @var int The smallest window cap the reconcilemaxwindows setting takes: the least that still makes progress. */
+    public const MIN_WINDOWS_SETTING = 1;
+
+    /**
+     * @var int The largest window cap the reconcilemaxwindows setting takes. Reaching it inside TASK_TIME_LIMIT
+     *      means reading over 11,000 rows a second, so a larger cap would never be the one that stops a run.
+     */
+    public const MAX_WINDOWS_SETTING = 10000;
 
     /** @var int Seconds the scheduled run works before it stops and leaves a cursor for the next. */
     public const TASK_TIME_LIMIT = 900;
@@ -84,7 +101,7 @@ class completion_reconciler {
     /**
      * The scheduled run: incremental from the watermark, bounded, resumable, retrying what failed.
      *
-     * Each run first retries the learners earlier runs failed or skipped (the reconcile_retry list),
+     * Each run first retries the learners earlier runs failed or skipped (the retry list),
      * within the same time limit as the rest of the run, then looks only at completion rows created
      * since the start of the last completed run, less WATERMARK_OVERLAP; a full sweep is made instead
      * when the last one is older than FULL_SWEEP_INTERVAL. The cursor is stored after every window,
@@ -96,7 +113,8 @@ class completion_reconciler {
      * @param callable|null $report Called as $report(string $message).
      * @param callable|null $clock Returns the current unix time; time() when null.
      * @param int $timelimit Seconds to work before stopping (0 = no limit).
-     * @param int $maxwindows Windows to read before stopping (0 = no cap).
+     * @param int $maxwindows Windows to read before stopping (0 = no cap). The scheduled task passes
+     *             {@see self::max_windows_setting()}; the default is that setting's default.
      * @param int $windowsize Rows per window.
      * @return array The summary {@see self::reconcile()} returns, plus full (bool), since (int) and
      *      retried (learners taken off the retry list).
@@ -110,7 +128,8 @@ class completion_reconciler {
     ): array {
         $clock = $clock ?? 'time';
         $now = (int) $clock();
-        $state = json_decode((string) get_config('mod_flexbook', 'reconcile_cursor'), true);
+        $store = reconciler_state::load();
+        $state = json_decode((string) $store->get(reconciler_state::CURSOR), true);
         if (is_array($state) && isset($state['start'], $state['since'], $state['t'], $state['id'])) {
             $start = (int) $state['start'];
             $since = (int) $state['since'];
@@ -118,10 +137,10 @@ class completion_reconciler {
             $resume = ['t' => (int) $state['t'], 'id' => (int) $state['id']];
         } else {
             $start = $now;
-            $lastrun = (int) get_config('mod_flexbook', 'reconcile_lastrun');
-            $lastfull = (int) get_config('mod_flexbook', 'reconcile_lastfull');
+            $lastrun = (int) $store->get(reconciler_state::LAST_RUN);
+            $lastfull = (int) $store->get(reconciler_state::LAST_FULL);
             $full = $lastrun === 0 || $lastfull <= $now - self::FULL_SWEEP_INTERVAL;
-            $since = $full ? 0 : self::since_watermark();
+            $since = $full ? 0 : self::watermark($lastrun);
             $resume = null;
         }
 
@@ -132,8 +151,8 @@ class completion_reconciler {
         };
 
         $retried = 0;
-        $retry = self::process_retries(self::read_retry_list(), $report, $retried, $late);
-        self::write_retry_list($retry);
+        $retry = self::process_retries(self::read_retry_list($store), $report, $retried, $late);
+        self::write_retry_list($store, $retry);
 
         $period = ['start' => $start, 'since' => $since, 'full' => $full];
         $queued = 0;
@@ -147,23 +166,23 @@ class completion_reconciler {
             'resume' => $resume,
             // The failures of the windows a cursor has moved past are stored with it, or a run killed
             // after them would resume beyond learners nothing remembers.
-            'checkpoint' => function (array $cursor, array $failed) use ($period, $retry, &$queued) {
+            'checkpoint' => function (array $cursor, array $failed) use ($period, $retry, &$queued, $store) {
                 if (count($failed) !== $queued) {
-                    self::write_retry_list(self::merge_retry_lists($retry, $failed));
+                    self::write_retry_list($store, self::merge_retry_lists($retry, $failed));
                     $queued = count($failed);
                 }
-                set_config('reconcile_cursor', json_encode($period + $cursor), 'mod_flexbook');
+                $store->set(reconciler_state::CURSOR, json_encode($period + $cursor));
             },
         ], $report);
 
-        self::write_retry_list(self::merge_retry_lists($retry, $summary['retry']));
+        self::write_retry_list($store, self::merge_retry_lists($retry, $summary['retry']));
         if ($summary['stopped']) {
-            set_config('reconcile_cursor', json_encode($period + $summary['cursor']), 'mod_flexbook');
+            $store->set(reconciler_state::CURSOR, json_encode($period + $summary['cursor']));
         } else {
-            unset_config('reconcile_cursor', 'mod_flexbook');
-            set_config('reconcile_lastrun', $start, 'mod_flexbook');
+            $store->clear(reconciler_state::CURSOR);
+            $store->set(reconciler_state::LAST_RUN, (string) $start);
             if ($full) {
-                set_config('reconcile_lastfull', $start, 'mod_flexbook');
+                $store->set(reconciler_state::LAST_FULL, (string) $start);
             }
         }
         $summary['full'] = $full;
@@ -175,25 +194,22 @@ class completion_reconciler {
     /**
      * The stored retry list.
      *
+     * @param reconciler_state $store The run's state.
      * @return array "cmid:userid" => ['n' => attempts so far, 'post' => only the post-commit work is owed]
      */
-    private static function read_retry_list(): array {
-        $list = json_decode((string) get_config('mod_flexbook', 'reconcile_retry'), true);
-        return is_array($list) ? $list : [];
+    private static function read_retry_list(reconciler_state $store): array {
+        return $store->retry_list();
     }
 
     /**
      * Store the retry list, keeping the RETRY_CAP most recently added learners.
      *
+     * @param reconciler_state $store The run's state.
      * @param array $list As read_retry_list() returns it.
      * @return void
      */
-    private static function write_retry_list(array $list): void {
-        if (!$list) {
-            unset_config('reconcile_retry', 'mod_flexbook');
-            return;
-        }
-        set_config('reconcile_retry', json_encode(array_slice($list, -self::RETRY_CAP, null, true)), 'mod_flexbook');
+    private static function write_retry_list(reconciler_state $store, array $list): void {
+        $store->save_retry_list(array_slice($list, -self::RETRY_CAP, null, true));
     }
 
     /**
@@ -275,8 +291,34 @@ class completion_reconciler {
      * @return int A unix time, or 0 when no run has completed yet (everything).
      */
     public static function since_watermark(): int {
-        $lastrun = (int) get_config('mod_flexbook', 'reconcile_lastrun');
+        return self::watermark((int) reconciler_state::read(reconciler_state::LAST_RUN));
+    }
+
+    /**
+     * The earliest creation time a period that follows a run completed at $lastrun looks at.
+     *
+     * @param int $lastrun The start of the last completed period, 0 when none has completed.
+     * @return int A unix time, or 0 for everything.
+     */
+    private static function watermark(int $lastrun): int {
         return $lastrun > 0 ? max(0, $lastrun - self::WATERMARK_OVERLAP) : 0;
+    }
+
+    /**
+     * The window cap of a scheduled run: the reconcilemaxwindows setting, within its bounds.
+     *
+     * The setting's page refuses a value outside MIN_WINDOWS_SETTING..MAX_WINDOWS_SETTING, but a value
+     * forced in config.php or written by admin/cli/cfg.php never passes through it, so the bounds are
+     * applied here too; anything that is not a whole number reads as the default, MAX_WINDOWS_PER_RUN.
+     *
+     * @return int The number of windows.
+     */
+    public static function max_windows_setting(): int {
+        $value = get_config('mod_flexbook', 'reconcilemaxwindows');
+        if (!is_numeric($value) || (string) (int) $value !== trim((string) $value)) {
+            return self::MAX_WINDOWS_PER_RUN;
+        }
+        return min(self::MAX_WINDOWS_SETTING, max(self::MIN_WINDOWS_SETTING, (int) $value));
     }
 
     /**
@@ -304,7 +346,8 @@ class completion_reconciler {
      *
      * --instanceid takes a flexbook.id and --cmid a course module id; both are resolved to the course
      * module id that flexbook_completion.cmid holds. Without --full or --since a run is incremental
-     * from the scheduled run's watermark.
+     * from the scheduled run's watermark. --max-windows caps the windows of the run (0 or absent: no
+     * cap); the reconcilemaxwindows setting bounds the scheduled run only.
      *
      * @param array $cli Options as cli_get_params() returns them.
      * @return array Options for reconcile().
@@ -363,11 +406,18 @@ class completion_reconciler {
         if (!preg_match('/^\d+$/', $timelimit)) {
             throw new \moodle_exception('generalexceptionmessage', 'error', '', '--time-limit takes a number of seconds');
         }
+        // The setting is the scheduled run's: a stopped scheduled run resumes from its cursor, a command line
+        // run cannot, so the command line is capped only when it asks to be.
+        $maxwindows = (string) ($cli['max-windows'] ?? '0');
+        if (!preg_match('/^\d+$/', $maxwindows)) {
+            throw new \moodle_exception('generalexceptionmessage', 'error', '', '--max-windows takes a number of windows');
+        }
 
         return [
             'cmids' => $cmids,
             'since' => $since,
             'timelimit' => (int) $timelimit,
+            'maxwindows' => (int) $maxwindows,
             'dryrun' => !empty($cli['dry-run']),
         ];
     }
@@ -811,9 +861,15 @@ class completion_reconciler {
      * The locked half of merge_pair(): the merge itself, committed, with nothing after it.
      *
      * Completed items and per-interaction details are unioned; for an interaction both rows carry a
-     * detail for, the one showing more progress wins ({@see self::detail_shows_more_progress()}). XP
-     * and the percentage are recomputed from the union by the helpers save_progress() uses, so the
-     * merged row is what a save would have produced. The earliest completion instant and the earliest
+     * detail for, the one showing more progress wins ({@see self::detail_shows_more_progress()}).
+     * A clear survives the merge: an interaction any row holds the tombstone of
+     * ({@see util::delete_completion_data()}) leaves the union, with the newest tombstone as its detail,
+     * unless another row's live detail was completed after the clear, which only its timecompleted, in
+     * milliseconds, later than the clear's can show; a tombstone without a time is later than any
+     * completion ({@see self::time_of_clear()}). XP and the percentage are recomputed from the union by
+     * the helpers save_progress() uses, with no floor, so a cleared interaction's XP cannot come back
+     * through another row's stored total, and the merged row is what a save would have produced. The
+     * earliest completion instant and the earliest
      * reached-the-end instant survive, because dropping either revokes a completion already awarded.
      * The logs of the removed rows are repointed at the survivor and none is deleted: two for one
      * interaction are read as the newest by {@see util::newest_log()}. Reading position and time
@@ -854,7 +910,9 @@ class completion_reconciler {
             $keep = array_shift($rows);
 
             $items = [];
-            $details = [];
+            // Per interaction, in the order first seen: its live details in row order, and its newest clear.
+            $live = [];
+            $tombstones = [];
             $percentage = 0;
             $timecompleted = 0;
             $timeended = 0;
@@ -870,15 +928,48 @@ class completion_reconciler {
                         continue;
                     }
                     $id = (string) $detail->id;
-                    if (!isset($details[$id]) || self::detail_shows_more_progress($detail, $details[$id]['decoded'])) {
-                        $details[$id] = ['entry' => $entry, 'decoded' => $detail];
+                    $live[$id] = $live[$id] ?? [];
+                    if (empty($detail->deleted)) {
+                        $live[$id][] = ['entry' => $entry, 'decoded' => $detail];
+                        continue;
+                    }
+                    $clearedat = self::time_of_clear($detail);
+                    if (!isset($tombstones[$id]) || $clearedat > $tombstones[$id]['time']) {
+                        $tombstones[$id] = ['entry' => $entry, 'decoded' => $detail, 'time' => $clearedat];
                     }
                 }
                 $percentage = max($percentage, (int) $row->completionpercentage);
                 $timecompleted = self::earliest($timecompleted, (int) $row->timecompleted);
                 $timeended = self::earliest($timeended, (int) ($row->timeended ?? 0));
             }
-            $items = array_map('strval', array_keys($items));
+
+            /* A clear in any row decides the interaction unless another row completed it again after the clear,
+               which only a live detail's timecompleted (milliseconds) later than the clear's time proves. Otherwise
+               the interaction leaves the union, even where a row lists it with no detail at all, and keeps the
+               tombstone as its detail, so the next merge decides the same way. */
+            $details = [];
+            $cleared = [];
+            foreach ($live as $id => $candidates) {
+                if (isset($tombstones[$id])) {
+                    $time = $tombstones[$id]['time'];
+                    $candidates = array_values(array_filter($candidates, function ($candidate) use ($time) {
+                        $completed = $candidate['decoded']->timecompleted ?? null;
+                        return is_numeric($completed) && (float) $completed > $time;
+                    }));
+                }
+                if (!$candidates) {
+                    $details[$id] = $tombstones[$id];
+                    $cleared[$id] = true;
+                    continue;
+                }
+                $details[$id] = array_shift($candidates);
+                foreach ($candidates as $candidate) {
+                    if (self::detail_shows_more_progress($candidate['decoded'], $details[$id]['decoded'])) {
+                        $details[$id] = $candidate;
+                    }
+                }
+            }
+            $items = array_map('strval', array_keys(array_diff_key($items, $cleared)));
             // The newest removed row's reading position, for a survivor that has none.
             $lastviewed = 0;
             foreach (array_reverse($rows) as $extra) {
@@ -993,6 +1084,17 @@ class completion_reconciler {
             }
         }
         return false;
+    }
+
+    /**
+     * When a tombstone says its interaction was cleared, in milliseconds, as details record theirs.
+     *
+     * @param stdClass $tombstone A detail whose deleted flag is set.
+     * @return float The time of the clear; INF for a tombstone written before clears carried one, which is
+     *      read as later than any completion, since the clear is the deliberate act.
+     */
+    private static function time_of_clear(stdClass $tombstone): float {
+        return isset($tombstone->timedeleted) && is_numeric($tombstone->timedeleted) ? (float) $tombstone->timedeleted : INF;
     }
 
     /**

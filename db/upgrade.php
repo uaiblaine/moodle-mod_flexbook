@@ -97,6 +97,27 @@ function xmldb_flexbook_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026101401, 'flexbook');
     }
 
+    if ($oldversion < 2026112008) {
+        // The reconciler's cursor, watermarks and retry list move out of plugin config, where each write invalidated
+        // the config cache on every node, into a table of their own. A site upgraded mid-period resumes it there.
+        $table = new xmldb_table('flexbook_reconcile');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('name', XMLDB_TYPE_CHAR, '64', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('cmid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('value', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL, null, null);
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_index('name', XMLDB_INDEX_UNIQUE, ['name']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        \mod_flexbook\local\reconciler_state::migrate_from_config();
+
+        upgrade_mod_savepoint(true, 2026112008, 'flexbook');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing.
     // Say so while the administrator is looking at the upgrade output.
     flexbook_report_unactivated_contenttypes($OUTPUT);

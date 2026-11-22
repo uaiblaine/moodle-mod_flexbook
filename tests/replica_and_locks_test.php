@@ -171,6 +171,8 @@ final class replica_and_locks_test extends \advanced_testcase {
             'classes/form/settings_form.php' => ['util::read_from_primary(', 1],
             'classes/form/base_form.php' => ['util::read_from_primary(', 1],
             'classes/completion_reconciler.php' => ['util::read_from_primary(', 1],
+            // The reconciler's state decides where a run resumes and whom it retries.
+            'classes/local/reconciler_state.php' => ['util::read_from_primary(', 2],
         ];
         foreach ($files as $file => [$needle, $count]) {
             $source = file_get_contents(__DIR__ . '/../' . $file);

@@ -24,9 +24,9 @@ use mod_flexbook\completion_reconciler;
  * Nothing else ever repairs them and nothing surfaces them: while two rows exist for one learner,
  * their progress alternates between the two depending on which a query reaches first.
  *
- * Each run looks only at rows created since the last one, stops at a time limit and resumes where it
- * stopped, retries the learners an earlier run failed or skipped, and makes a full sweep weekly:
- * {@see completion_reconciler::run_scheduled()}.
+ * Each run looks only at rows created since the last one, stops at a time limit or after the windows the
+ * reconcilemaxwindows setting allows and resumes where it stopped, retries the learners an earlier run
+ * failed or skipped, and makes a full sweep weekly: {@see completion_reconciler::run_scheduled()}.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
@@ -48,9 +48,14 @@ class reconcile_completion extends \core\task\scheduled_task {
      * @return void
      */
     public function execute() {
-        $summary = completion_reconciler::run_scheduled(function ($message) {
-            mtrace($message);
-        });
+        $summary = completion_reconciler::run_scheduled(
+            function ($message) {
+                mtrace($message);
+            },
+            null,
+            completion_reconciler::TASK_TIME_LIMIT,
+            completion_reconciler::max_windows_setting()
+        );
         mtrace(sprintf(
             'mod_flexbook: %s run since %d; %d duplicated pair(s), %d row(s) merged away, '
                 . '%d completion state(s) refreshed, %d skipped as busy, %d failed, %d retried from earlier runs.',
