@@ -28,6 +28,32 @@ class restore_flexbook_course_settings extends restore_activity_structure_step {
     /** @var array The content types whose defaults this restore has already processed. */
     private $defaultsdone = [];
 
+    /** @var bool|null Whether the restoring user may write the course's settings; null until first asked. */
+    private $maywrite = null;
+
+    /**
+     * Whether the user running this restore may write the destination course's settings and defaults.
+     *
+     * The same capability the settings form and the defaults service ask for, checked for the restore's
+     * own user ($this->task->get_userid()), not $USER: an adhoc restore runs as nobody in particular. A
+     * site administrator passes without holding the capability by role, so a whole-course restore by an
+     * administrator still brings the settings along; so does one by a user who holds `:manage` in the
+     * destination course, which a restore into a new course gives the restoring user through the creator
+     * role. Anyone else restores the activity alone.
+     *
+     * @return bool
+     */
+    private function user_may_write_settings(): bool {
+        if ($this->maywrite === null) {
+            $this->maywrite = has_capability(
+                'mod/flexbook:manage',
+                \context_course::instance($this->get_courseid()),
+                (int) $this->task->get_userid()
+            );
+        }
+        return $this->maywrite;
+    }
+
     /**
      * Structure step to restore Flexbook course settings and defaults.
      *
@@ -63,7 +89,7 @@ class restore_flexbook_course_settings extends restore_activity_structure_step {
      */
     protected function process_flexbooksetting($data) {
         // Per step object, which is per restore; a function static outlived the controller.
-        if (empty($data) || $this->settingdone) {
+        if (empty($data) || $this->settingdone || !$this->user_may_write_settings()) {
             return;
         }
         $this->settingdone = true;
@@ -97,7 +123,7 @@ class restore_flexbook_course_settings extends restore_activity_structure_step {
      * @return void
      */
     protected function process_defaultinfos($data) {
-        if (empty($data)) {
+        if (empty($data) || !$this->user_may_write_settings()) {
             return;
         }
 

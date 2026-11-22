@@ -46,6 +46,11 @@ $cm = $resolved['cm'];
 $course = $resolved['course'];
 $modulecontext = $resolved['context'];
 
+// A theme from the URL is honoured only as core would honour one, or when it is the activity's own.
+$displayoptions = json_decode((string) ($resolved['moduleinstance']->displayoptions ?? ''), true);
+$activitytheme = is_array($displayoptions) ? (string) ($displayoptions['theme'] ?? '') : '';
+$forcetheme = flexbook_url_theme($forcetheme, $activitytheme);
+
 $jsonflags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 
 // Learner facing, so an unactivated content type must not resolve to a renderer.
@@ -70,7 +75,7 @@ if ($dmode !== null) {
 if ($kid !== null) {
     $urlparams['kid'] = $kid;
 }
-if ($forcetheme !== null && $forcetheme !== '') {
+if ($forcetheme !== null) {
     $urlparams['forcetheme'] = $forcetheme;
 }
 

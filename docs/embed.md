@@ -27,7 +27,7 @@ Embed styling is **not** inherited from the parent Flexbook activity. Only these
 | `id` (required) | `flexbook_items.id` |
 | `dm=1` | Dark mode (`darkmode bg-dark` body class) |
 | `kid=1` | Kid theme (`kidtheme` body class) |
-| `forcetheme` | Moodle theme name → `$PAGE->force_theme()` |
+| `forcetheme` | Moodle theme name → `$PAGE->force_theme()`, only for an installed theme and only when the site allows a theme in the URL (`allowthemechangeonurl`), it is the theme the activity itself forces, or it is `boost` (what format_mtube's "Force Boost theme" course option sends); ignored otherwise |
 
 Example:
 

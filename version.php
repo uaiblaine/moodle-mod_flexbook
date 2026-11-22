@@ -26,13 +26,16 @@ defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'mod_flexbook';
 $plugin->release      = '1.6.1+';
-$plugin->version      = 2026112005;
+$plugin->version      = 2026112006;
 $plugin->requires = 2026100501;   // Requires Moodle 5.3.1 or later, as mod_interactivevideo does.
 $plugin->supported = [503, 503];  // Supported on Moodle 5.3 only.
 $plugin->maturity = MATURITY_STABLE;
 $plugin->dependencies = [
-    // The floor is the fork's release that decides every report user field in the activity's module context
-    // (report_field_visibility::require_module_context()), so an override on the activity reaches the columns of the
+    // The floor is the fork's release that ships is_log_owned_type() and require_client_writable_log_type(), which
+    // \mod_flexbook\util inherits: save_log, upload_recording and save_progress leave the log rows of a type that
+    // declares $ownslog to that type's own services. Before that, it was the fork's release that decides every report
+    // user field in the activity's module context (report_field_visibility::require_module_context()), so an override
+    // on the activity reaches the columns of the
     // header, the shared server-side table and the export, which are the fork's classes, as it reaches this module's
     // client-side rows. Before that, it was the release that ships report_field_visibility and the
     // email_shown(\context) rule: the client-side report rows (util::get_report_data_by_group()) and the sortable
@@ -59,5 +62,5 @@ $plugin->dependencies = [
     // which 1.5 calls. It also covers the earlier reasons for raising it: read_from_primary() and
     // pin_tables_to_primary(), which custom_completion inherits through \mod_flexbook\util, and
     // contenttype_activation::is_paid(), which resolve_activation_fields() calls.
-    'mod_interactivevideo' => 2026112004,
+    'mod_interactivevideo' => 2026112028,
 ];

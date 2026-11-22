@@ -25,6 +25,7 @@
 require(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/completionlib.php');
 require_once($CFG->libdir . '/gradelib.php');
+require_once(__DIR__ . '/lib.php');
 
 // Course module id.
 $id = optional_param('id', 0, PARAM_INT);
@@ -234,10 +235,11 @@ if ($moduleinstance->displayoptions['darkmode'] && $moduleinstance->displayoptio
     $PAGE->add_body_class('darkmode bg-dark');
 }
 
-// Force theme.
-$ft = optional_param('forcetheme', null, PARAM_TEXT);
-if ((isset($moduleinstance->displayoptions['theme']) && $moduleinstance->displayoptions['theme'] != '') || $ft) {
-    $PAGE->force_theme($ft ?? $moduleinstance->displayoptions['theme']);
+// Force theme: the activity's own, unless the URL names one flexbook_url_theme() allows.
+$activitytheme = (string) ($moduleinstance->displayoptions['theme'] ?? '');
+$ft = flexbook_url_theme(optional_param('forcetheme', null, PARAM_TEXT), $activitytheme) ?? $activitytheme;
+if ($ft !== '') {
+    $PAGE->force_theme($ft);
 }
 
 // Get completion information.
