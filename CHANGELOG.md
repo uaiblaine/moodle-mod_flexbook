@@ -22,8 +22,9 @@ All notable changes to this project will be documented in this file.
   activity restores normally and the course keeps its own settings.
 - **A theme named in the address (`forcetheme`) is used only as core would allow one.** The player and the embed
   page forced any theme the address named, for any viewer. They now use it only when it is an installed theme and
-  either the site allows a theme in the address (`allowthemechangeonurl`) or it is the theme the activity itself is
-  set to force; otherwise it is ignored and the page keeps its usual theme.
+  the site allows a theme in the address (`allowthemechangeonurl`), or it is the theme the activity itself is set
+  to force, or it is Boost, which format_mtube's "Force Boost theme" course option sends, so that option keeps
+  working; otherwise it is ignored and the page keeps its usual theme.
 
 ### Fixed (after version `2026112005`)
 

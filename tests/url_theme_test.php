@@ -17,6 +17,7 @@
 namespace mod_flexbook;
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -24,27 +25,45 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/flexbook/lib.php');
 
 /**
- * A theme named in the URL is forced only as core would allow one, or when it is the activity's own.
+ * A theme named in the URL is forced only as core would allow one, as the activity's own, or as boost.
  *
- * boost is the installed theme throughout, since every site has it; nosuchtheme is the one that is not.
+ * boost is always installed and is honoured on its own account (format_mtube's "Force Boost theme" option
+ * sends it), so the other cases use fbtestother, a theme mocked into the plugin list, because core 5.3
+ * ships no second theme. Mocking a plugin needs an isolated process, hence the class attribute.
+ * nosuchtheme is the theme that is not installed.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversFunction('flexbook_url_theme')]
+#[RunTestsInSeparateProcesses]
 final class url_theme_test extends \advanced_testcase {
+    /** @var string An installed theme other than boost, mocked for these tests. */
+    private const OTHER = 'fbtestother';
+
+    /**
+     * Reset, and install the mocked theme.
+     *
+     * @return void
+     */
+    protected function setUp(): void {
+        parent::setUp();
+        $this->resetAfterTest();
+        $this->add_mocked_plugin('theme', self::OTHER, __DIR__ . '/fixtures');
+        $this->assertArrayHasKey(self::OTHER, \core_component::get_plugin_list('theme'), 'the mocked theme is installed');
+    }
+
     /**
      * With the site setting on, any installed theme is honoured.
      *
      * @return void
      */
     public function test_an_installed_theme_is_honoured_when_the_site_allows_one_in_the_url(): void {
-        $this->resetAfterTest();
         set_config('allowthemechangeonurl', 1);
 
-        $this->assertSame('boost', flexbook_url_theme('boost', ''));
-        $this->assertSame('boost', flexbook_url_theme('boost', 'someothertheme'));
+        $this->assertSame(self::OTHER, flexbook_url_theme(self::OTHER, ''));
+        $this->assertSame(self::OTHER, flexbook_url_theme(self::OTHER, 'boost'));
     }
 
     /**
@@ -53,28 +72,38 @@ final class url_theme_test extends \advanced_testcase {
      * @return void
      */
     public function test_the_activitys_own_theme_is_honoured_without_the_site_setting(): void {
-        $this->resetAfterTest();
         set_config('allowthemechangeonurl', 0);
 
-        $this->assertSame('boost', flexbook_url_theme('boost', 'boost'));
+        $this->assertSame(self::OTHER, flexbook_url_theme(self::OTHER, self::OTHER));
     }
 
     /**
-     * With the site setting off, any other theme is ignored, installed or not.
+     * With the site setting off, boost is still honoured, whatever the activity forces.
+     *
+     * @return void
+     */
+    public function test_boost_is_honoured_without_the_site_setting(): void {
+        set_config('allowthemechangeonurl', 0);
+
+        $this->assertSame('boost', flexbook_url_theme('boost', ''));
+        $this->assertSame('boost', flexbook_url_theme('boost', self::OTHER));
+    }
+
+    /**
+     * With the site setting off, any other installed theme is ignored.
      *
      * Control: the same request is honoured once the setting is on.
      *
      * @return void
      */
     public function test_another_theme_is_ignored_without_the_site_setting(): void {
-        $this->resetAfterTest();
         set_config('allowthemechangeonurl', 0);
 
-        $this->assertNull(flexbook_url_theme('boost', ''));
-        $this->assertNull(flexbook_url_theme('boost', 'someothertheme'));
+        $this->assertNull(flexbook_url_theme(self::OTHER, ''));
+        $this->assertNull(flexbook_url_theme(self::OTHER, 'boost'));
 
         set_config('allowthemechangeonurl', 1);
-        $this->assertSame('boost', flexbook_url_theme('boost', ''), 'control: the setting allows it');
+        $this->assertSame(self::OTHER, flexbook_url_theme(self::OTHER, ''), 'control: the setting allows it');
     }
 
     /**
@@ -83,10 +112,10 @@ final class url_theme_test extends \advanced_testcase {
      * @return void
      */
     public function test_a_theme_that_is_not_installed_is_ignored(): void {
-        $this->resetAfterTest();
         set_config('allowthemechangeonurl', 1);
         $this->assertNull(flexbook_url_theme('nosuchtheme', ''));
         $this->assertNull(flexbook_url_theme('../boost', ''));
+        $this->assertNull(flexbook_url_theme('classic', ''));
 
         set_config('allowthemechangeonurl', 0);
         $this->assertNull(flexbook_url_theme('nosuchtheme', 'nosuchtheme'));
@@ -98,7 +127,6 @@ final class url_theme_test extends \advanced_testcase {
      * @return void
      */
     public function test_an_absent_parameter_asks_for_nothing(): void {
-        $this->resetAfterTest();
         set_config('allowthemechangeonurl', 1);
 
         $this->assertNull(flexbook_url_theme(null, 'boost'));

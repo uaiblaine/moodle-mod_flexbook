@@ -1804,9 +1804,11 @@ function flexbook_build_embed_options(?int $dmode, ?int $kid): array {
  * The theme a page may force from its forcetheme URL parameter, or null to ignore the parameter.
  *
  * Core offers a theme in the URL only when the site allows it ($CFG->allowthemechangeonurl, read in
- * lib/setup.php); this parameter is held to the same rule, with one more case that changes nothing a
- * viewer could not already see: the theme this activity is configured to force. Either way it has to be
- * an installed theme. A refused value is ignored silently, as core ignores a theme it cannot load.
+ * lib/setup.php); this parameter is held to the same rule, with two more cases. The theme this activity
+ * is configured to force changes nothing a viewer could not already see. And boost, core's base theme,
+ * is what format_mtube's "Force Boost theme" course option sends for every activity it frames, so that
+ * option keeps working on a site that does not allow a theme in the URL. Either way it has to be an
+ * installed theme. A refused value is ignored silently, as core ignores a theme it cannot load.
  *
  * @param string|null $requested The forcetheme parameter as posted, or null when absent.
  * @param string $activitytheme The theme the activity forces (its displayoptions theme), or '' for none.
@@ -1821,7 +1823,7 @@ function flexbook_url_theme(?string $requested, string $activitytheme): ?string 
     if (!array_key_exists($requested, core_component::get_plugin_list('theme'))) {
         return null;
     }
-    if (empty($CFG->allowthemechangeonurl) && $requested !== $activitytheme) {
+    if (empty($CFG->allowthemechangeonurl) && $requested !== $activitytheme && $requested !== 'boost') {
         return null;
     }
     return $requested;
