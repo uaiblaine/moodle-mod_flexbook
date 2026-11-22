@@ -203,7 +203,7 @@ final class replica_and_locks_test extends \advanced_testcase {
     public function test_every_update_state_is_pinned(): void {
         foreach (
             [
-                'classes/util.php' => 3,
+                'classes/util.php' => 4,
                 'classes/external/actions.php' => 1,
                 'classes/completion_reconciler.php' => 1,
             ] as $file => $expected

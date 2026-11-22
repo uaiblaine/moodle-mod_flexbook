@@ -1,0 +1,327 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_flexbook;
+
+use mod_flexbook\tests\fixtures\flexbook_fixture;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->libdir . '/completionlib.php');
+require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
+
+/**
+ * What a clear and an un-mark leave on the learner's row: the percentage, the completion instant, core's completion
+ * state, and the tombstone a merge of duplicate rows weighs.
+ *
+ * @package    mod_flexbook
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+#[CoversMethod(\mod_flexbook\util::class, 'delete_completion_data')]
+#[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
+#[CoversClass(\mod_flexbook\completion_reconciler::class)]
+final class clear_and_unmark_test extends \advanced_testcase {
+    use flexbook_fixture;
+
+    /**
+     * An activity with a threshold and its interactions, each worth 10 XP.
+     *
+     * @param int $threshold The completion percentage the activity requires; 0 for none.
+     * @param int $count How many interactions.
+     * @return array [activity, interaction ids]
+     */
+    private function activity(int $threshold, int $count): array {
+        $flexbook = $this->create_flexbook(['completionpercentage' => $threshold]);
+        $items = [];
+        for ($i = 0; $i < $count; $i++) {
+            $items[] = (int) $this->create_item($flexbook, ['xp' => 10])->id;
+        }
+        return [$flexbook, $items];
+    }
+
+    /**
+     * A learner's completion row holding the given interactions as completed.
+     *
+     * @param \stdClass $flexbook The activity.
+     * @param array $completed The completed interaction ids.
+     * @param int $percentage The stored percentage.
+     * @param int $timecompleted The stored completion instant.
+     * @param int|null $userid The learner, or null for a new one.
+     * @return array [row id, learner id]
+     */
+    private function row(\stdClass $flexbook, array $completed, int $percentage, int $timecompleted, ?int $userid = null): array {
+        global $DB;
+        $userid = $userid ?? (int) $this->getDataGenerator()->create_user()->id;
+        $id = (int) $DB->insert_record('flexbook_completion', (object) [
+            'cmid' => $flexbook->cmid,
+            'userid' => $userid,
+            'courseid' => $flexbook->courseid,
+            'timecreated' => time(),
+            'timecompleted' => $timecompleted,
+            'completeditems' => json_encode(array_map('strval', $completed)),
+            'completiondetails' => json_encode(array_map(fn($id) => json_encode(['id' => $id, 'xp' => 10]), $completed)),
+            'completionpercentage' => $percentage,
+            'xp' => 10 * count($completed),
+        ]);
+        return [$id, $userid];
+    }
+
+    /**
+     * Mark one interaction done or un-mark it, through the player's save.
+     *
+     * @param \stdClass $flexbook The activity.
+     * @param int $userid The learner.
+     * @param int $itemid The interaction.
+     * @param bool $markdone True to mark it done, false to un-mark it.
+     * @param bool $updatestate Whether core's completion state is updated.
+     * @return \stdClass The record save_progress() returned.
+     */
+    private function save(\stdClass $flexbook, int $userid, int $itemid, bool $markdone, bool $updatestate = false): \stdClass {
+        return util::save_progress(
+            $flexbook->cmid,
+            $userid,
+            '[]',
+            $this->completion_details($itemid),
+            $markdone,
+            'richtext',
+            '',
+            0,
+            0,
+            0,
+            0,
+            0,
+            $updatestate,
+            $flexbook->courseid
+        );
+    }
+
+    /**
+     * The learner's details on one row, keyed by interaction id.
+     *
+     * @param \stdClass $row The completion row.
+     * @return array Interaction id => decoded detail.
+     */
+    private function details(\stdClass $row): array {
+        $details = [];
+        foreach (json_decode($row->completiondetails) as $entry) {
+            $detail = json_decode($entry);
+            $details[(int) $detail->id] = $detail;
+        }
+        return $details;
+    }
+
+    /**
+     * A clear that takes a learner below the threshold recomputes the percentage and takes the completion instant
+     * away; one that leaves them at the threshold keeps the original instant.
+     *
+     * @return void
+     */
+    public function test_a_clear_below_the_threshold_takes_the_completion_away(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$flexbook, $items] = $this->activity(50, 4);
+        $instant = time() - DAYSECS;
+
+        [$below] = $this->row($flexbook, [$items[0], $items[1]], 50, $instant);
+        [$still] = $this->row($flexbook, [$items[0], $items[1], $items[2]], 75, $instant);
+        util::delete_completion_data($below, $items[0], 0, $flexbook->contextid);
+        util::delete_completion_data($still, $items[0], 0, $flexbook->contextid);
+
+        $row = $DB->get_record('flexbook_completion', ['id' => $below]);
+        $this->assertEquals(25, (int) $row->completionpercentage, 'the percentage was not recomputed');
+        $this->assertEquals(0, (int) $row->timecompleted, 'a learner below the threshold kept the completion');
+        $row = $DB->get_record('flexbook_completion', ['id' => $still]);
+        $this->assertEquals(50, (int) $row->completionpercentage, 'the control: the percentage moves here too');
+        $this->assertEquals($instant, (int) $row->timecompleted, 'a learner still at the threshold lost the original instant');
+    }
+
+    /**
+     * Without a threshold, complete means every reachable interaction, so any clear takes the instant away.
+     *
+     * @return void
+     */
+    public function test_a_clear_without_a_threshold_takes_the_completion_away(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$flexbook, $items] = $this->activity(0, 2);
+        $instant = time() - DAYSECS;
+
+        [$id] = $this->row($flexbook, $items, 100, $instant);
+        util::delete_completion_data($id, $items[1], 0, $flexbook->contextid);
+
+        $row = $DB->get_record('flexbook_completion', ['id' => $id]);
+        $this->assertEquals(50, (int) $row->completionpercentage);
+        $this->assertEquals(0, (int) $row->timecompleted);
+        $this->assertSame([(string) $items[0]], json_decode($row->completeditems));
+    }
+
+    /**
+     * A clear never stamps a completion: a row saved under a higher threshold can meet today's after the clear, and
+     * still has no instant.
+     *
+     * @return void
+     */
+    public function test_a_clear_never_stamps_a_completion(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$flexbook, $items] = $this->activity(50, 4);
+
+        // Three of four, saved while the activity asked for 100%: no instant.
+        [$id] = $this->row($flexbook, [$items[0], $items[1], $items[2]], 75, 0);
+        util::delete_completion_data($id, $items[0], 0, $flexbook->contextid);
+
+        $row = $DB->get_record('flexbook_completion', ['id' => $id]);
+        // The control: the clear was written, and the row now meets the rule it was not stamped for.
+        $this->assertEquals(50, (int) $row->completionpercentage);
+        $this->assertEquals(0, (int) $row->timecompleted, 'a clear stamped a completion');
+    }
+
+    /**
+     * Core's completion state goes back to incomplete when a clear takes the learner below the percentage rule.
+     *
+     * @return void
+     */
+    public function test_a_clear_updates_core_completion(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_all_contenttypes();
+        $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
+        $flexbook = $this->getDataGenerator()->create_module('flexbook', [
+            'course' => $course->id,
+            'completion' => COMPLETION_TRACKING_AUTOMATIC,
+            'completionpercentage' => 50,
+        ]);
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_flexbook');
+        $item = (int) $generator->create_interaction(['flexbookid' => $flexbook->id])->id;
+        $generator->create_interaction(['flexbookid' => $flexbook->id]);
+        $flexbook->courseid = (int) $course->id;
+        $flexbook->contextid = (int) \context_module::instance($flexbook->cmid)->id;
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $state = fn() => (int) $DB->get_field(
+            'course_modules_completion',
+            'completionstate',
+            ['coursemoduleid' => $flexbook->cmid, 'userid' => $learner->id]
+        );
+
+        $this->setUser($learner);
+        $record = $this->save($flexbook, (int) $learner->id, $item, true, true);
+        // The control: the save made the learner complete.
+        $this->assertEquals(COMPLETION_COMPLETE, $state());
+
+        $this->setAdminUser();
+        util::delete_completion_data($record->id, $item, 0, $flexbook->contextid);
+
+        $this->assertEquals(COMPLETION_INCOMPLETE, $state(), 'core still holds the completion the clear took away');
+    }
+
+    /**
+     * An un-mark through the player's save leaves the tombstone a clear leaves, dated; a later mark-done replaces
+     * it; the XP and the percentage are what an un-mark always left.
+     *
+     * @return void
+     */
+    public function test_an_unmark_leaves_a_dated_tombstone(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$flexbook, $items] = $this->activity(0, 2);
+        $learner = $this->getDataGenerator()->create_and_enrol(get_course($flexbook->courseid), 'student');
+        $this->setUser($learner);
+        $userid = (int) $learner->id;
+
+        $this->save($flexbook, $userid, $items[0], true);
+        $record = $this->save($flexbook, $userid, $items[1], true);
+        $row = $DB->get_record('flexbook_completion', ['id' => $record->id]);
+        // The control: before the un-mark the detail is a live one.
+        $this->assertEmpty($this->details($row)[$items[0]]->deleted ?? null);
+        $this->assertEquals(20, (float) $row->xp);
+
+        $this->save($flexbook, $userid, $items[0], false);
+
+        $row = $DB->get_record('flexbook_completion', ['id' => $record->id]);
+        $details = $this->details($row);
+        $this->assertTrue($details[$items[0]]->deleted ?? false, 'the un-mark left no tombstone');
+        $this->assertIsNumeric($details[$items[0]]->timedeleted ?? null, 'the tombstone carries no time');
+        $this->assertGreaterThanOrEqual((time() - MINSECS) * 1000, $details[$items[0]]->timedeleted, 'not milliseconds');
+        $this->assertSame([(string) $items[1]], json_decode($row->completeditems));
+        $this->assertEquals(10, (float) $row->xp);
+        $this->assertEquals(50, (int) $row->completionpercentage);
+
+        $this->save($flexbook, $userid, $items[0], true);
+
+        $row = $DB->get_record('flexbook_completion', ['id' => $record->id]);
+        $entries = array_filter(
+            array_map('json_decode', json_decode($row->completiondetails)),
+            fn($detail) => (int) $detail->id === $items[0]
+        );
+        $this->assertCount(1, $entries, 'the tombstone stayed beside the new detail');
+        $this->assertEmpty(reset($entries)->deleted ?? null, 'the mark-done did not replace the tombstone');
+        $this->assertEquals(20, (float) $row->xp);
+    }
+
+    /**
+     * A learner's two rows, one with an older completion of an interaction and the other with its un-mark, merge to
+     * the interaction not completed; a completion later than the un-mark survives the merge.
+     *
+     * @return void
+     */
+    public function test_an_unmark_survives_a_merge_of_duplicate_rows(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$flexbook, $items] = $this->activity(0, 2);
+        $course = get_course($flexbook->courseid);
+        $cases = [
+            'older completion' => (time() - HOURSECS) * 1000,
+            'later completion' => (time() + HOURSECS) * 1000,
+        ];
+        $learners = [];
+        foreach ($cases as $case => $completedat) {
+            $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+            $learners[$case] = (int) $learner->id;
+            // The save reads the oldest row, so the un-mark lands there and the duplicate keeps the completion.
+            $this->row($flexbook, [], 0, 0, (int) $learner->id);
+            [$duplicate] = $this->row($flexbook, [$items[0], $items[1]], 100, time(), (int) $learner->id);
+            $DB->set_field('flexbook_completion', 'completiondetails', json_encode([
+                json_encode(['id' => $items[0], 'xp' => 10, 'timecompleted' => $completedat]),
+                json_encode(['id' => $items[1], 'xp' => 10, 'timecompleted' => $completedat]),
+            ]), ['id' => $duplicate]);
+            $this->setUser($learner);
+            $this->save($flexbook, (int) $learner->id, $items[0], true);
+            $this->save($flexbook, (int) $learner->id, $items[0], false);
+        }
+        $this->setAdminUser();
+
+        completion_reconciler::run();
+
+        foreach ($learners as $case => $userid) {
+            $this->assertSame(1, $DB->count_records('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $userid]));
+            $row = $DB->get_record('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $userid]);
+            $completed = json_decode($row->completeditems);
+            $details = $this->details($row);
+            if ($case === 'older completion') {
+                $this->assertNotContains((string) $items[0], $completed, 'the un-mark was undone by the merge');
+                $this->assertTrue($details[$items[0]]->deleted ?? false, 'the merge dropped the tombstone');
+                $this->assertEquals(10, (float) $row->xp, "{$case}: the un-marked interaction's XP came back");
+            } else {
+                $this->assertContains((string) $items[0], $completed, 'a completion after the un-mark was lost');
+                $this->assertEquals(20, (float) $row->xp, $case);
+            }
+        }
+    }
+}

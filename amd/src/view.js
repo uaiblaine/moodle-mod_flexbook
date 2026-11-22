@@ -530,7 +530,8 @@ const init = async config => {
     annotations = sequence.map(x => annotations.find(y => y.id == x));
     annotations = annotations.filter(x => x); // Remove null values.
     const completedItems = safeParse(uprogress.completeditems, []);
-    const completiondetails = safeParse(uprogress.completiondetails, {});
+    const storeddetails = safeParse(uprogress.completiondetails, []);
+    const completiondetails = Array.isArray(storeddetails) ? storeddetails : [];
     // Order counts sequential items only; global interactions are out of the
     // navigation sequence and get order 0.
     let sequentialOrder = 0;
@@ -540,15 +541,20 @@ const init = async config => {
         x.completed = completedItems.includes(x.id);
         x.earned = 0;
         x.xp = Number(x.xp);
-        const completionitem = completiondetails.find(
-            c => safeParse(c, {}).id == x.id
-        );
+        // A cleared or un-marked interaction keeps a tombstone ({id, deleted, timedeleted}) and has earned nothing.
+        const completionitem = completiondetails.find(c => {
+            const detail = safeParse(c, {}) || {};
+            return detail.id == x.id && !detail.deleted;
+        });
         if (completionitem) {
             let thisitem = safeParse(completionitem, {});
             x.earned = Number(thisitem.xp); // Earned from previous attempt.
             if (thisitem.percent) {
                 // IV1.4.1 introduce percent to handle when teacher updates XP afterward.
                 x.earned = x.xp * thisitem.percent;
+            }
+            if (!Number.isFinite(x.earned)) {
+                x.earned = 0;
             }
             if (x.earned % 1 !== 0) {
                 x.earned = Math.round(x.earned * 100) / 100;
