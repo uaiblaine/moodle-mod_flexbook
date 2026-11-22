@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- **Files are served by context level, and only the form of an interaction's type may edit it.** Core calls the
+  module's file function for any context of the component, with no course module outside a module context: a
+  course or system context reached the activity's areas, and the log area read the missing course module and
+  handed the course context to a group check typed for a module. At course level only the default end screen the
+  course settings save is served, to anyone who may enter the course; every other level, area or a module context
+  without its course module is not found, and inside a module a non-open area also asks `mod/flexbook:view`. The
+  interaction form refuses `base_form` itself, opens an existing interaction only through the flexbook form its
+  content type registers, and the shared save writes the authorised row and type after a content type's own
+  `get_data()`.
+
 ### Fixed (version `2026112003`)
 
 - **A report that names a learner outside the teacher's groups says why it shows no answers.** The server refuses

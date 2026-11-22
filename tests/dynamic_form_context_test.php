@@ -132,9 +132,11 @@ final class dynamic_form_context_test extends \advanced_testcase {
         $this->getDataGenerator()->enrol_user($teacher->id, $victim->courseid, 'student');
         $this->setUser($teacher);
 
-        // The control: their own activity is allowed, so the refusal below is the resolution.
+        /* The control: their own activity is allowed, so the refusal below is the resolution. Built as the
+           form of the row's type, which inherits all of this: base_form itself is refused
+           (base_form_registered_form_test). */
         $ownitem = $this->create_item($mine);
-        $own = $this->form_with([
+        $own = new \ivplugin_richtext\fbform(null, null, 'post', '', [], true, [
             'id' => (string) $ownitem->id,
             'contextid' => (string) $mine->contextid,
             'annotationid' => (string) $mine->id,

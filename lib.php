@@ -483,22 +483,49 @@ function flexbook_servable_fileareas(): array {
  * Everything flexbook_pluginfile() decides, apart from sending: kept separate so the decision can
  * be exercised without the headers and output the sending produces.
  *
+ * Core calls the module's file function for any context of the component, with a course module only
+ * in a module context (file_pluginfile() in lib/filelib.php). The plugin writes one area at course
+ * level, the default end screen classes/form/settings_form.php saves for the course; every other
+ * context level, every other area at course level, and a module context without its course module
+ * are not found before anything reads the course module.
+ *
  * @param \stdClass $course The course object.
- * @param \stdClass $cm The course module object.
- * @param \context $context The mod_flexbook's context.
+ * @param \stdClass|null $cm The course module object, null outside a module context.
+ * @param \context $context The context the file was asked for in.
  * @param string $filearea The name of the file area.
  * @param array $args Extra arguments (itemid, path).
  * @return \stored_file
  * @throws \moodle_exception filenotfound (from send_file_not_found()) when it may not be served.
  */
 function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $args): \stored_file {
-    $kind = flexbook_servable_fileareas()[$filearea] ?? null;
-    if ($kind === null) {
-        send_file_not_found();
-    }
+    if ($context->contextlevel == CONTEXT_COURSE) {
+        /* The course's default end screen, which anyone who may enter the course reads, as the instance
+           area is read at module level. */
+        if ($filearea !== 'endscreentext') {
+            send_file_not_found();
+        }
+        $kind = 'instance';
+        require_login($course, true);
+    } else {
+        /* Only a module context reaches the log check below, whose group helper is typed
+           \context_module and which confines the log by the course module's id. */
+        if ($context->contextlevel != CONTEXT_MODULE || empty($cm)) {
+            send_file_not_found();
+        }
+        $kind = flexbook_servable_fileareas()[$filearea] ?? null;
+        if ($kind === null) {
+            send_file_not_found();
+        }
 
-    if ($kind !== 'open') {
-        require_login($course, true, $cm);
+        if ($kind !== 'open') {
+            require_login($course, true, $cm);
+            /* A second line, not a change of behaviour: require_login() with the course module already
+               refuses a viewer without mod/flexbook:view, because cm_info marks the activity not
+               uservisible when is_user_access_restricted_by_capability() finds no :view, and
+               require_login() then redirects or throws. Asked again so the check stays if the module
+               stops being handed to require_login(). */
+            require_capability('mod/flexbook:view', $context);
+        }
     }
 
     $itemid = array_shift($args);
@@ -526,8 +553,8 @@ function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $a
  * Serves the files from the mod_flexbook file areas.
  *
  * @param \stdClass $course The course object.
- * @param \stdClass $cm The course module object.
- * @param \context $context The mod_flexbook's context.
+ * @param \stdClass|null $cm The course module object, null outside a module context.
+ * @param \context $context The context the file was asked for in.
  * @param string $filearea The name of the file area.
  * @param array $args Extra arguments (itemid, path).
  * @param bool $forcedownload Whether or not force download.
