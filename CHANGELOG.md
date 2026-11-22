@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed (version `2026112010`)
+
+- **Merging a learner's duplicate progress records no longer leaves a completion time on a record that stopped
+  meeting the rule.** When one record held the clear of an interaction another record had completed, the merged
+  record could keep the earliest completion time although the percentage, recomputed from what is left, no longer
+  met the activity's completion rule. The nightly task _Merge duplicate Flexbook progress records_ now takes the
+  completion time away in that case, as a clear does on a single record. Without a clear, or when the merged
+  record still meets the rule, the earliest completion time is kept.
+- **A server-graded content type's withdrawal of a completion leaves the same dated record an un-mark leaves.** It
+  used to drop the interaction's detail, so the nightly merge of duplicate progress records could bring the
+  completion back from the learner's other record; it now keeps it withdrawn unless the other record completed
+  it after the withdrawal. The XP and the percentage after a withdrawal are unchanged.
+
 ### Fixed (version `2026112009`)
 
 - **Clearing an interaction recomputes the learner's completion.** When a teacher clears one interaction of a
@@ -16,8 +29,7 @@ All notable changes to this project will be documented in this file.
 - **An un-marked interaction stays un-marked when a learner's duplicate progress records are merged.** Un-marking
   an interaction in the player now leaves the same dated record a clear leaves, so the nightly task _Merge
   duplicate Flexbook progress records_ keeps it un-marked unless the other record completed it after the
-  un-mark. The XP and the percentage after an un-mark are unchanged. A server-graded content type's own
-  withdrawal of a completion is unchanged.
+  un-mark. The XP and the percentage after an un-mark are unchanged.
 - **The player reads a cleared or un-marked interaction as not earned.** It used to read the record the clear
   leaves as the interaction's result, whose XP is not a number, so an XP figure the player showed afterwards
   could read "NaN".

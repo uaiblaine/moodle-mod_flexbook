@@ -25,10 +25,11 @@ defined('MOODLE_INTERNAL') || die();
 global $CFG;
 require_once($CFG->libdir . '/completionlib.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
+require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/servergraded_contenttype.php');
 
 /**
  * What a clear and an un-mark leave on the learner's row: the percentage, the completion instant, core's completion
- * state, and the tombstone a merge of duplicate rows weighs.
+ * state, the tombstone a merge of duplicate rows weighs, and the completion instant that merge leaves.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
@@ -36,6 +37,7 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  */
 #[CoversMethod(\mod_flexbook\util::class, 'delete_completion_data')]
 #[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
+#[CoversMethod(\mod_flexbook\util::class, 'record_graded_completion')]
 #[CoversClass(\mod_flexbook\completion_reconciler::class)]
 final class clear_and_unmark_test extends \advanced_testcase {
     use flexbook_fixture;
@@ -322,6 +324,107 @@ final class clear_and_unmark_test extends \advanced_testcase {
                 $this->assertContains((string) $items[0], $completed, 'a completion after the un-mark was lost');
                 $this->assertEquals(20, (float) $row->xp, $case);
             }
+        }
+    }
+
+    /**
+     * A grader's withdrawal of a completed interaction leaves the same dated tombstone an un-mark through the save
+     * leaves, and a later graded completion replaces it.
+     *
+     * @return void
+     */
+    public function test_a_graders_withdrawal_leaves_a_dated_tombstone(): void {
+        global $DB;
+        $this->resetAfterTest();
+        set_config(
+            'enablecontenttypes',
+            \mod_flexbook\local\installed_contenttypes::get_default_enabled() . ',ivplugin_richtext,fbtestfixture_graded',
+            'mod_flexbook'
+        );
+        $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_flexbook');
+        $instance = $generator->create_instance(['course' => $course->id, 'grade' => 100]);
+        $graded = $generator->create_item($instance, [
+            'type' => 'testgraded',
+            'xp' => 10,
+            'text2' => 'key',
+            'completiontracking' => 'complete',
+        ]);
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $cmid = (int) $instance->cmid;
+        $userid = (int) $learner->id;
+
+        $record = util::record_graded_completion($cmid, $userid, (int) $graded->id, ['xp' => 10], '{"answer":"B"}');
+        // The control: before the withdrawal the detail is a live one and the interaction is completed.
+        $row = $DB->get_record('flexbook_completion', ['id' => $record->id]);
+        $this->assertEmpty($this->details($row)[(int) $graded->id]->deleted ?? null);
+        $this->assertSame([(string) $graded->id], json_decode($row->completeditems));
+
+        util::record_graded_completion($cmid, $userid, (int) $graded->id, [], '', false);
+
+        $row = $DB->get_record('flexbook_completion', ['id' => $record->id]);
+        $details = $this->details($row);
+        $this->assertCount(1, $details);
+        $this->assertTrue($details[(int) $graded->id]->deleted ?? false, 'the withdrawal left no tombstone');
+        $this->assertIsNumeric($details[(int) $graded->id]->timedeleted ?? null, 'the tombstone carries no time');
+        $this->assertGreaterThanOrEqual((time() - MINSECS) * 1000, $details[(int) $graded->id]->timedeleted, 'not milliseconds');
+        $this->assertSame([], json_decode($row->completeditems));
+        $this->assertEquals(0, (float) $row->xp);
+
+        util::record_graded_completion($cmid, $userid, (int) $graded->id, ['xp' => 10], '{"answer":"B"}');
+
+        $row = $DB->get_record('flexbook_completion', ['id' => $record->id]);
+        $details = $this->details($row);
+        $this->assertCount(1, $details, 'the tombstone stayed beside the new detail');
+        $this->assertEmpty($details[(int) $graded->id]->deleted ?? null, 'the graded completion did not replace the tombstone');
+        $this->assertSame([(string) $graded->id], json_decode($row->completeditems));
+    }
+
+    /**
+     * Merging a learner's duplicate rows takes the completion instant away only when a clear took the merged row
+     * below the activity's rule: without a clear the earliest instant survives, and a clear that leaves the row at
+     * the threshold keeps it.
+     *
+     * @return void
+     */
+    public function test_a_merge_after_a_winning_clear_takes_the_completion_instant_away(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$flexbook, $items] = $this->activity(50, 4);
+        $instant = time() - DAYSECS;
+        $tombstone = json_encode(['id' => $items[0], 'deleted' => true, 'timedeleted' => (time() + HOURSECS) * 1000]);
+
+        // The 'no clear' case stands below the rule too (saved while the threshold was lower), so only a clear tells it apart.
+        // Per case: the first row's completed interactions and percentage, and whether the second row holds the clear.
+        $cases = [
+            'clear below the threshold' => [[$items[0], $items[1]], 50, true],
+            'no clear' => [[$items[0]], 25, false],
+            'clear leaving the threshold met' => [[$items[0], $items[1], $items[2]], 75, true],
+        ];
+        $learners = [];
+        foreach ($cases as $case => [$completed, $percentage, $clear]) {
+            [, $userid] = $this->row($flexbook, $completed, $percentage, $instant);
+            [$second] = $this->row($flexbook, [], 0, 0, $userid);
+            if ($clear) {
+                $DB->set_field('flexbook_completion', 'completiondetails', json_encode([$tombstone]), ['id' => $second]);
+            }
+            $learners[$case] = $userid;
+        }
+        $this->setAdminUser();
+
+        completion_reconciler::run();
+
+        $expected = [
+            'clear below the threshold' => [25, 0],
+            'no clear' => [25, $instant],
+            'clear leaving the threshold met' => [50, $instant],
+        ];
+        foreach ($learners as $case => $userid) {
+            $criteria = ['cmid' => $flexbook->cmid, 'userid' => $userid];
+            $this->assertSame(1, $DB->count_records('flexbook_completion', $criteria), $case);
+            $row = $DB->get_record('flexbook_completion', $criteria);
+            $this->assertEquals($expected[$case][0], (int) $row->completionpercentage, "{$case}: the percentage");
+            $this->assertEquals($expected[$case][1], (int) $row->timecompleted, "{$case}: the completion instant");
         }
     }
 }

@@ -869,8 +869,9 @@ class completion_reconciler {
      * completion ({@see self::time_of_clear()}). XP and the percentage are recomputed from the union by
      * the helpers save_progress() uses, with no floor, so a cleared interaction's XP cannot come back
      * through another row's stored total, and the merged row is what a save would have produced. The
-     * earliest completion instant and the earliest
-     * reached-the-end instant survive, because dropping either revokes a completion already awarded.
+     * earliest completion instant and the earliest reached-the-end instant survive, because dropping either revokes
+     * a completion already awarded; the one exception is a merged row that a clear left below the activity's
+     * completion rule, which loses the completion instant.
      * The logs of the removed rows are repointed at the survivor and none is deleted: two for one
      * interaction are read as the newest by {@see util::newest_log()}. Reading position and time
      * spent stay the survivor's: they are a snapshot, not a sum; a removed row's reading position only
@@ -969,6 +970,8 @@ class completion_reconciler {
                     }
                 }
             }
+            // What a clear took out of the union: an interaction some row listed as completed.
+            $removedbyclear = array_intersect_key($items, $cleared);
             $items = array_map('strval', array_keys(array_diff_key($items, $cleared)));
             // The newest removed row's reading position, for a survivor that has none.
             $lastviewed = 0;
@@ -995,6 +998,12 @@ class completion_reconciler {
                for it; stamp it as save_progress() does, once, when the merged row meets the threshold. */
             if ($timecompleted === 0 && $inputs['threshold'] > 0 && $keep->completionpercentage >= $inputs['threshold']) {
                 $timecompleted = time();
+            }
+            /* A clear that took a completed interaction out of the union takes away the completion the union no longer
+               meets, as delete_completion_data() does on the row it clears; without a clear the earliest instant
+               survives, because dropping it revokes a completion already awarded. */
+            if ($removedbyclear && !util::meets_completion_rule($inputs, (int) $keep->completionpercentage, $items)) {
+                $timecompleted = 0;
             }
             $keep->timecompleted = $timecompleted;
 
