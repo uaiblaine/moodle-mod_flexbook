@@ -24,7 +24,8 @@ the page loaded (`isCompleted` from `view.php`), to a page completed when it ope
 this user already read to the end in this browser (`localStorage`, key
 `mod_flexbook/readinggate/<userId>`, the 500 newest interaction ids), or to the end screen. Content
 that fits, or that cannot be read (a frame of another origin), counts as read after 600 ms without
-anything to scroll.
+anything to scroll. A frame still loading holds that for up to 10 seconds, and so does a PDF.js viewer
+whose pages have not arrived: the gate measures when the first page shows.
 
 The button keeps its focus, tooltip and click while held: it carries `aria-disabled="true"`, never
 `disabled`, and its `aria-label` and tooltip say why. When next is released on the same page, the

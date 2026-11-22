@@ -27,7 +27,8 @@
  * document or in an element of it (PDF.js scrolls in `#viewerContainer`), so every element whose
  * overflow scrolls is a candidate and the one with the most hidden content is read. Same-origin
  * frames are read two levels deep. The furthest point reached is kept. Content that fits, or that
- * cannot be read (another origin), counts as read after a short settle. A page read to the end
+ * cannot be read (another origin), counts as read after a short settle; a frame still loading,
+ * a PDF.js viewer without its pages included, holds that settle. A page read to the end
  * is remembered per user in the browser.
  *
  * Every change is published for a page that embeds the player: docs/reading-gate.md.
@@ -407,6 +408,20 @@ const frameState = (iframe) => {
 };
 
 /**
+ * The pages element of a PDF.js viewer that has not laid its document out yet, if a frame holds one.
+ *
+ * The viewer's own page is complete long before the file arrives: until then its container is
+ * empty, which would read as content that fits and count as read after the settle.
+ *
+ * @param {Document} doc The frame's document.
+ * @returns {HTMLElement|null} The viewer's pages element while it has no page, or null.
+ */
+const emptyPdfViewer = (doc) => {
+    const viewer = doc.querySelector('#viewerContainer #viewer');
+    return viewer && !viewer.querySelector('.page') ? viewer : null;
+};
+
+/**
  * Watch the same-origin frames inside a container, and the frames inside those.
  *
  * Each load watches the whole page again: a frame that navigates has a new document.
@@ -426,6 +441,19 @@ const watchFrames = (container, depth) => {
             return;
         }
         const view = doc.defaultView;
+        const pdfpages = emptyPdfViewer(doc);
+        if (pdfpages && view.MutationObserver) {
+            // Still loading, as a frame that has not navigated: its first page watches again.
+            gate.pendingFrames.add(iframe);
+            const observer = new view.MutationObserver(() => {
+                if (pdfpages.querySelector('.page')) {
+                    rewatch();
+                }
+            });
+            observer.observe(pdfpages, {childList: true});
+            gate.cleanups.push(() => observer.disconnect());
+            return;
+        }
         listen(view, 'scroll', onChange, {capture: true, passive: true});
         listen(view, 'resize', onChange, {passive: true});
         const scrollers = [doc.scrollingElement || doc.documentElement];

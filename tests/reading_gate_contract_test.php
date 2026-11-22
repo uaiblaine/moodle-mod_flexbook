@@ -141,6 +141,26 @@ final class reading_gate_contract_test extends \basic_testcase {
     }
 
     /**
+     * A PDF.js viewer whose pages have not arrived holds the settle, as a frame still loading.
+     *
+     * Without it a PDF that takes longer than the settle to load counts as read while the viewer
+     * is still empty, and the pages that arrive later are never held.
+     */
+    public function test_empty_pdf_viewer_is_a_frame_still_loading(): void {
+        $gate = $this->plugin_file('amd/src/reading_gate.js');
+
+        $probe = $this->between($gate, 'const emptyPdfViewer = (doc) => {', '};');
+        $this->assertStringContainsString("doc.querySelector('#viewerContainer #viewer')", $probe);
+        $this->assertStringContainsString("!viewer.querySelector('.page')", $probe);
+
+        $watch = $this->between($gate, 'const watchFrames = (container, depth) => {', "listen(view, 'scroll'");
+        $pending = $this->between($watch, 'const pdfpages = emptyPdfViewer(doc);', 'return;');
+        $this->assertStringContainsString('gate.pendingFrames.add(iframe);', $pending);
+        $this->assertStringContainsString('rewatch();', $pending);
+        $this->assertStringContainsString('gate.cleanups.push(() => observer.disconnect());', $pending);
+    }
+
+    /**
      * Every string the gate and the counter use exists in English and in Brazilian Portuguese.
      */
     public function test_lang_strings_exist_in_both_packs(): void {

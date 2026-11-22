@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed (version `2026112007`)
+
+- **A PDF that is slow to load no longer counts as read before it shows.** The reading gate measured the PDF
+  viewer as soon as its frame loaded; with the file still on its way the viewer was empty, read as content that
+  fits and counted as read after 600 ms, so the pages that arrived later were never held. A PDF.js viewer
+  without its pages now counts as a frame still loading: the gate measures when the first page arrives, and a
+  document that never arrives stops holding the page after 10 seconds, as any frame does.
+
 ### Security (version `2026112006`)
 
 - **The module's generic log writes leave alone the records a content type keeps for itself.** Several content
