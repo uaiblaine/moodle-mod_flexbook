@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed (after version `2026112005`)
+
+- **The page counter shows on phones.** A rule hid the whole counter below 576 px, leaving only the previous and
+  next buttons; it now shows as "n/N" and is hidden only below 360 px, where it would reach the share button.
+- **The control bar's icons show in the site's dark mode with the kid theme.** Interactive Video turns those
+  icons white in dark mode, on the kid theme's light buttons; they keep the theme's dark grey.
+- **The counter reads "1/11" in right-to-left languages.** Its two numbers were separate items of a flex
+  button and swapped places; they are one left-to-right group now, in the player and in the editor.
+
 ### Added (version `2026112005`)
 
 - **Next waits until the page has been read to the end.** While the page on screen has content below the fold

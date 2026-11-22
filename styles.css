@@ -853,6 +853,15 @@
         width: 26px !important;
     }
 
+    /* The counter stays on phones, without its word (the template hides that below md). */
+    .path-mod-flexbook #controller.fb #currentanno {
+        padding-left: 0.375rem;
+        padding-right: 0.375rem;
+    }
+}
+
+/* Below this width the pager with its counter would reach the share button. */
+@media (max-width: 359.98px) {
     .path-mod-flexbook #controller.fb #currentanno {
         display: none !important;
     }
@@ -915,6 +924,13 @@
 .path-mod-flexbook.kidtheme .btn-dark:hover:not(#chapterbutton) {
     background-color: #e5e5e5 !important;
     border-bottom-color: #d1d1d1 !important;
+}
+
+/* Site dark mode with Flexbook's own dark mode off: mod_interactivevideo turns the control bar's
+   icons white there, which this theme's light buttons would hide. */
+[data-bs-theme="dark"] .path-mod-flexbook.kidtheme:not(.darkmode) #wrapper:not(.fullscreen)
+#controller.fb .btn-dark:not(#chapterbutton) {
+    color: #4b4b4b !important;
 }
 
 /* Dark Mode Overrides */
