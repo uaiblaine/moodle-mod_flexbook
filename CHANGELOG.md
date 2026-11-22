@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Security
+### Security (version `2026112004`)
 
 - **Files are served by context level, and only the form of an interaction's type may edit it.** Core calls the
   module's file function for any context of the component, with no course module outside a module context: a
