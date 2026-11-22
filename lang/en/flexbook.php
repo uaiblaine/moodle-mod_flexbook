@@ -188,6 +188,7 @@ $string['openchapterpanel'] = 'Open chapter panel by default';
 $string['overridexperror'] = 'Could not save the overridden XP. Please try again.';
 $string['overridexpsaved'] = 'XP updated.';
 $string['overwrite'] = 'Overwrite';
+$string['ownedlogitem'] = 'This interaction keeps its own records, so they cannot be saved here from the browser.';
 $string['pagecounter'] = 'Page';
 $string['panda'] = 'Panda';
 $string['parrot'] = 'Parrot';

@@ -1217,8 +1217,9 @@ class actions extends external_api {
         [$item, $cm, $context] = util::resolve_item_context($annotationid);
         self::require_in_context($context, 'mod/flexbook:view');
         util::require_user_access($userid, $context);
-        // A server-graded type's report reads this row, so only its grader may write it.
-        util::require_client_writable_type((string) $item->type);
+        /* A server-graded type's report reads this row, so only its grader may write it; a type that keeps its own
+           records in the log validates them in its own service, so this generic write may not stand in for it. */
+        util::require_client_writable_log_type((string) $item->type);
 
         $log = util::save_log($userid, $annotationid, $cm->id, $data, $context->id, $replaceexisting);
 
@@ -1281,7 +1282,7 @@ class actions extends external_api {
             throw new \moodle_exception('guestsarenotallowed', 'error');
         }
         // The recording is a file of the same log row save_log writes, so the same refusal applies.
-        util::require_client_writable_type((string) $item->type);
+        util::require_client_writable_log_type((string) $item->type);
 
         // Created under the completion lock, so a save of the same pair cannot add a second row.
         $logid = util::get_or_create_recording_log($cm->id, $USER->id, $item->id, $cm->course);

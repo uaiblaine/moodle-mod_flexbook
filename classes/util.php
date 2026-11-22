@@ -2103,7 +2103,8 @@ class util extends \interactivevideo_util {
            which nothing can vouch is not a grading one switched off. Unlike mod_interactivevideo's,
            the completion items here keep disabled types, so this is the only guard. The type comes
            from the stored row; the posted annotationtype only labels the log row. */
-        self::require_client_writable_type($completioninputs['types'][$toggledid]);
+        $storedtype = (string) $completioninputs['types'][$toggledid];
+        self::require_client_writable_type($storedtype);
 
         /* Never trust the XP the client attached to the interaction: clamp it to what the interaction
            is configured to be worth. A detail without one is left alone, because sum_completed_xp()
@@ -2122,7 +2123,10 @@ class util extends \interactivevideo_util {
             (bool) $completed,
             (bool) $updatestate,
             $completioninputs,
-            $cm
+            $cm,
+            // A type that owns its log rows writes them through its own services; the browser's save of
+            // its completion neither creates, overwrites nor deletes them. The stored type decides.
+            !self::is_log_owned_type($storedtype)
         );
     }
 
@@ -2203,6 +2207,8 @@ class util extends \interactivevideo_util {
      * @param bool $updatestate Whether to update core's activity completion state.
      * @param array $completioninputs What require_gradable_item() returned for the interaction.
      * @param \stdClass $cm The activity's course module.
+     * @param bool $writelog Whether the learner's log row for the interaction is written or deleted; false for
+     *      a browser save of a type that owns its log rows (see is_log_owned_type()).
      * @return \stdClass The updated progress record.
      * @throws \moodle_exception When the completion lock cannot be acquired.
      */
@@ -2216,7 +2222,8 @@ class util extends \interactivevideo_util {
         ?bool $completed,
         bool $updatestate,
         array $completioninputs,
-        \stdClass $cm
+        \stdClass $cm,
+        bool $writelog = true
     ): \stdClass {
         global $DB, $CFG;
 
@@ -2312,7 +2319,7 @@ class util extends \interactivevideo_util {
             ]);
 
             // Add/delete details to flexbook_log table.
-            if ($completion->hasDetails) { // We don't want to query the database if there is no details.
+            if ($writelog && $completion->hasDetails) { // We don't want to query the database if there is no details.
                 if (!$markdone) {
                     $DB->delete_records_select('flexbook_log', "annotationid = :annotationid AND userid = :userid", [
                         'annotationid' => $completion->id,

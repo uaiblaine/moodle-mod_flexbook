@@ -188,6 +188,7 @@ $string['openchapterpanel'] = 'Abrir painel de capítulos por padrão';
 $string['overridexperror'] = 'Não foi possível salvar o XP sobreposto. Tente novamente.';
 $string['overridexpsaved'] = 'XP atualizado.';
 $string['overwrite'] = 'Sobrescrever';
+$string['ownedlogitem'] = 'Esta interação mantém os próprios registros, então eles não podem ser salvos aqui pelo navegador.';
 $string['pagecounter'] = 'Página';
 $string['panda'] = 'Panda';
 $string['parrot'] = 'Papagaio';

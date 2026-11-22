@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026112006`)
+
+- **The module's generic log writes leave alone the records a content type keeps for itself.** Several content
+  types keep their own rows in the shared log and check them in their own services (votes, form submissions,
+  posts). A type that says so (`$ownslog` on its main class) is now refused by the module's `save_log` and
+  recording upload, with a message of its own, and a learner's mark-done or un-mark of such an interaction saves
+  the completion without creating, overwriting or deleting its log row. A server-graded type's grader, the
+  teacher's clears, the progress deletes and privacy erasure are unchanged. Requires `mod_interactivevideo`
+  `2026112028`, which ships the two checks this module inherits.
+- **A backup no longer carries the name, settings and file hash of a content bank item that lives outside the
+  activity's course.** An interaction pointing at such an item is still backed up, without that item's details;
+  restore treats it as it treats an item whose source is gone.
+- **A restore writes a course's Flexbook settings and per-type defaults only for a user who may manage them.** They
+  were written into the destination course for whoever ran the restore. They are now written only when the
+  restoring user holds `mod/flexbook:manage` in that course (a site administrator always does); otherwise the
+  activity restores normally and the course keeps its own settings.
+- **A theme named in the address (`forcetheme`) is used only as core would allow one.** The player and the embed
+  page forced any theme the address named, for any viewer. They now use it only when it is an installed theme and
+  either the site allows a theme in the address (`allowthemechangeonurl`) or it is the theme the activity itself is
+  set to force; otherwise it is ignored and the page keeps its usual theme.
+
 ### Fixed (after version `2026112005`)
 
 - **The page counter shows on phones.** A rule hid the whole counter below 576 px, leaving only the previous and

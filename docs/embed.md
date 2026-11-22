@@ -27,7 +27,7 @@ Embed styling is **not** inherited from the parent Flexbook activity. Only these
 | `id` (required) | `flexbook_items.id` |
 | `dm=1` | Dark mode (`darkmode bg-dark` body class) |
 | `kid=1` | Kid theme (`kidtheme` body class) |
-| `forcetheme` | Moodle theme name → `$PAGE->force_theme()` |
+| `forcetheme` | Moodle theme name → `$PAGE->force_theme()`, only for an installed theme and only when the site allows a theme in the URL (`allowthemechangeonurl`) or it is the theme the activity itself forces; ignored otherwise |
 
 Example:
 
@@ -169,7 +169,7 @@ Implement handlers in `embed_messenger.js` `onParentMessage()` (currently empty 
 - [ ] `/mod/flexbook/embed.php?id={valid}` — content only, no header/completion UI
 - [ ] Body has `path-mod-interactivevideo`, `path-mod-flexbook`, `fb-embed-interaction`
 - [ ] Parent activity dark/kid settings do **not** apply without `dm`/`kid` URL params
-- [ ] `?dm=1`, `?kid=1`, `?forcetheme=boost` work independently and combined
+- [ ] `?dm=1`, `?kid=1`, `?forcetheme=boost` (with `allowthemechangeonurl` on) work independently and combined
 - [ ] No access without `mod/flexbook:view`
 - [ ] Invalid `id` → `invalidinteraction`
 - [ ] Popup-type interaction renders inline (not modal)
