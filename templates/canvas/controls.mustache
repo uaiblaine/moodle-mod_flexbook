@@ -17,10 +17,24 @@
 {{!
     @template mod_flexbook/canvas/controls
 
-    Player control bar: previous and next navigation and the interaction counter.
+    Player control bar: previous and next navigation and the page counter.
+
+    The next button is never disabled: mod_flexbook/reading_gate swaps its chevron for the lock,
+    sets aria-disabled and says why in its label while next is held.
 
     Example context (json):
     {
+        "bs": "-bs",
+        "displayoptions": {
+            "controlbar": true,
+            "chaptertoggle": true,
+            "xpcounter": true,
+            "kidtheme": false,
+            "interactionnavigation": true,
+            "interactioncounter": true,
+            "share": true,
+            "fullscreen": true
+        }
     }
 }}
 <div class="mt-0 mt-md-2 row p-0 px-2 opacity-1 fb align-items-center {{^displayoptions.controlbar}}d-none h-0{{/displayoptions.controlbar}}" id="controller" role="group" aria-label="{{#str}}controlbar, mod_flexbook{{/str}}">
@@ -68,15 +82,17 @@
                 data{{bs}}-trigger="hover"
                 data{{bs}}-title="{{#str}}currentanno, mod_flexbook{{/str}}"
                     class="btn btn-dark iv-font-weight-bold no-pointer">
-                <span id="thisanno">0</span>/<span id="totalannos">0</span>
+                <span class="fb-pagecounter-label d-none d-md-inline me-1">{{#str}}pagecounter, mod_flexbook{{/str}}</span><span id="thisanno">0</span>/<span id="totalannos">0</span>
             </button>
             {{/displayoptions.interactioncounter}}
-            <button id="nextanno" data{{bs}}-toggle="tooltip" data{{bs}}-container="#wrapper"
+            <button id="nextanno" type="button" data{{bs}}-toggle="tooltip" data{{bs}}-container="#wrapper"
                 data{{bs}}-trigger="hover"
                 data{{bs}}-title="{{#str}}nextanno, mod_flexbook{{/str}}"
+                aria-label="{{#str}}nextanno, mod_flexbook{{/str}}"
                     class="btn btn-dark btn-rounded iv-font-weight-bold text-uppercase">
-                <i class="bi bi-chevron-right dir-rtl-hide"></i>
-                <i class="bi bi-chevron-left dir-ltr-hide"></i>
+                <i class="bi bi-chevron-right dir-rtl-hide fb-next-chevron" aria-hidden="true"></i>
+                <i class="bi bi-chevron-left dir-ltr-hide fb-next-chevron" aria-hidden="true"></i>
+                <i class="bi bi-lock fb-next-lock" aria-hidden="true" hidden></i>
             </button>
         </div>
         {{/displayoptions.interactionnavigation}}
