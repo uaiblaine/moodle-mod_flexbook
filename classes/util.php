@@ -301,6 +301,14 @@ class util extends \interactivevideo_util {
      * button is a client decision, so the same rule is applied here. An activity that lets learners
      * delete all their progress (allowdeleteprogress) permits this subset of it too.
      *
+     * deleteaftercomplete also offers the clear of an interaction the learner's row no longer lists as completed.
+     * The player un-marks the interaction before it asks for the clear (deleteProgress() in amd/src/type/base.js),
+     * and that un-mark can take the activity back to incomplete, where the rule above would read
+     * deletebeforecomplete and refuse the clear the player offered. What is left to clear then is the detail and
+     * the log rows of a completion already withdrawn. The same reading accepts the clear of an interaction never
+     * completed, which is harmless: it has no completion, XP or grade to take away, and the learner could un-mark
+     * a completed one through the save at any time anyway.
+     *
      * @param \stdClass|\cm_info $cm The course module the completion row belongs to.
      * @param int $itemid The interaction whose completion is cleared.
      * @param int $userid The learner, the owner of the completion row.
@@ -313,8 +321,8 @@ class util extends \interactivevideo_util {
 
         $context = \context_module::instance($cm->id);
         // From the primary: these rows decide a deletion, and a lagging replica could still offer it.
-        [$item, $displayoptions] = self::read_from_primary(
-            function () use ($DB, $cm, $itemid) {
+        [$item, $displayoptions, $completedlists] = self::read_from_primary(
+            function () use ($DB, $cm, $itemid, $userid) {
                 return [
                     $DB->get_record(
                         'flexbook_items',
@@ -323,10 +331,18 @@ class util extends \interactivevideo_util {
                         IGNORE_MISSING
                     ),
                     $DB->get_field('flexbook', 'displayoptions', ['id' => $cm->instance]),
+                    // Every row of the learner: a duplicate that still lists the interaction keeps it completed.
+                    $DB->get_fieldset_select(
+                        'flexbook_completion',
+                        'completeditems',
+                        'cmid = :cmid AND userid = :userid',
+                        ['cmid' => $cm->id, 'userid' => $userid]
+                    ),
                 ];
             },
             'flexbook_items',
-            'flexbook'
+            'flexbook',
+            'flexbook_completion'
         );
         if (!$item) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
@@ -353,8 +369,22 @@ class util extends \interactivevideo_util {
             $completed = (int) $state->completionstate !== COMPLETION_INCOMPLETE;
         }
         $advanced = json_decode((string) $item->advanced, true);
+        if (!is_array($advanced)) {
+            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+        }
         $setting = $completed ? 'deleteaftercomplete' : 'deletebeforecomplete';
-        if (!is_array($advanced) || empty($advanced[$setting])) {
+        if (!empty($advanced[$setting])) {
+            return;
+        }
+        // After the player's own un-mark: see the docblock.
+        $stillcompleted = false;
+        foreach ($completedlists as $list) {
+            $list = json_decode((string) $list, true);
+            if (is_array($list) && in_array((string) $itemid, array_map('strval', $list), true)) {
+                $stillcompleted = true;
+            }
+        }
+        if (empty($advanced['deleteaftercomplete']) || $stillcompleted) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
     }

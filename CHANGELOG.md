@@ -12,6 +12,15 @@ All notable changes to this project will be documented in this file.
   clear from the report is unchanged. The learner's own clear of other interactions still follows the
   interaction's settings: _before completion_ while the activity is not complete for the learner, _after
   completion_ once it is, a failed completion included, as the player offers it.
+- **The clear the player offers after completion is no longer refused once the player's own un-mark has taken
+  the activity back to incomplete.** An interaction set to be cleared _after completion_ can now be cleared when
+  the learner's record no longer lists it as completed, which is what the player leaves before it asks for the
+  clear. One still listed as completed in an activity that is not complete is refused as before, and an
+  interaction that offers neither setting is refused in every state.
+- **The course's default end screen files are served only to those who edit the course defaults or add a
+  Flexbook.** They used to be served to anyone who could enter the course. No learner page reads them: an
+  activity's end screen and poster are served from the activity itself. A user who holds the capability through
+  a category role but cannot enter the course is refused too.
 - **The completion detail the player sends is stored as the server owns it.** The interaction must be named by a
   positive whole number, a completion time later than now is stored as now and one that is not a number is
   dropped, and a clear's marks sent from the browser are not stored. A completion time set in the future can

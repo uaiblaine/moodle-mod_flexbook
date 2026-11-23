@@ -660,4 +660,70 @@ final class clear_and_unmark_test extends \advanced_testcase {
         }
         $this->assertDebuggingNotCalled();
     }
+
+    /**
+     * The player un-marks an interaction before it asks for the learner's own clear; when that un-mark takes the
+     * activity back to incomplete, deleteaftercomplete still offers the clear of what is left. The control: the
+     * same setting does not offer the clear of an interaction still completed in an activity that is not complete.
+     *
+     * @return void
+     */
+    public function test_own_clear_after_the_players_unmark_is_accepted(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_all_contenttypes();
+        $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
+        $flexbook = $this->getDataGenerator()->create_module('flexbook', [
+            'course' => $course->id,
+            'completion' => COMPLETION_TRACKING_AUTOMATIC,
+            'completionpercentage' => 50,
+        ]);
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_flexbook');
+        $afteronly = [
+            'flexbookid' => $flexbook->id,
+            'advanced' => json_encode(['deleteaftercomplete' => 1]),
+            'completiontracking' => 'complete',
+        ];
+        $item = (int) $generator->create_interaction($afteronly)->id;
+        $kept = (int) $generator->create_interaction($afteronly)->id;
+        $generator->create_interaction(['flexbookid' => $flexbook->id]);
+        $flexbook->courseid = (int) $course->id;
+        $flexbook->contextid = (int) \context_module::instance($flexbook->cmid)->id;
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $state = fn() => (int) $DB->get_field(
+            'course_modules_completion',
+            'completionstate',
+            ['coursemoduleid' => $flexbook->cmid, 'userid' => $learner->id]
+        );
+        $clear = function (int $itemid, int $recordid) use ($flexbook, $learner) {
+            global $PAGE;
+            // A fresh page per call, as a web service request has.
+            $PAGE = new \moodle_page();
+            return external\actions::delete_own_completion_data($flexbook->contextid, $recordid, $itemid, $learner->id);
+        };
+
+        $this->setUser($learner);
+        $this->save($flexbook, (int) $learner->id, $item, true, true);
+        $record = $this->save($flexbook, (int) $learner->id, $kept, true, true);
+        $this->assertEquals(COMPLETION_COMPLETE, $state(), 'Precondition: two of three make the activity complete');
+        // The player's un-mark, before its clear.
+        $record = $this->save($flexbook, (int) $learner->id, $item, false, true);
+        $this->assertEquals(COMPLETION_INCOMPLETE, $state(), 'Precondition: the un-mark took the activity back');
+        $completed = fn() => json_decode($DB->get_field('flexbook_completion', 'completeditems', ['id' => $record->id]));
+        $this->assertSame([(string) $kept], $completed());
+
+        // The control: an interaction offered only after completion, still completed, in an incomplete activity.
+        try {
+            $clear($kept, (int) $record->id);
+            $this->fail('An interaction still completed was cleared through deleteaftercomplete before completion');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('nopermission', $e->errorcode);
+        }
+        $this->assertSame([(string) $kept], $completed());
+
+        $result = $clear($item, (int) $record->id);
+        $this->assertSame('success', $result['status'], 'the clear the player offered was refused after its un-mark');
+        $this->assertTrue($this->details($DB->get_record('flexbook_completion', ['id' => $record->id]))[$item]->deleted);
+        $this->assertDebuggingNotCalled();
+    }
 }

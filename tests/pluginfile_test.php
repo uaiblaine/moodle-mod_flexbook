@@ -163,28 +163,72 @@ final class pluginfile_test extends \advanced_testcase {
     }
 
     /**
-     * The course's default end screen is served to a learner of the course and refused to anyone outside it.
+     * The course's default end screen is served to those who may set the defaults or add a Flexbook in the course,
+     * each capability alone being enough; a learner of the course, a user outside it, and a user holding the
+     * capability through a category role who cannot enter the course are refused before the file is looked up.
      *
      * @return void
      */
-    public function test_the_course_default_end_screen_is_served_to_its_learners(): void {
-        $course = $this->getDataGenerator()->create_course();
-        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
-        $outsider = $this->getDataGenerator()->create_user();
+    public function test_the_course_default_end_screen_is_served_to_its_editors(): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $category = $generator->create_category();
+        $course = $generator->create_course(['category' => $category->id]);
+        $teacher = $generator->create_and_enrol($course, 'editingteacher');
+        $learner = $generator->create_and_enrol($course, 'student');
+        $outsider = $generator->create_user();
         $coursecontext = \context_course::instance($course->id);
         $this->store_in($coursecontext, 'endscreentext', 0);
         $course = get_course($course->id);
 
-        $this->setUser($learner);
-        $this->assertSame('endscreentext 0', $this->serve($coursecontext, $course, null, 'endscreentext', 0));
+        // A learner holding one of the two capabilities and nothing else of an editor.
+        $single = [];
+        foreach (['mod/flexbook:manage', 'mod/flexbook:addinstance'] as $capability) {
+            $roleid = $generator->create_role(['shortname' => str_replace(['mod/flexbook:', ':'], '', $capability) . 'only']);
+            assign_capability($capability, CAP_ALLOW, $roleid, \context_system::instance()->id);
+            $user = $generator->create_and_enrol($course, 'student');
+            role_assign($roleid, $user->id, $coursecontext->id);
+            $single[$capability] = $user;
+        }
+        // An editor of the category's courses who is not enrolled in this one.
+        $categoryeditor = $generator->create_user();
+        $editingteacher = (int) $DB->get_field('role', 'id', ['shortname' => 'editingteacher']);
+        role_assign($editingteacher, $categoryeditor->id, \context_coursecat::instance($category->id)->id);
 
-        $this->setUser($outsider);
+        $this->setUser($teacher);
+        $this->assertSame('endscreentext 0', $this->serve($coursecontext, $course, null, 'endscreentext', 0), 'control');
+        foreach ($single as $capability => $user) {
+            $this->setUser($user);
+            $this->assertSame(
+                'endscreentext 0',
+                $this->serve($coursecontext, $course, null, 'endscreentext', 0),
+                "{$capability} alone is not enough"
+            );
+        }
+
+        $this->setUser($learner);
         try {
             $this->serve($coursecontext, $course, null, 'endscreentext', 0);
-            $this->fail('The course end screen was served to a user outside the course.');
+            $this->fail('The course end screen was served to a learner.');
         } catch (\moodle_exception $e) {
-            // Refused by require_login(), before the file is looked up.
-            $this->assertNotSame('filenotfound', $e->errorcode);
+            $this->assertSame('nopermissions', $e->errorcode);
+        }
+
+        $this->setUser($categoryeditor);
+        $this->assertTrue(
+            has_capability('mod/flexbook:manage', $coursecontext),
+            'Precondition: the category role grants the capability in the course'
+        );
+        foreach (['an editor who cannot enter the course' => $categoryeditor, 'a user outside it' => $outsider] as $who => $user) {
+            $this->setUser($user);
+            try {
+                $this->serve($coursecontext, $course, null, 'endscreentext', 0);
+                $this->fail("The course end screen was served to {$who}.");
+            } catch (\moodle_exception $e) {
+                // Refused by require_login(), before the capability and the file are looked at.
+                $this->assertNotSame('filenotfound', $e->errorcode, $who);
+                $this->assertNotSame('nopermissions', $e->errorcode, $who);
+            }
         }
     }
 

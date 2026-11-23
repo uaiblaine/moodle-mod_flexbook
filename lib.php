@@ -501,13 +501,18 @@ function flexbook_servable_fileareas(): array {
  */
 function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $args): \stored_file {
     if ($context->contextlevel == CONTEXT_COURSE) {
-        /* The course's default end screen, which anyone who may enter the course reads, as the instance
-           area is read at module level. */
+        /* The course's default end screen, for those who edit the defaults or add a Flexbook from them. No
+           learner page reads the course-level copy: view.php and the course module info rewrite the end screen
+           and the poster in the module context. The poster has no course-level copy, since the defaults form
+           removes its field, so it is not found here. */
         if ($filearea !== 'endscreentext') {
             send_file_not_found();
         }
         $kind = 'instance';
         require_login($course, true);
+        if (!has_any_capability(['mod/flexbook:manage', 'mod/flexbook:addinstance'], $context)) {
+            throw new \required_capability_exception($context, 'mod/flexbook:manage', 'nopermissions', '');
+        }
     } else {
         /* Only a module context reaches the log check below, whose group helper is typed
            \context_module and which confines the log by the course module's id. */
