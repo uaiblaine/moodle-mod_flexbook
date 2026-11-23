@@ -966,10 +966,9 @@ class actions extends external_api {
         if (util::is_log_owned_type((string) $item->type)) {
             throw new \moodle_exception('ownedlogitem', 'mod_flexbook');
         }
-        // The control is the activity's to offer, as delete_progress() asks of allowdeleteprogress.
-        if (!has_capability('mod/flexbook:editreport', $context)) {
-            util::require_own_item_deletion_allowed($cm, (int) $itemid, (int) $record->userid);
-        }
+        // The control is the activity's to offer, as delete_progress() asks of allowdeleteprogress; an un-mark
+        // through save_progress() withdraws a completion under the same rule.
+        util::require_own_withdrawal_allowed($cm, (int) $itemid, (int) $record->userid);
 
         $result = util::delete_completion_data($id, $itemid, $userid, $context->id);
         $resdecode = json_decode($result);

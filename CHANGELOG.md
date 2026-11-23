@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026112012`)
+
+- **A learner can no longer withdraw their own completion of an interaction that does not offer it.** Un-marking
+  an interaction the learner has completed now follows the same rule as the learner's own clear: it is accepted on
+  an interaction completed by hand (_manual_ tracking), under the interaction's _before completion_ setting while
+  the activity is not complete for the learner and its _after completion_ setting once it is, where the activity
+  lets learners delete their progress, and for whoever may edit the report's completions. Otherwise it is refused
+  and the learner's progress is left as it was. Un-marking an interaction that is not completed changes nothing
+  and is still accepted, the browser's un-mark of a server-graded interaction is refused as before, and a
+  teacher's clear and a grader's withdrawal are unchanged.
+- **The player offers the clear of an interaction from the activity's state after the learner's last save.** It
+  read that state from the wrong part of the server's answer, so after any save it drew the controls as if the
+  activity were not complete, and could offer a clear the server now refuses.
+
 ### Security (version `2026112011`)
 
 - **A learner can no longer clear their own result in an interaction that keeps its own records.** Polls, forms,

@@ -72,9 +72,9 @@ stored row's type:
 - `mod_flexbook_save_log` and `mod_flexbook_upload_recording` refuse it with
   `moodle_exception('ownedlogitem', 'mod_flexbook')`, after everything `require_client_writable_type()`
   refuses.
-- A client `save_progress` (mark-done or un-mark) saves the completion as usual and skips the log block
-  whole: no row is inserted, none is overwritten with the posted type and details, and an un-mark
-  deletes none.
+- A client `save_progress` (mark-done or un-mark) saves the completion as usual, an un-mark of a completed
+  interaction under the rule of the learner's own clear as for any type, and skips the log block whole: no
+  row is inserted, none is overwritten with the posted type and details, and an un-mark deletes none.
 
 Not changed: `record_graded_completion()` still writes and withdraws the log row a grader hands it, and
 the teacher's clears, the progress deletes and privacy erasure still delete the rows and their files.
