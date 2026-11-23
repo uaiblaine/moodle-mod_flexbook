@@ -30,7 +30,8 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/servergraded_contentt
 /**
  * What a clear and an un-mark leave on the learner's row: the percentage, the completion instant, core's completion
  * state, the tombstone a merge of duplicate rows weighs, and the completion instant that merge leaves; what the
- * learner's own clear is offered on, and the completion detail a save stores from what the browser posts.
+ * learner's own clear is offered on, what a learner's un-mark may withdraw, and the completion detail a save stores
+ * from what the browser posts.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
@@ -40,6 +41,7 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/servergraded_contentt
 #[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
 #[CoversMethod(\mod_flexbook\util::class, 'record_graded_completion')]
 #[CoversMethod(\mod_flexbook\util::class, 'require_own_item_deletion_allowed')]
+#[CoversMethod(\mod_flexbook\util::class, 'require_own_withdrawal_allowed')]
 #[CoversClass(\mod_flexbook\completion_reconciler::class)]
 final class clear_and_unmark_test extends \advanced_testcase {
     use flexbook_fixture;
@@ -725,5 +727,268 @@ final class clear_and_unmark_test extends \advanced_testcase {
         $this->assertSame('success', $result['status'], 'the clear the player offered was refused after its un-mark');
         $this->assertTrue($this->details($DB->get_record('flexbook_completion', ['id' => $record->id]))[$item]->deleted);
         $this->assertDebuggingNotCalled();
+    }
+
+    /**
+     * One interaction of a fresh activity whose completion core tracks, a learner's row and core's state for them.
+     *
+     * Core's state is written as it stands, so the activity is complete or not whatever the row holds, as the
+     * own clear's test seeds it.
+     *
+     * @param \stdClass $course A course with completion enabled.
+     * @param int $userid The learner.
+     * @param array $item Overrides for the interaction, most usefully completiontracking and advanced.
+     * @param bool $listed Whether the learner's row lists the interaction as completed.
+     * @param int $state Core's completion state of the activity for the learner.
+     * @param array $displayoptions The activity's display options.
+     * @return array [activity, interaction id, row id]
+     */
+    private function seed_unmark(
+        \stdClass $course,
+        int $userid,
+        array $item,
+        bool $listed,
+        int $state,
+        array $displayoptions = []
+    ): array {
+        global $DB;
+        $flexbook = $this->create_flexbook(
+            ['displayoptions' => json_encode($displayoptions)],
+            $course,
+            ['completion' => COMPLETION_TRACKING_MANUAL]
+        );
+        $itemid = (int) $this->create_item($flexbook, $item)->id;
+        [$rowid] = $this->row($flexbook, $listed ? [$itemid] : [], $listed ? 100 : 0, 0, $userid);
+        $DB->insert_record('course_modules_completion', (object) [
+            'coursemoduleid' => $flexbook->cmid,
+            'userid' => $userid,
+            'completionstate' => $state,
+            'timemodified' => time(),
+        ]);
+        return [$flexbook, $itemid, $rowid];
+    }
+
+    /**
+     * The columns of a completion row a save writes.
+     *
+     * @param int $rowid The row.
+     * @return array Column => value.
+     */
+    private function written_columns(int $rowid): array {
+        global $DB;
+        return (array) $DB->get_record(
+            'flexbook_completion',
+            ['id' => $rowid],
+            'completeditems, completiondetails, xp, completionpercentage, timecompleted',
+            MUST_EXIST
+        );
+    }
+
+    /**
+     * A learner's un-mark of an interaction their row lists as completed follows their own clear: accepted on a manual
+     * interaction, under the deletion setting for the activity's state, or where the activity lets learners delete
+     * their progress; refused otherwise, with the row left as it was. An un-mark of an interaction not completed
+     * changes no completion and is accepted. After an accepted un-mark under a deletion setting, the player's own
+     * clear that follows it goes through.
+     *
+     * @return void
+     */
+    public function test_an_unmark_follows_the_learners_own_clear(): void {
+        global $PAGE;
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $userid = (int) $learner->id;
+        $auto = ['completiontracking' => 'complete'];
+        $before = $auto + ['advanced' => json_encode(['deletebeforecomplete' => 1])];
+        $after = $auto + ['advanced' => json_encode(['deleteaftercomplete' => 1])];
+
+        // Per case: the interaction, whether the row lists it, core's state, the activity's options, whether accepted.
+        $cases = [
+            'automatic without a setting' => [$auto, true, COMPLETION_INCOMPLETE, [], false],
+            'automatic without a setting, not completed' => [$auto, false, COMPLETION_INCOMPLETE, [], true],
+            'view tracking without a setting' => [['completiontracking' => 'view'], true, COMPLETION_INCOMPLETE, [], false],
+            'manual' => [['completiontracking' => 'manual'], true, COMPLETION_COMPLETE, [], true],
+            'before completion, activity incomplete' => [$before, true, COMPLETION_INCOMPLETE, [], true],
+            'before completion, activity complete' => [$before, true, COMPLETION_COMPLETE, [], false],
+            'after completion, activity complete' => [$after, true, COMPLETION_COMPLETE, [], true],
+            'after completion, activity incomplete' => [$after, true, COMPLETION_INCOMPLETE, [], false],
+            'activity lets learners delete progress' => [$auto, true, COMPLETION_INCOMPLETE, ['allowdeleteprogress' => 1], true],
+        ];
+        $seeded = [];
+        foreach ($cases as $case => [$item, $listed, $state, $options]) {
+            $seeded[$case] = $this->seed_unmark($course, $userid, $item, $listed, $state, $options);
+        }
+        \cache::make('core', 'completion')->purge();
+        $this->setUser($learner);
+
+        foreach ($cases as $case => [$item, , , , $accepted]) {
+            [$flexbook, $itemid, $rowid] = $seeded[$case];
+            $stored = $this->written_columns($rowid);
+            if (!$accepted) {
+                try {
+                    $this->save($flexbook, $userid, $itemid, false);
+                    $this->fail("{$case}: the un-mark was accepted");
+                } catch (\moodle_exception $e) {
+                    $this->assertSame('nopermission', $e->errorcode, $case);
+                }
+                $this->assertSame($stored, $this->written_columns($rowid), "{$case}: the refused un-mark wrote the row");
+                continue;
+            }
+            $this->save($flexbook, $userid, $itemid, false);
+            $columns = $this->written_columns($rowid);
+            $this->assertSame([], json_decode($columns['completeditems']), "{$case}: still completed");
+            // The tombstone is the sign the save ran, for the interaction that was not completed too.
+            $details = array_map('json_decode', json_decode($columns['completiondetails']));
+            $this->assertTrue(reset($details)->deleted ?? false, "{$case}: the un-mark left no tombstone");
+            if (isset($item['advanced'])) {
+                // The player's own clear that follows its un-mark.
+                $PAGE = new \moodle_page();
+                $result = external\actions::delete_own_completion_data($flexbook->contextid, $rowid, $itemid, $userid);
+                $this->assertSame('success', $result['status'], "{$case}: the clear after the un-mark was refused");
+            }
+        }
+        $this->assertDebuggingNotCalled();
+    }
+
+    /**
+     * Marking done again an interaction already completed, as a resubmission does, is no un-mark: the rule does not
+     * read it, so an interaction without a deletion setting takes the new detail.
+     *
+     * @return void
+     */
+    public function test_a_resubmission_is_not_an_unmark(): void {
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        [$flexbook, $itemid, $rowid] = $this->seed_unmark(
+            $course,
+            (int) $learner->id,
+            ['completiontracking' => 'complete', 'xp' => 10],
+            true,
+            COMPLETION_INCOMPLETE
+        );
+        \cache::make('core', 'completion')->purge();
+        $this->setUser($learner);
+
+        util::save_progress(
+            $flexbook->cmid,
+            (int) $learner->id,
+            '[]',
+            $this->completion_details($itemid, 7),
+            true,
+            'richtext',
+            '',
+            0,
+            0,
+            0,
+            0,
+            0,
+            false,
+            $flexbook->courseid
+        );
+
+        $columns = $this->written_columns($rowid);
+        $this->assertSame([(string) $itemid], json_decode($columns['completeditems']));
+        $this->assertEquals(7, (float) $columns['xp'], 'the resubmission was not stored');
+        // The control: an un-mark of the same interaction is refused.
+        try {
+            $this->save($flexbook, (int) $learner->id, $itemid, false);
+            $this->fail('An un-mark without a deletion setting was accepted');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('nopermission', $e->errorcode);
+        }
+    }
+
+    /**
+     * Whoever may edit the report's completions un-marks a learner's completion that the learner could not, as their
+     * clear of it would go through.
+     *
+     * @return void
+     */
+    public function test_an_unmark_by_a_report_editor_is_accepted(): void {
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        [$flexbook, $itemid, $rowid] = $this->seed_unmark(
+            $course,
+            (int) $learner->id,
+            ['completiontracking' => 'complete'],
+            true,
+            COMPLETION_INCOMPLETE
+        );
+        \cache::make('core', 'completion')->purge();
+
+        // The control: the learner may not withdraw this completion.
+        $this->setUser($learner);
+        try {
+            $this->save($flexbook, (int) $learner->id, $itemid, false);
+            $this->fail('The learner un-marked an interaction without a deletion setting');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('nopermission', $e->errorcode);
+        }
+        $this->assertSame([(string) $itemid], json_decode($this->written_columns($rowid)['completeditems']));
+
+        $this->setUser($teacher);
+        $this->save($flexbook, (int) $learner->id, $itemid, false);
+
+        $this->assertSame([], json_decode($this->written_columns($rowid)['completeditems']), 'the report editor was refused');
+    }
+
+    /**
+     * A browser un-mark of a server-graded interaction is refused as before, ahead of the un-mark rule: here the
+     * caller could edit the report, which the rule would accept, and the grader's own withdrawal still goes through.
+     *
+     * @return void
+     */
+    public function test_an_unmark_of_a_server_graded_interaction_is_refused_first(): void {
+        global $DB;
+        $this->resetAfterTest();
+        set_config(
+            'enablecontenttypes',
+            \mod_flexbook\local\installed_contenttypes::get_default_enabled() . ',ivplugin_richtext,fbtestfixture_graded',
+            'mod_flexbook'
+        );
+        $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_flexbook');
+        $instance = $generator->create_instance(['course' => $course->id, 'grade' => 100]);
+        $graded = (int) $generator->create_item($instance, [
+            'type' => 'testgraded',
+            'xp' => 10,
+            'text2' => 'key',
+            'completiontracking' => 'complete',
+        ])->id;
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $cmid = (int) $instance->cmid;
+        $record = util::record_graded_completion($cmid, (int) $learner->id, $graded, ['xp' => 10], '{"answer":"B"}');
+        $stored = $this->written_columns((int) $record->id);
+
+        $this->setAdminUser();
+        try {
+            util::save_progress(
+                $cmid,
+                (int) $learner->id,
+                '[]',
+                $this->completion_details($graded),
+                false,
+                'testgraded',
+                '',
+                0,
+                0,
+                0,
+                0,
+                0,
+                false,
+                $course->id
+            );
+            $this->fail('A browser un-mark of a server-graded interaction was accepted');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('servergradeditem', $e->errorcode);
+        }
+        $this->assertSame($stored, $this->written_columns((int) $record->id));
+
+        util::record_graded_completion($cmid, (int) $learner->id, $graded, [], '', false);
+        $this->assertSame([], json_decode($this->written_columns((int) $record->id)['completeditems']), 'the grader was refused');
     }
 }

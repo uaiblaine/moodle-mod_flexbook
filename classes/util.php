@@ -306,8 +306,9 @@ class util extends \interactivevideo_util {
      * and that un-mark can take the activity back to incomplete, where the rule above would read
      * deletebeforecomplete and refuse the clear the player offered. What is left to clear then is the detail and
      * the log rows of a completion already withdrawn. The same reading accepts the clear of an interaction never
-     * completed, which is harmless: it has no completion, XP or grade to take away, and the learner could un-mark
-     * a completed one through the save at any time anyway.
+     * completed, which is harmless: it has no completion, XP or grade to take away. The un-mark through the save
+     * follows this rule too ({@see require_unmark_allowed()}), so the un-mark the player sends before its clear
+     * is accepted wherever the clear is.
      *
      * @param \stdClass|\cm_info $cm The course module the completion row belongs to.
      * @param int $itemid The interaction whose completion is cleared.
@@ -377,16 +378,95 @@ class util extends \interactivevideo_util {
             return;
         }
         // After the player's own un-mark: see the docblock.
-        $stillcompleted = false;
-        foreach ($completedlists as $list) {
-            $list = json_decode((string) $list, true);
-            if (is_array($list) && in_array((string) $itemid, array_map('strval', $list), true)) {
-                $stillcompleted = true;
-            }
-        }
+        $stillcompleted = self::lists_completed_item($completedlists, $itemid);
         if (empty($advanced['deleteaftercomplete']) || $stillcompleted) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
+    }
+
+    /**
+     * Refuse a learner withdrawing their own completion of one interaction unless they may.
+     *
+     * The one rule of the learner's own clear (delete_own_completion_data()) and of their un-mark through the save
+     * (save_progress()), so the two cannot disagree: whoever may edit the report's completions
+     * (mod/flexbook:editreport) withdraws any, as a teacher's clear does; anyone else as
+     * require_own_item_deletion_allowed() decides from the interaction's settings and the activity's.
+     *
+     * @param \stdClass|\cm_info $cm The course module the completion row belongs to.
+     * @param int $itemid The interaction whose completion is withdrawn.
+     * @param int $userid The learner, the owner of the completion row.
+     * @return void
+     * @throws \moodle_exception nopermission when the activity does not offer it.
+     */
+    public static function require_own_withdrawal_allowed($cm, int $itemid, int $userid): void {
+        if (has_capability('mod/flexbook:editreport', \context_module::instance($cm->id))) {
+            return;
+        }
+        self::require_own_item_deletion_allowed($cm, $itemid, $userid);
+    }
+
+    /**
+     * Refuse a browser un-mark that withdraws a completion the learner may not withdraw.
+     *
+     * Only an interaction one of the learner's rows lists as completed has a completion to withdraw; an un-mark of
+     * any other changes no completion and is accepted, as the player sends one before every own clear. A manual
+     * interaction's un-mark is the learner's hand toggle, the feature itself. Any other is the withdrawal of a
+     * completion, and follows the learner's own clear ({@see require_own_withdrawal_allowed()}): the player
+     * un-marks an automatic completion only in deleteProgress() (amd/src/type/base.js), under the deletion
+     * setting that drew its clear control, so that un-mark is accepted by the setting that offered it.
+     *
+     * Decided before the completion lock is taken, as the clear decides: a mark-done racing the un-mark can only be
+     * the learner's own, and the un-mark then cancels a completion the learner was making, as not sending it would.
+     *
+     * @param \stdClass $cm The activity's course module.
+     * @param int $itemid The interaction un-marked.
+     * @param int $userid The learner, the owner of the completion row.
+     * @return void
+     * @throws \moodle_exception nopermission when the learner may not withdraw the completion.
+     */
+    private static function require_unmark_allowed(\stdClass $cm, int $itemid, int $userid): void {
+        global $DB;
+        // From the primary, as the clear's rule reads them: a lagging replica could miss the completion.
+        [$tracking, $completedlists] = self::read_from_primary(
+            function () use ($DB, $cm, $itemid, $userid) {
+                return [
+                    $DB->get_field('flexbook_items', 'completiontracking', ['id' => $itemid, 'annotationid' => $cm->instance]),
+                    // Every row of the learner, as the clear reads them: a duplicate that lists it keeps it completed.
+                    $DB->get_fieldset_select(
+                        'flexbook_completion',
+                        'completeditems',
+                        'cmid = :cmid AND userid = :userid',
+                        ['cmid' => $cm->id, 'userid' => $userid]
+                    ),
+                ];
+            },
+            'flexbook_items',
+            'flexbook_completion'
+        );
+        if (!self::lists_completed_item($completedlists, $itemid)) {
+            return;
+        }
+        if ($tracking === 'manual') {
+            return;
+        }
+        self::require_own_withdrawal_allowed($cm, $itemid, $userid);
+    }
+
+    /**
+     * Whether any of a learner's completeditems lists names an interaction.
+     *
+     * @param array $completedlists The completeditems column of each of the learner's rows, as stored.
+     * @param int $itemid The interaction.
+     * @return bool
+     */
+    private static function lists_completed_item(array $completedlists, int $itemid): bool {
+        foreach ($completedlists as $list) {
+            $list = json_decode((string) $list, true);
+            if (is_array($list) && in_array((string) $itemid, array_map('strval', $list), true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -2062,8 +2142,9 @@ class util extends \interactivevideo_util {
      * @param int $courseid Ignored for storage. The course is resolved from the course module.
      * @return \stdClass The updated progress record.
      * @throws \invalid_parameter_exception When the completion details name no gradable interaction.
-     * @throws \moodle_exception When the interaction's content type is server-graded, or the learner's
-     *      completion lock cannot be acquired.
+     * @throws \moodle_exception When the interaction's content type is server-graded, when an un-mark withdraws
+     *      a completion the learner may not withdraw (nopermission), or when the learner's completion lock
+     *      cannot be acquired.
      */
     public static function save_progress(
         $cmid,
@@ -2085,7 +2166,9 @@ class util extends \interactivevideo_util {
         $completionid = $completion !== null ? $completion->id : null;
         $completeditems = json_encode(array_values(self::decode_json_list($completeditems)));
 
-        // If guess user, save progress in the session; otherwise in the database.
+        /* If guess user, save progress in the session; otherwise in the database. The un-mark rule below does not
+           reach this branch: a guest's progress is a copy in their own session cache, which records no completion,
+           grade or log row a withdrawal could take away, and which the session drops when it ends. */
         if ($userid == 1 || isguestuser()) {
             $cache = \cache::make('mod_flexbook', 'fb_progress');
             // First get the progress from the cache.
@@ -2135,6 +2218,13 @@ class util extends \interactivevideo_util {
            from the stored row; the posted annotationtype only labels the log row. */
         $storedtype = (string) $completioninputs['types'][$toggledid];
         self::require_client_writable_type($storedtype);
+
+        /* An un-mark of a completed interaction withdraws the completion, so it follows the learner's own clear.
+           A grader's withdrawal goes through record_graded_completion(), which does not come here. Refused, the
+           save writes nothing; accepted, it leaves the dated tombstone commit_item_completion() writes. */
+        if (!$markdone) {
+            self::require_unmark_allowed($cm, (int) $toggledid, (int) $userid);
+        }
 
         /* Never trust the XP the client attached to the interaction: clamp it to what the interaction
            is configured to be worth. A detail without one is left alone, because sum_completed_xp()
