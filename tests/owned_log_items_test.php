@@ -189,9 +189,9 @@ final class owned_log_items_test extends \advanced_testcase {
     }
 
     /**
-     * An un-mark of a log-owning type deletes none of its log rows; the control's is deleted.
+     * An un-mark of a log-owning type deletes none of its log rows, and neither does one of a plain type.
      *
-     * Change that must make it fail: the completion commit writing the log block whatever the type.
+     * Change that must make it fail: the completion commit deleting log rows on an un-mark.
      *
      * @return void
      */
@@ -207,9 +207,76 @@ final class owned_log_items_test extends \advanced_testcase {
         $this->assertNotContains((string) $owned->id, json_decode($record->completeditems));
         $this->assertTrue($DB->record_exists('flexbook_log', ['id' => $ownrow]), 'the un-mark deleted the row the type wrote');
 
-        // Control: the same un-mark for a type that does not own its rows deletes the row.
+        // Control: the same un-mark for a type that does not own its rows leaves its row as well.
         $this->client_save($instance, (int) $student->id, $plain, false);
-        $this->assertFalse($DB->record_exists('flexbook_log', ['id' => $plainrow]), 'control: the plain row is deleted');
+        $this->assertTrue($DB->record_exists('flexbook_log', ['id' => $plainrow]), 'control: the plain row survives');
+    }
+
+    /**
+     * A file stored under a log row.
+     *
+     * @param \stdClass $instance The instance.
+     * @param int $logid The log row id.
+     * @return \stored_file
+     */
+    private function log_file(\stdClass $instance, int $logid): \stored_file {
+        return get_file_storage()->create_file_from_string([
+            'contextid' => \context_module::instance($instance->cmid)->id,
+            'component' => 'mod_flexbook',
+            'filearea' => 'attachments',
+            'itemid' => $logid,
+            'filepath' => '/',
+            'filename' => 'answer.txt',
+        ], 'the learner\'s answer');
+    }
+
+    /**
+     * An un-mark posted with details deletes no log row and no file of the learner, whether or not the interaction is
+     * completed; the learner's clear, which the server judges, does delete them, and rows that merely share a number
+     * with the interaction are never touched.
+     *
+     * Change that must make it fail: the completion commit deleting the log rows of an un-mark that carries details.
+     *
+     * @return void
+     */
+    public function test_unmark_with_details_keeps_log_rows_and_files(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$instance, , $plain, $student] = $this->setup_activity();
+        $other = $this->getDataGenerator()->create_and_enrol(get_course($instance->course), 'student');
+        $DB->set_field('flexbook_items', 'completiontracking', 'manual', ['id' => $plain->id]);
+        util::invalidate_items_cache($instance->cmid);
+        $contextid = \context_module::instance($instance->cmid)->id;
+        $this->setUser($student);
+
+        $row = $this->own_log_row($instance, (int) $student->id, $plain);
+        $this->log_file($instance, $row);
+        // Colliding rows: another learner's for the same interaction.
+        $otherrow = $this->own_log_row($instance, (int) $other->id, $plain);
+        $this->log_file($instance, $otherrow);
+        $files = fn(int $id) => count(
+            get_file_storage()->get_area_files($contextid, 'mod_flexbook', 'attachments', $id, 'id', false)
+        );
+
+        // Not completed: accepted, and everything stays.
+        $this->client_save($instance, (int) $student->id, $plain, false);
+        $this->assertTrue($DB->record_exists('flexbook_log', ['id' => $row]), 'not completed: the row was deleted');
+        $this->assertSame(1, $files($row), 'not completed: the file was deleted');
+
+        // Completed, and the setting allows the un-mark: the completion goes, the row and its file stay.
+        $record = $this->client_save($instance, (int) $student->id, $plain, true);
+        $this->assertContains((string) $plain->id, json_decode($record->completeditems));
+        $record = $this->client_save($instance, (int) $student->id, $plain, false);
+        $this->assertNotContains((string) $plain->id, json_decode($record->completeditems), 'the completion stayed');
+        $this->assertTrue($DB->record_exists('flexbook_log', ['id' => $row]), 'completed: the row was deleted');
+        $this->assertSame(1, $files($row), 'completed: the file was deleted');
+
+        // Control: the learner's clear removes the learner's row and file, and nobody else's.
+        util::delete_interaction_logs((int) $student->id, (int) $plain->id, $contextid, (int) $instance->cmid);
+        $this->assertFalse($DB->record_exists('flexbook_log', ['id' => $row]), 'control: the clear kept the row');
+        $this->assertSame(0, $files($row), 'control: the clear kept the file');
+        $this->assertTrue($DB->record_exists('flexbook_log', ['id' => $otherrow]), 'control: the other learner lost a row');
+        $this->assertSame(1, $files($otherrow), 'control: the other learner lost a file');
     }
 
     /**
