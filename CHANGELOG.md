@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026112014`)
+
+- **Files a learner attached to an answer, and the copies in the public area, are now always downloaded.** They are
+  no longer opened in the browser when their address is followed; an image or a recording shown inside a page
+  still shows as before.
+
 ### Security (version `2026112013`)
 
 - **A learner's un-mark no longer deletes the learner's answers.** Un-marking an interaction now only withdraws
