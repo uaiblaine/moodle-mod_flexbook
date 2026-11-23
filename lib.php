@@ -355,6 +355,8 @@ function flexbook_delete_instance($id) {
     \mod_flexbook\util::invalidate_items_cache($cm->id);
     $DB->delete_records('flexbook_completion', ['cmid' => $cm->id]);
     $DB->delete_records('flexbook_log', ['cmid' => $cm->id]);
+    // The reconciler's retry entries name the course module, which goes after this function returns.
+    \mod_flexbook\local\reconciler_state::forget_learners([(int) $cm->id]);
 
     return true;
 }
@@ -915,6 +917,8 @@ function flexbook_reset_userdata($data) {
         if ($coursemoduleids) {
             $DB->delete_records_list('flexbook_completion', 'cmid', $coursemoduleids);
             $DB->delete_records_list('flexbook_log', 'cmid', $coursemoduleids);
+            // A retry entry names rows the reset just removed; left, it would retry a merge of nothing.
+            \mod_flexbook\local\reconciler_state::forget_learners(array_map('intval', $coursemoduleids));
         }
 
         // Delete flexbook associated files in text1, text2, text3 and attachments areas.

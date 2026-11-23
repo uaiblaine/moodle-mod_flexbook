@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026112011`)
+
+- **A learner can no longer clear their own result in an interaction that keeps its own records.** Polls, forms,
+  reactions, video tracks and analytics keep the learner's answers themselves; the learner's own clear of such an
+  interaction is now refused by the server, as their browser saves already were, and the answers stay. A teacher's
+  clear from the report is unchanged. The learner's own clear of other interactions still follows the
+  interaction's settings: _before completion_ while the activity is not complete for the learner, _after
+  completion_ once it is, a failed completion included, as the player offers it.
+- **The completion detail the player sends is stored as the server owns it.** The interaction must be named by a
+  positive whole number, a completion time later than now is stored as now and one that is not a number is
+  dropped, and a clear's marks sent from the browser are not stored. A completion time set in the future can
+  therefore no longer outlast a teacher's clear when the nightly task merges a learner's duplicate progress
+  records.
+- **The merge task's retry list follows its activities, courses and learners.** A learner's entry on the list of
+  merges to try again is now removed when the activity, its course or the learner's account is deleted, and when a
+  course reset resets completion; before, only a privacy request removed it. The privacy metadata now declares the
+  entry's key, which names the activity and the learner.
+- **The activity's completion percentage rule agrees with the stored percentage.** The rule compares the
+  percentage rounded as the report stores it, so with 2 of 3 interactions done and a threshold of 67% the
+  activity is complete in the course as it is in the report.
+
 ### Fixed (version `2026112010`)
 
 - **Merging a learner's duplicate progress records no longer leaves a completion time on a record that stopped

@@ -35,8 +35,8 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/recording_lock_factor
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/throwing_lock_factory.php');
 
 /**
- * The reconciler's working state in flexbook_reconcile, its move out of plugin config, the window cap, and
- * the privacy provider's part in it.
+ * The reconciler's working state in flexbook_reconcile, its move out of plugin config, the window cap, the
+ * privacy provider's part in it, and the retry entries going with their activity, course, reset and learner.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
@@ -49,6 +49,9 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/throwing_lock_factory
 #[CoversClass(\mod_flexbook\task\reconcile_completion::class)]
 #[CoversClass(provider::class)]
 #[CoversFunction('xmldb_flexbook_upgrade')]
+#[CoversFunction('flexbook_delete_instance')]
+#[CoversFunction('flexbook_reset_userdata')]
+#[CoversClass(\mod_flexbook\hook_callbacks::class)]
 final class reconciler_state_test extends \advanced_testcase {
     use flexbook_fixture;
 
@@ -440,5 +443,151 @@ final class reconciler_state_test extends \advanced_testcase {
         provider::delete_data_for_all_users_in_context($contextone);
         $this->assertSame(["{$two->cmid}:{$learner->id}"], $keys());
         $this->assertSame('1000', reconciler_state::read(reconciler_state::LAST_RUN), 'an erasure reached a named row');
+    }
+
+    /**
+     * Two activities with retry entries for two learners, and a named row beside them.
+     *
+     * @param \stdClass $one The first activity, with cmid.
+     * @param \stdClass $two The second activity, with cmid.
+     * @param int $learner One learner.
+     * @param int $other Another learner.
+     * @return void
+     */
+    private function seed_retry_entries(\stdClass $one, \stdClass $two, int $learner, int $other): void {
+        $store = reconciler_state::load();
+        $store->set(reconciler_state::LAST_RUN, '1000');
+        $entry = ['n' => 0, 'post' => false];
+        $store->save_retry_list([
+            "{$one->cmid}:{$learner}" => $entry,
+            "{$one->cmid}:{$other}" => $entry,
+            "{$two->cmid}:{$learner}" => $entry,
+            "{$two->cmid}:{$other}" => $entry,
+        ]);
+    }
+
+    /**
+     * The retry list's keys, in the order they were added.
+     *
+     * @return array
+     */
+    private function retry_keys(): array {
+        return array_keys(reconciler_state::load()->retry_list());
+    }
+
+    /**
+     * Deleting an activity drops its retry entries, and only its own.
+     *
+     * @return void
+     */
+    public function test_an_activity_deletion_drops_its_retry_entries(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        set_config('coursebinenable', 0, 'tool_recyclebin');
+        $course = $this->getDataGenerator()->create_course();
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_flexbook');
+        $one = $generator->create_instance(['course' => $course->id]);
+        $two = $generator->create_instance(['course' => $course->id]);
+        $learner = (int) $this->getDataGenerator()->create_user()->id;
+        $other = (int) $this->getDataGenerator()->create_user()->id;
+        $this->seed_retry_entries($one, $two, $learner, $other);
+
+        \core_courseformat\formatactions::cm($course->id)->delete((int) $one->cmid);
+        $this->assertDebuggingNotCalled();
+
+        $this->assertSame(["{$two->cmid}:{$learner}", "{$two->cmid}:{$other}"], $this->retry_keys());
+        $this->assertSame('1000', reconciler_state::read(reconciler_state::LAST_RUN), 'the deletion reached a named row');
+    }
+
+    /**
+     * A course reset that resets completion drops the retry entries of its activities; one that keeps completion, and
+     * another course's activities, keep theirs.
+     *
+     * @return void
+     */
+    public function test_a_completion_reset_drops_the_course_retry_entries(): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/mod/flexbook/lib.php');
+        $this->resetAfterTest();
+        $one = $this->create_flexbook();
+        $two = $this->create_flexbook();
+        $learner = (int) $this->getDataGenerator()->create_user()->id;
+        $other = (int) $this->getDataGenerator()->create_user()->id;
+        $this->seed_retry_entries($one, $two, $learner, $other);
+        $all = $this->retry_keys();
+
+        flexbook_reset_userdata((object) ['courseid' => $one->courseid, 'reset_completion' => 0, 'reset_gradebook_grades' => 0]);
+        $this->assertSame($all, $this->retry_keys(), 'a reset that keeps completion dropped retry entries');
+
+        flexbook_reset_userdata((object) ['courseid' => $one->courseid, 'reset_completion' => 1, 'reset_gradebook_grades' => 0]);
+        $this->assertDebuggingNotCalled();
+        $this->assertSame(["{$two->cmid}:{$learner}", "{$two->cmid}:{$other}"], $this->retry_keys());
+        $this->assertSame('1000', reconciler_state::read(reconciler_state::LAST_RUN), 'the reset reached a named row');
+    }
+
+    /**
+     * Deleting an account drops its retry entries in every activity, and no one else's.
+     *
+     * @return void
+     */
+    public function test_a_user_deletion_drops_their_retry_entries(): void {
+        $this->resetAfterTest();
+        $one = $this->create_flexbook();
+        $two = $this->create_flexbook();
+        $learner = $this->getDataGenerator()->create_user();
+        $other = (int) $this->getDataGenerator()->create_user()->id;
+        $this->seed_retry_entries($one, $two, (int) $learner->id, $other);
+
+        delete_user($learner);
+        $this->assertDebuggingNotCalled();
+
+        $this->assertSame(["{$one->cmid}:{$other}", "{$two->cmid}:{$other}"], $this->retry_keys());
+        $this->assertSame('1000', reconciler_state::read(reconciler_state::LAST_RUN), 'the deletion reached a named row');
+    }
+
+    /**
+     * Forgetting learner 0, which the named rows carry, leaves them and every entry alone; a real learner's go.
+     *
+     * @return void
+     */
+    public function test_forgetting_a_user_keeps_the_named_rows(): void {
+        $this->resetAfterTest();
+        $store = reconciler_state::load();
+        $store->set(reconciler_state::CURSOR, '{"t":0,"id":5}');
+        $store->set(reconciler_state::LAST_RUN, '1000');
+        $store->save_retry_list(['5:6' => ['n' => 0, 'post' => false]]);
+
+        reconciler_state::forget_user(0);
+
+        $this->assertSame('{"t":0,"id":5}', reconciler_state::read(reconciler_state::CURSOR));
+        $this->assertSame('1000', reconciler_state::read(reconciler_state::LAST_RUN));
+        $this->assertSame(['5:6'], $this->retry_keys());
+
+        reconciler_state::forget_user(6);
+        $this->assertSame([], $this->retry_keys(), 'the control: the learner\'s entry went');
+        $this->assertSame('1000', reconciler_state::read(reconciler_state::LAST_RUN));
+    }
+
+    /**
+     * Before a course is deleted, the retry entries of its activities go, while its course modules still name them;
+     * another course's stay.
+     *
+     * @return void
+     */
+    public function test_a_course_deletion_drops_its_retry_entries(): void {
+        $this->resetAfterTest();
+        $one = $this->create_flexbook();
+        $two = $this->create_flexbook();
+        $learner = (int) $this->getDataGenerator()->create_user()->id;
+        $other = (int) $this->getDataGenerator()->create_user()->id;
+        $this->seed_retry_entries($one, $two, $learner, $other);
+
+        \core\di::get(\core\hook\manager::class)->dispatch(
+            new \core_course\hook\before_course_deleted(get_course($one->courseid))
+        );
+        $this->assertDebuggingNotCalled();
+
+        $this->assertSame(["{$two->cmid}:{$learner}", "{$two->cmid}:{$other}"], $this->retry_keys());
+        $this->assertSame('1000', reconciler_state::read(reconciler_state::LAST_RUN), 'the deletion reached a named row');
     }
 }

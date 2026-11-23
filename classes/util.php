@@ -2051,8 +2051,8 @@ class util extends \interactivevideo_util {
         $updatestate = true,
         $courseid = 0
     ) {
-        $completion = json_decode((string) $completiondetails);
-        $completionid = is_object($completion) && isset($completion->id) ? $completion->id : null;
+        $completion = self::clean_posted_completion_detail(json_decode((string) $completiondetails), time() * 1000);
+        $completionid = $completion !== null ? $completion->id : null;
         $completeditems = json_encode(array_values(self::decode_json_list($completeditems)));
 
         // If guess user, save progress in the session; otherwise in the database.
@@ -2078,7 +2078,7 @@ class util extends \interactivevideo_util {
                     return !is_object($item) || !isset($item->id) || $item->id != $completionid;
                 });
                 if ($markdone) {
-                    $cdetails[] = $completiondetails;
+                    $cdetails[] = json_encode($completion);
                 }
                 $progress['completiondetails'] = json_encode(array_values($cdetails));
             }
@@ -2086,8 +2086,8 @@ class util extends \interactivevideo_util {
             return $progress;
         }
 
-        if (!is_object($completion) || !isset($completion->id) || !is_numeric($completion->id)) {
-            throw new \invalid_parameter_exception('completiondetails must be an object with a numeric id');
+        if ($completion === null) {
+            throw new \invalid_parameter_exception('completiondetails must be an object with a positive integer id');
         }
         $completion->hasDetails = !empty($completion->hasDetails);
 
@@ -2139,6 +2139,44 @@ class util extends \interactivevideo_util {
     private static function decode_json_list($value): array {
         $decoded = json_decode((string) $value);
         return is_array($decoded) ? $decoded : [];
+    }
+
+    /**
+     * The completion detail a browser posted, reduced to what a save may store.
+     *
+     * The id names the interaction and must be a positive integer, an integer or a string of digits as the player
+     * sends it; it is stored as an integer, the form a clear's tombstone and a grader's detail carry. A numeric
+     * timecompleted (milliseconds) is kept but never later than now, and any other one is dropped, never replaced:
+     * the merge of a learner's duplicate rows lets a live detail beat a clear only on a timecompleted later than
+     * the clear's ({@see completion_reconciler::merge_rows()}), so a time in the future would outlive every clear.
+     * deleted and timedeleted go: the tombstone of an un-mark is the server's to write.
+     *
+     * @param mixed $detail The decoded posted detail.
+     * @param int $nowms The current time in milliseconds.
+     * @return \stdClass|null The detail to store, or null when it is not an object with a positive integer id.
+     */
+    private static function clean_posted_completion_detail($detail, int $nowms): ?\stdClass {
+        if (!is_object($detail) || !isset($detail->id)) {
+            return null;
+        }
+        $id = $detail->id;
+        if (is_string($id) && preg_match('/^[1-9][0-9]*$/', $id)) {
+            $id = (int) $id;
+        }
+        if (!is_int($id) || $id <= 0) {
+            return null;
+        }
+        $detail->id = $id;
+
+        if (property_exists($detail, 'timecompleted')) {
+            if (!is_numeric($detail->timecompleted)) {
+                unset($detail->timecompleted);
+            } else if ((float) $detail->timecompleted > $nowms) {
+                $detail->timecompleted = $nowms;
+            }
+        }
+        unset($detail->deleted, $detail->timedeleted);
+        return $detail;
     }
 
     /**

@@ -166,7 +166,10 @@ class custom_completion extends activity_custom_completion {
                granted that was not already earned, and none is taken away. */
             $denominator = !empty($reachableitems) ? count($reachableitems) : count($relevantitems);
 
-            $percentage = min(100, ($usercompletioncount / $denominator) * 100);
+            /* Rounded as util::calculate_completion_percentage() stores it, which util::meets_completion_rule() stamps the
+               completion instant from: compared unrounded, 2 of 3 at a threshold of 67 would be complete in the report
+               and not in the course. */
+            $percentage = min(100, (int) round($usercompletioncount / $denominator * 100));
 
             if ($percentage >= $completionpercentage) {
                 return COMPLETION_COMPLETE;

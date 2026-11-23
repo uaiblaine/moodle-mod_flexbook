@@ -60,4 +60,28 @@ class hook_callbacks {
 
         $hook->add_html(\mod_flexbook\util::render_moodle_version());
     }
+
+    /**
+     * Take a deleted account off the completion reconciler's retry list, in every activity.
+     *
+     * delete_user() erases no plugin data through the privacy API, so without this the entries outlive the account.
+     *
+     * @param \core_user\hook\before_user_deleted $hook The hook instance.
+     * @return void
+     */
+    public static function forget_deleted_user(\core_user\hook\before_user_deleted $hook): void {
+        \mod_flexbook\local\reconciler_state::forget_user((int) $hook->user->id);
+    }
+
+    /**
+     * Take the learners of a deleted course's activities off the completion reconciler's retry list.
+     *
+     * Dispatched while the course modules still exist, which is what the entries are found by.
+     *
+     * @param \core_course\hook\before_course_deleted $hook The hook instance.
+     * @return void
+     */
+    public static function forget_deleted_course(\core_course\hook\before_course_deleted $hook): void {
+        \mod_flexbook\local\reconciler_state::forget_course((int) $hook->course->id);
+    }
 }

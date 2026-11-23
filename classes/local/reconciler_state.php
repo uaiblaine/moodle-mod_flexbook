@@ -24,7 +24,8 @@ use mod_flexbook\util;
  * One row per name: the cursor of a period that stopped part-way (CURSOR, JSON), the start of the last
  * completed period and of the last completed full sweep (LAST_RUN, LAST_FULL, unix times), and one row per
  * learner on the retry list (RETRY_PREFIX . "cmid:userid", JSON {n, post}), which also carries the course
- * module and the learner in columns of their own so the privacy provider can find and erase them. The cmid
+ * module and the learner in columns of their own so the privacy provider can find and erase them, and so a
+ * retry row goes with its activity, its course, a completion reset and its learner's account. The cmid
  * is a course_modules.id, as it is in flexbook_completion, never an instance id.
  *
  * Why not plugin config, where this used to be: every set_config() and unset_config() invalidates the
@@ -34,8 +35,8 @@ use mod_flexbook\util;
  *
  * An instance is a snapshot of the table read from the primary in one query ({@see self::load()}); its
  * writers write through to the table and keep the snapshot in step. A snapshot is meant for one run of
- * the scheduled task, whose task lock makes it the only writer of the cursor and the watermarks; the one
- * other writer is the privacy provider, which only deletes retry rows. An update addressed to a row it
+ * the scheduled task, whose task lock makes it the only writer of the cursor and the watermarks; the other
+ * writers (the privacy provider, the deletion and reset paths) only delete retry rows. An update addressed to a row it
  * deleted changes nothing, so a run never brings back a learner erased while it ran, unless that learner
  * fails again in the same run, which needs rows the erasure would have removed.
  *
@@ -243,7 +244,7 @@ final class reconciler_state {
     }
 
     /**
-     * Take learners off the retry list, for the privacy provider.
+     * Take learners off the retry list, for the privacy provider, an activity's deletion and a completion reset.
      *
      * @param array $cmids Course module ids whose entries go.
      * @param array|null $userids Only these learners' entries; null for every learner of those activities.
@@ -264,6 +265,40 @@ final class reconciler_state {
         }
         // The named rows carry course module 0 and learner 0: a 0 in the list must not reach them.
         $DB->delete_records_select(self::TABLE, $where . ' AND userid > 0', $params);
+    }
+
+    /**
+     * Take one learner off the retry list in every activity, when the account is deleted.
+     *
+     * @param int $userid The learner.
+     * @return void
+     */
+    public static function forget_user(int $userid): void {
+        global $DB;
+
+        // The named rows carry learner 0: a 0 here must not reach them.
+        $DB->delete_records_select(self::TABLE, 'userid = :userid AND userid > 0', ['userid' => $userid]);
+    }
+
+    /**
+     * Take every learner of a course's Flexbook activities off the retry list, before the course goes.
+     *
+     * Read while the course modules still exist: the retry rows name a course module, not a course.
+     *
+     * @param int $courseid The course.
+     * @return void
+     */
+    public static function forget_course(int $courseid): void {
+        global $DB;
+
+        $cmids = $DB->get_fieldset_sql(
+            "SELECT cm.id
+               FROM {course_modules} cm
+               JOIN {modules} m ON m.id = cm.module
+              WHERE cm.course = :courseid AND m.name = :modname",
+            ['courseid' => $courseid, 'modname' => 'flexbook']
+        );
+        self::forget_learners($cmids);
     }
 
     /**

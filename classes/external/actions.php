@@ -958,7 +958,14 @@ class actions extends external_api {
         if ((int) $record->userid !== (int) $USER->id) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
-        util::require_own_clearable_item((int) $itemid, (int) $cm->instance);
+        $item = util::require_own_clearable_item((int) $itemid, (int) $cm->instance);
+        /* A type that keeps its own records in the log (a poll's vote, a form's submission) writes and withdraws them
+           through its own services, under rules (one vote, a closed form) this generic clear knows nothing of. The
+           stored type decides, with the refusal require_client_writable_log_type() gives save_log; a grader's clear
+           goes through delete_completion_data. */
+        if (util::is_log_owned_type((string) $item->type)) {
+            throw new \moodle_exception('ownedlogitem', 'mod_flexbook');
+        }
         // The control is the activity's to offer, as delete_progress() asks of allowdeleteprogress.
         if (!has_capability('mod/flexbook:editreport', $context)) {
             util::require_own_item_deletion_allowed($cm, (int) $itemid, (int) $record->userid);
