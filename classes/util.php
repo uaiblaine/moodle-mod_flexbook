@@ -301,6 +301,14 @@ class util extends \interactivevideo_util {
      * button is a client decision, so the same rule is applied here. An activity that lets learners
      * delete all their progress (allowdeleteprogress) permits this subset of it too.
      *
+     * deleteaftercomplete also offers the clear of an interaction the learner's row no longer lists as completed.
+     * The player un-marks the interaction before it asks for the clear (deleteProgress() in amd/src/type/base.js),
+     * and that un-mark can take the activity back to incomplete, where the rule above would read
+     * deletebeforecomplete and refuse the clear the player offered. What is left to clear then is the detail and
+     * the log rows of a completion already withdrawn. The same reading accepts the clear of an interaction never
+     * completed, which is harmless: it has no completion, XP or grade to take away, and the learner could un-mark
+     * a completed one through the save at any time anyway.
+     *
      * @param \stdClass|\cm_info $cm The course module the completion row belongs to.
      * @param int $itemid The interaction whose completion is cleared.
      * @param int $userid The learner, the owner of the completion row.
@@ -313,8 +321,8 @@ class util extends \interactivevideo_util {
 
         $context = \context_module::instance($cm->id);
         // From the primary: these rows decide a deletion, and a lagging replica could still offer it.
-        [$item, $displayoptions] = self::read_from_primary(
-            function () use ($DB, $cm, $itemid) {
+        [$item, $displayoptions, $completedlists] = self::read_from_primary(
+            function () use ($DB, $cm, $itemid, $userid) {
                 return [
                     $DB->get_record(
                         'flexbook_items',
@@ -323,10 +331,18 @@ class util extends \interactivevideo_util {
                         IGNORE_MISSING
                     ),
                     $DB->get_field('flexbook', 'displayoptions', ['id' => $cm->instance]),
+                    // Every row of the learner: a duplicate that still lists the interaction keeps it completed.
+                    $DB->get_fieldset_select(
+                        'flexbook_completion',
+                        'completeditems',
+                        'cmid = :cmid AND userid = :userid',
+                        ['cmid' => $cm->id, 'userid' => $userid]
+                    ),
                 ];
             },
             'flexbook_items',
-            'flexbook'
+            'flexbook',
+            'flexbook_completion'
         );
         if (!$item) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
@@ -353,8 +369,22 @@ class util extends \interactivevideo_util {
             $completed = (int) $state->completionstate !== COMPLETION_INCOMPLETE;
         }
         $advanced = json_decode((string) $item->advanced, true);
+        if (!is_array($advanced)) {
+            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+        }
         $setting = $completed ? 'deleteaftercomplete' : 'deletebeforecomplete';
-        if (!is_array($advanced) || empty($advanced[$setting])) {
+        if (!empty($advanced[$setting])) {
+            return;
+        }
+        // After the player's own un-mark: see the docblock.
+        $stillcompleted = false;
+        foreach ($completedlists as $list) {
+            $list = json_decode((string) $list, true);
+            if (is_array($list) && in_array((string) $itemid, array_map('strval', $list), true)) {
+                $stillcompleted = true;
+            }
+        }
+        if (empty($advanced['deleteaftercomplete']) || $stillcompleted) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
     }
@@ -2051,8 +2081,8 @@ class util extends \interactivevideo_util {
         $updatestate = true,
         $courseid = 0
     ) {
-        $completion = json_decode((string) $completiondetails);
-        $completionid = is_object($completion) && isset($completion->id) ? $completion->id : null;
+        $completion = self::clean_posted_completion_detail(json_decode((string) $completiondetails), time() * 1000);
+        $completionid = $completion !== null ? $completion->id : null;
         $completeditems = json_encode(array_values(self::decode_json_list($completeditems)));
 
         // If guess user, save progress in the session; otherwise in the database.
@@ -2078,7 +2108,7 @@ class util extends \interactivevideo_util {
                     return !is_object($item) || !isset($item->id) || $item->id != $completionid;
                 });
                 if ($markdone) {
-                    $cdetails[] = $completiondetails;
+                    $cdetails[] = json_encode($completion);
                 }
                 $progress['completiondetails'] = json_encode(array_values($cdetails));
             }
@@ -2086,8 +2116,8 @@ class util extends \interactivevideo_util {
             return $progress;
         }
 
-        if (!is_object($completion) || !isset($completion->id) || !is_numeric($completion->id)) {
-            throw new \invalid_parameter_exception('completiondetails must be an object with a numeric id');
+        if ($completion === null) {
+            throw new \invalid_parameter_exception('completiondetails must be an object with a positive integer id');
         }
         $completion->hasDetails = !empty($completion->hasDetails);
 
@@ -2139,6 +2169,44 @@ class util extends \interactivevideo_util {
     private static function decode_json_list($value): array {
         $decoded = json_decode((string) $value);
         return is_array($decoded) ? $decoded : [];
+    }
+
+    /**
+     * The completion detail a browser posted, reduced to what a save may store.
+     *
+     * The id names the interaction and must be a positive integer, an integer or a string of digits as the player
+     * sends it; it is stored as an integer, the form a clear's tombstone and a grader's detail carry. A numeric
+     * timecompleted (milliseconds) is kept but never later than now, and any other one is dropped, never replaced:
+     * the merge of a learner's duplicate rows lets a live detail beat a clear only on a timecompleted later than
+     * the clear's ({@see completion_reconciler::merge_rows()}), so a time in the future would outlive every clear.
+     * deleted and timedeleted go: the tombstone of an un-mark is the server's to write.
+     *
+     * @param mixed $detail The decoded posted detail.
+     * @param int $nowms The current time in milliseconds.
+     * @return \stdClass|null The detail to store, or null when it is not an object with a positive integer id.
+     */
+    private static function clean_posted_completion_detail($detail, int $nowms): ?\stdClass {
+        if (!is_object($detail) || !isset($detail->id)) {
+            return null;
+        }
+        $id = $detail->id;
+        if (is_string($id) && preg_match('/^[1-9][0-9]*$/', $id)) {
+            $id = (int) $id;
+        }
+        if (!is_int($id) || $id <= 0) {
+            return null;
+        }
+        $detail->id = $id;
+
+        if (property_exists($detail, 'timecompleted')) {
+            if (!is_numeric($detail->timecompleted)) {
+                unset($detail->timecompleted);
+            } else if ((float) $detail->timecompleted > $nowms) {
+                $detail->timecompleted = $nowms;
+            }
+        }
+        unset($detail->deleted, $detail->timedeleted);
+        return $detail;
     }
 
     /**

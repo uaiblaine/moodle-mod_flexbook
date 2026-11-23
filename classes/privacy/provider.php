@@ -103,6 +103,7 @@ class provider implements
         $collection->add_database_table(reconciler_state::TABLE, [
             'userid' => 'privacy:metadata:userid',
             'cmid' => 'privacy:metadata:reconcile:cmid',
+            'name' => 'privacy:metadata:reconcile:name',
             'value' => 'privacy:metadata:reconcile:value',
             'timemodified' => 'privacy:metadata:reconcile:timemodified',
         ], 'privacy:metadata:flexbook_reconcile');

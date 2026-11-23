@@ -39,6 +39,7 @@ require_once(__DIR__ . '/fixtures/ownedlog_contenttype.php');
 #[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
 #[CoversMethod(\mod_flexbook\external\actions::class, 'save_log')]
 #[CoversMethod(\mod_flexbook\external\actions::class, 'upload_recording')]
+#[CoversMethod(\mod_flexbook\external\actions::class, 'delete_own_completion_data')]
 final class owned_log_items_test extends \advanced_testcase {
     /**
      * An activity with one fixture item and one richtext item, plus a learner.
@@ -209,5 +210,50 @@ final class owned_log_items_test extends \advanced_testcase {
         // Control: the same un-mark for a type that does not own its rows deletes the row.
         $this->client_save($instance, (int) $student->id, $plain, false);
         $this->assertFalse($DB->record_exists('flexbook_log', ['id' => $plainrow]), 'control: the plain row is deleted');
+    }
+
+    /**
+     * A learner's own clear of a log-owning interaction is refused, and its completion and log row stay; a plain
+     * interaction the activity offers to clear the same way is cleared.
+     *
+     * Change that must make it fail: the own clear asking only the server-graded question of the stored type.
+     *
+     * @return void
+     */
+    public function test_own_clear_of_a_log_owning_type_is_refused(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$instance, $owned, $plain, $student] = $this->setup_activity();
+        // Both interactions offer the learner's clear, so only the type tells them apart.
+        foreach ([$owned, $plain] as $item) {
+            $DB->update_record('flexbook_items', (object) [
+                'id' => $item->id,
+                'advanced' => json_encode(['deletebeforecomplete' => 1]),
+                'completiontracking' => 'complete',
+            ]);
+        }
+        util::invalidate_items_cache($instance->cmid);
+        $this->setUser($student);
+        $record = $this->client_save($instance, (int) $student->id, $owned, true);
+        $this->client_save($instance, (int) $student->id, $plain, true);
+        $ownrow = $this->own_log_row($instance, (int) $student->id, $owned);
+        $contextid = \context_module::instance($instance->cmid)->id;
+        $completed = fn() => json_decode($DB->get_field('flexbook_completion', 'completeditems', ['id' => $record->id]));
+
+        try {
+            external\actions::delete_own_completion_data($contextid, $record->id, $owned->id, $student->id);
+            $this->fail('A learner cleared a log-owning interaction');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('ownedlogitem', $e->errorcode);
+        }
+        $this->assertContains((string) $owned->id, $completed(), 'the refused clear took the completion away');
+        $this->assertTrue($DB->record_exists('flexbook_log', ['id' => $ownrow]), 'the refused clear deleted the type\'s row');
+
+        // Control: the same clear of the plain interaction goes through.
+        $result = external\actions::delete_own_completion_data($contextid, $record->id, $plain->id, $student->id);
+        $this->assertSame('success', $result['status']);
+        $this->assertNotContains((string) $plain->id, $completed());
+        $this->assertContains((string) $owned->id, $completed());
+        $this->assertDebuggingNotCalled();
     }
 }

@@ -41,6 +41,9 @@ default): **granting `:viewreport` without `:edit` to a learner-like role expose
   switching a grading type off would make its interactions writable from the browser.
 - A learner's `mod_flexbook_delete_own_completion_data`, where the activity offers it, still withdraws
   a server-graded completion. It can only lose the learner their own grade.
+- The same clear refuses an interaction whose type keeps its own log rows (`is_log_owned_type()` on the
+  stored type) with `moodle_exception('ownedlogitem', 'mod_flexbook')`: its records are withdrawn through
+  the type's own services, or by a grader's `mod_flexbook_delete_completion_data`.
 - `\mod_flexbook\util::record_graded_completion(int $cmid, int $userid, int $itemid, array $detail,
   string $logdetails, bool $markdone = true, bool $replace = false): \stdClass` overrides the parent's.
   `$replace` is the parent's "last attempt counts" switch; Flexbook has no XP floor, so every write

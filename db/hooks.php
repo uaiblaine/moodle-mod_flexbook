@@ -35,4 +35,14 @@ $callbacks = [
         'callback' => \mod_flexbook\hook_callbacks::class . '::launch_player_modal',
         'priority' => 0,
     ],
+    [
+        'hook' => \core_user\hook\before_user_deleted::class,
+        'callback' => \mod_flexbook\hook_callbacks::class . '::forget_deleted_user',
+        'priority' => 0,
+    ],
+    [
+        'hook' => \core_course\hook\before_course_deleted::class,
+        'callback' => \mod_flexbook\hook_callbacks::class . '::forget_deleted_course',
+        'priority' => 0,
+    ],
 ];

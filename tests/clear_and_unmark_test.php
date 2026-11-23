@@ -29,7 +29,8 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/servergraded_contentt
 
 /**
  * What a clear and an un-mark leave on the learner's row: the percentage, the completion instant, core's completion
- * state, the tombstone a merge of duplicate rows weighs, and the completion instant that merge leaves.
+ * state, the tombstone a merge of duplicate rows weighs, and the completion instant that merge leaves; what the
+ * learner's own clear is offered on, and the completion detail a save stores from what the browser posts.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
@@ -38,6 +39,7 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/servergraded_contentt
 #[CoversMethod(\mod_flexbook\util::class, 'delete_completion_data')]
 #[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
 #[CoversMethod(\mod_flexbook\util::class, 'record_graded_completion')]
+#[CoversMethod(\mod_flexbook\util::class, 'require_own_item_deletion_allowed')]
 #[CoversClass(\mod_flexbook\completion_reconciler::class)]
 final class clear_and_unmark_test extends \advanced_testcase {
     use flexbook_fixture;
@@ -426,5 +428,302 @@ final class clear_and_unmark_test extends \advanced_testcase {
             $this->assertEquals($expected[$case][0], (int) $row->completionpercentage, "{$case}: the percentage");
             $this->assertEquals($expected[$case][1], (int) $row->timecompleted, "{$case}: the completion instant");
         }
+    }
+
+    /**
+     * Mark one interaction done through the player's save, with a completion detail exactly as given.
+     *
+     * @param \stdClass $flexbook The activity.
+     * @param int $userid The learner.
+     * @param array $detail The detail the browser posts.
+     * @return \stdClass|array The record save_progress() returned, or the session progress for a guest.
+     */
+    private function post(\stdClass $flexbook, int $userid, array $detail) {
+        return util::save_progress(
+            $flexbook->cmid,
+            $userid,
+            '[]',
+            json_encode($detail),
+            true,
+            'richtext',
+            '',
+            0,
+            0,
+            0,
+            0,
+            0,
+            false,
+            $flexbook->courseid
+        );
+    }
+
+    /**
+     * A posted detail names its interaction by a positive integer id, stored as an integer; a numeric timecompleted
+     * is never stored later than now and any other one is dropped; a posted tombstone is not stored.
+     *
+     * @return void
+     */
+    public function test_a_posted_detail_is_stored_as_the_server_owns_it(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$flexbook, $items] = $this->activity(0, 2);
+        $learner = (int) $this->getDataGenerator()->create_user()->id;
+        $this->setUser($learner);
+        $stored = function () use ($DB, $flexbook, $learner): array {
+            $row = $DB->get_record('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $learner], '*', MUST_EXIST);
+            return $this->details($row);
+        };
+
+        foreach (["{$items[0]}.1", "{$items[0]}.0", $items[0] + 0.5, '0', -$items[0], 'abc', " {$items[0]}", true] as $id) {
+            try {
+                $this->post($flexbook, $learner, ['id' => $id, 'xp' => 10]);
+                $this->fail('A detail was saved under the id ' . json_encode($id));
+            } catch (\invalid_parameter_exception $e) {
+                $this->assertStringContainsString('positive integer id', $e->getMessage());
+            }
+        }
+        $this->assertFalse(
+            $DB->record_exists('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $learner]),
+            'a refused save wrote a row'
+        );
+
+        // A string of digits, as the player may send it, is the interaction and is stored as an integer.
+        $before = time() * 1000;
+        $this->post($flexbook, $learner, [
+            'id' => (string) $items[0],
+            'xp' => 10,
+            'timecompleted' => (time() + YEARSECS) * 1000,
+            'deleted' => true,
+            'timedeleted' => (time() + YEARSECS) * 1000,
+        ]);
+        $after = time() * 1000;
+        $raw = json_decode(json_decode($DB->get_field(
+            'flexbook_completion',
+            'completiondetails',
+            ['cmid' => $flexbook->cmid, 'userid' => $learner]
+        ))[0]);
+        $this->assertSame($items[0], $raw->id, 'the id was stored as posted');
+        $this->assertGreaterThanOrEqual($before, $raw->timecompleted);
+        $this->assertLessThanOrEqual($after, $raw->timecompleted, 'a completion time in the future was stored');
+        $this->assertFalse(isset($raw->deleted), 'a posted tombstone flag was stored');
+        $this->assertFalse(isset($raw->timedeleted), 'a posted clear time was stored');
+
+        // Control: a past time is kept as posted; without one, none is added; a non-numeric one is dropped.
+        $past = (time() - HOURSECS) * 1000;
+        $this->post($flexbook, $learner, ['id' => $items[0], 'xp' => 10, 'timecompleted' => $past]);
+        $this->assertEquals($past, $stored()[$items[0]]->timecompleted);
+        $this->post($flexbook, $learner, ['id' => $items[1], 'xp' => 10]);
+        $this->assertFalse(property_exists($stored()[$items[1]], 'timecompleted'), 'a completion time was invented');
+        $this->post($flexbook, $learner, ['id' => $items[1], 'xp' => 10, 'timecompleted' => 'soon']);
+        $this->assertFalse(property_exists($stored()[$items[1]], 'timecompleted'), 'a non-numeric time was stored');
+        $this->assertDebuggingNotCalled();
+        $row = $DB->get_record('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $learner]);
+        $this->assertEqualsCanonicalizing([(string) $items[0], (string) $items[1]], json_decode($row->completeditems));
+    }
+
+    /**
+     * A guest's session progress keeps the posted detail cleaned the same way.
+     *
+     * @return void
+     */
+    public function test_a_guests_posted_detail_is_cleaned_too(): void {
+        $this->resetAfterTest();
+        [$flexbook, $items] = $this->activity(0, 2);
+        $this->setGuestUser();
+        $guest = (int) guest_user()->id;
+
+        // The session keeps details only once it holds progress.
+        $this->post($flexbook, $guest, ['id' => $items[1], 'xp' => 10]);
+        $progress = $this->post($flexbook, $guest, [
+            'id' => (string) $items[0],
+            'xp' => 10,
+            'timecompleted' => (time() + YEARSECS) * 1000,
+            'deleted' => true,
+            'timedeleted' => 1,
+        ]);
+        $this->assertDebuggingNotCalled();
+        $details = array_map('json_decode', json_decode($progress['completiondetails']));
+        $this->assertCount(1, $details, 'Precondition: the detail was kept in the session');
+        $this->assertSame($items[0], $details[0]->id);
+        $this->assertLessThanOrEqual(time() * 1000, $details[0]->timecompleted, 'a completion time in the future was kept');
+        $this->assertFalse(isset($details[0]->deleted), 'a posted tombstone flag was kept');
+        $this->assertFalse(isset($details[0]->timedeleted), 'a posted clear time was kept');
+    }
+
+    /**
+     * A completion time posted in the future does not outlive a teacher's clear through a merge of the learner's
+     * duplicate rows; the control, a completion the row records after the clear, does.
+     *
+     * @return void
+     */
+    public function test_a_posted_future_time_does_not_outlive_a_clear_in_a_merge(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$flexbook, $items] = $this->activity(0, 2);
+        $learners = [];
+        foreach (['posted' => true, 'control' => false] as $case => $posted) {
+            $learner = (int) $this->getDataGenerator()->create_user()->id;
+            $learners[$case] = $learner;
+            // The save reads the oldest row; the duplicate holds the completion the teacher clears.
+            [$oldest] = $this->row($flexbook, [], 0, 0, $learner);
+            [$duplicate] = $this->row($flexbook, [$items[0]], 50, 0, $learner);
+            $this->setUser($learner);
+            $this->post($flexbook, $learner, ['id' => $items[0], 'xp' => 10, 'timecompleted' => (time() + YEARSECS) * 1000]);
+            $this->setAdminUser();
+            util::delete_completion_data($duplicate, $items[0], $learner, $flexbook->contextid);
+            if (!$posted) {
+                // A completion recorded after the clear, which only the server can write.
+                $DB->set_field('flexbook_completion', 'completiondetails', json_encode([
+                    json_encode(['id' => $items[0], 'xp' => 10, 'timecompleted' => (time() + HOURSECS) * 1000]),
+                ]), ['id' => $oldest]);
+            }
+        }
+
+        completion_reconciler::run();
+        $this->assertDebuggingNotCalled();
+
+        $merged = fn($learner) => $DB->get_record('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $learner]);
+        $row = $merged($learners['posted']);
+        $this->assertNotContains((string) $items[0], json_decode($row->completeditems), 'the posted time outlived the clear');
+        $this->assertTrue($this->details($row)[$items[0]]->deleted ?? false);
+        $this->assertContains(
+            (string) $items[0],
+            json_decode($merged($learners['control'])->completeditems),
+            'control: a completion after the clear survives the merge'
+        );
+    }
+
+    /**
+     * Once the learner's activity completion is recorded, a failed one included, only deleteaftercomplete offers the
+     * learner's own clear, as the player's isCompleted reads it; deletebeforecomplete no longer does.
+     *
+     * @return void
+     */
+    public function test_own_clear_follows_the_activity_completion_state(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $seed = function (array $advanced, int $state) use ($DB, $learner, $course) {
+            $flexbook = $this->create_flexbook([], $course, ['completion' => COMPLETION_TRACKING_MANUAL]);
+            $item = $this->create_item($flexbook, ['advanced' => json_encode($advanced), 'completiontracking' => 'complete']);
+            $record = util::get_or_create_progress($flexbook->cmid, $learner->id, $course->id);
+            $DB->set_field('flexbook_completion', 'completeditems', json_encode([(string) $item->id]), ['id' => $record->id]);
+            $DB->insert_record('course_modules_completion', (object) [
+                'coursemoduleid' => $flexbook->cmid,
+                'userid' => $learner->id,
+                'completionstate' => $state,
+                'timemodified' => time(),
+            ]);
+            return [$flexbook, $item, $record];
+        };
+        $completed = function (\stdClass $record) use ($DB) {
+            return json_decode($DB->get_field('flexbook_completion', 'completeditems', ['id' => $record->id]));
+        };
+        $clear = function (array $seeded) use ($learner) {
+            global $PAGE;
+            // A fresh page per call, as a web service request has.
+            $PAGE = new \moodle_page();
+            [$flexbook, $item, $record] = $seeded;
+            return external\actions::delete_own_completion_data($flexbook->contextid, $record->id, $item->id, $learner->id);
+        };
+
+        $cases = [
+            'complete, offered before completion' => [['deletebeforecomplete' => 1], COMPLETION_COMPLETE, false],
+            'failed, offered before completion' => [['deletebeforecomplete' => 1], COMPLETION_COMPLETE_FAIL, false],
+            'complete, offered after completion' => [['deleteaftercomplete' => 1], COMPLETION_COMPLETE, true],
+            'failed, offered after completion' => [['deleteaftercomplete' => 1], COMPLETION_COMPLETE_FAIL, true],
+        ];
+        $seeded = [];
+        foreach ($cases as $case => $spec) {
+            $seeded[$case] = $seed($spec[0], $spec[1]);
+        }
+        \cache::make('core', 'completion')->purge();
+        $this->setUser($learner);
+
+        foreach ($cases as $case => $spec) {
+            $record = $seeded[$case][2];
+            $itemid = (string) $seeded[$case][1]->id;
+            if ($spec[2]) {
+                // The controls: the same states offer the clear through deleteaftercomplete.
+                $clear($seeded[$case]);
+                $this->assertSame([], $completed($record), "{$case}: not cleared");
+                continue;
+            }
+            try {
+                $clear($seeded[$case]);
+                $this->fail("{$case}: cleared");
+            } catch (\moodle_exception $e) {
+                $this->assertSame('nopermission', $e->errorcode, $case);
+            }
+            $this->assertSame([$itemid], $completed($record), "{$case}: the refused clear took the completion away");
+        }
+        $this->assertDebuggingNotCalled();
+    }
+
+    /**
+     * The player un-marks an interaction before it asks for the learner's own clear; when that un-mark takes the
+     * activity back to incomplete, deleteaftercomplete still offers the clear of what is left. The control: the
+     * same setting does not offer the clear of an interaction still completed in an activity that is not complete.
+     *
+     * @return void
+     */
+    public function test_own_clear_after_the_players_unmark_is_accepted(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->enable_all_contenttypes();
+        $course = $this->getDataGenerator()->create_course(['enablecompletion' => 1]);
+        $flexbook = $this->getDataGenerator()->create_module('flexbook', [
+            'course' => $course->id,
+            'completion' => COMPLETION_TRACKING_AUTOMATIC,
+            'completionpercentage' => 50,
+        ]);
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_flexbook');
+        $afteronly = [
+            'flexbookid' => $flexbook->id,
+            'advanced' => json_encode(['deleteaftercomplete' => 1]),
+            'completiontracking' => 'complete',
+        ];
+        $item = (int) $generator->create_interaction($afteronly)->id;
+        $kept = (int) $generator->create_interaction($afteronly)->id;
+        $generator->create_interaction(['flexbookid' => $flexbook->id]);
+        $flexbook->courseid = (int) $course->id;
+        $flexbook->contextid = (int) \context_module::instance($flexbook->cmid)->id;
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $state = fn() => (int) $DB->get_field(
+            'course_modules_completion',
+            'completionstate',
+            ['coursemoduleid' => $flexbook->cmid, 'userid' => $learner->id]
+        );
+        $clear = function (int $itemid, int $recordid) use ($flexbook, $learner) {
+            global $PAGE;
+            // A fresh page per call, as a web service request has.
+            $PAGE = new \moodle_page();
+            return external\actions::delete_own_completion_data($flexbook->contextid, $recordid, $itemid, $learner->id);
+        };
+
+        $this->setUser($learner);
+        $this->save($flexbook, (int) $learner->id, $item, true, true);
+        $record = $this->save($flexbook, (int) $learner->id, $kept, true, true);
+        $this->assertEquals(COMPLETION_COMPLETE, $state(), 'Precondition: two of three make the activity complete');
+        // The player's un-mark, before its clear.
+        $record = $this->save($flexbook, (int) $learner->id, $item, false, true);
+        $this->assertEquals(COMPLETION_INCOMPLETE, $state(), 'Precondition: the un-mark took the activity back');
+        $completed = fn() => json_decode($DB->get_field('flexbook_completion', 'completeditems', ['id' => $record->id]));
+        $this->assertSame([(string) $kept], $completed());
+
+        // The control: an interaction offered only after completion, still completed, in an incomplete activity.
+        try {
+            $clear($kept, (int) $record->id);
+            $this->fail('An interaction still completed was cleared through deleteaftercomplete before completion');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('nopermission', $e->errorcode);
+        }
+        $this->assertSame([(string) $kept], $completed());
+
+        $result = $clear($item, (int) $record->id);
+        $this->assertSame('success', $result['status'], 'the clear the player offered was refused after its un-mark');
+        $this->assertTrue($this->details($DB->get_record('flexbook_completion', ['id' => $record->id]))[$item]->deleted);
+        $this->assertDebuggingNotCalled();
     }
 }

@@ -443,4 +443,45 @@ final class custom_completion_test extends \advanced_testcase {
             'the stored percentage must agree with the rule, which reports complete here'
         );
     }
+
+    /**
+     * The rule compares the percentage as it is stored, rounded: at 2 of 3 the stored 67 and the rule agree at
+     * thresholds of 66, 67 and 68, so the report and the course never disagree on a completion.
+     *
+     * @return void
+     */
+    public function test_the_rule_and_the_stored_percentage_agree_when_rounded(): void {
+        global $DB;
+        $this->resetAfterTest();
+
+        $flexbook = $this->create_tracked_flexbook(['completionpercentage' => 66]);
+        $one = $this->create_item($flexbook);
+        $two = $this->create_item($flexbook);
+        $this->create_item($flexbook);
+        $user = $this->getDataGenerator()->create_user();
+        $completed = [(int) $one->id, (int) $two->id];
+        $DB->insert_record('flexbook_completion', (object) [
+            'timecreated' => time(),
+            'userid' => $user->id,
+            'cmid' => $flexbook->cmid,
+            'completeditems' => json_encode($completed),
+        ]);
+
+        foreach ([66 => COMPLETION_COMPLETE, 67 => COMPLETION_COMPLETE, 68 => COMPLETION_INCOMPLETE] as $threshold => $state) {
+            $DB->set_field('flexbook', 'completionpercentage', $threshold, ['id' => $flexbook->id]);
+            rebuild_course_cache($flexbook->courseid, true);
+            $inputs = \mod_flexbook\util::get_completion_inputs((int) $flexbook->cmid);
+            $stored = \mod_flexbook\util::calculate_completion_percentage($completed, $inputs['items'], 0, $inputs['reachable']);
+            $this->assertSame(67, $stored, 'Precondition: 2 of 3 is stored as 67');
+
+            $completion = new custom_completion($this->cm_info($flexbook), (int) $user->id);
+            $this->assertSame($state, $completion->get_state('completionpercentage'), "the rule at a threshold of {$threshold}");
+            $this->assertSame(
+                \mod_flexbook\util::meets_completion_rule($inputs, $stored, $completed),
+                $state === COMPLETION_COMPLETE,
+                "the stored percentage and the rule disagree at a threshold of {$threshold}"
+            );
+        }
+        $this->assertDebuggingNotCalled();
+    }
 }
