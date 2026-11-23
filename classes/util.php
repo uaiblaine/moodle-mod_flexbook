@@ -2246,7 +2246,9 @@ class util extends \interactivevideo_util {
             $cm,
             // A type that owns its log rows writes them through its own services; the browser's save of
             // its completion neither creates, overwrites nor deletes them. The stored type decides.
-            !self::is_log_owned_type($storedtype)
+            !self::is_log_owned_type($storedtype),
+            // An un-mark posted with details withdraws the completion only; the posted flag never deletes log rows.
+            false
         );
     }
 
@@ -2397,6 +2399,9 @@ class util extends \interactivevideo_util {
      * @param \stdClass $cm The activity's course module.
      * @param bool $writelog Whether the learner's log row for the interaction is written or deleted; false for
      *      a browser save of a type that owns its log rows (see is_log_owned_type()).
+     * @param bool $deletelog Whether an un-mark that carries details deletes the learner's log rows for the
+     *      interaction; false for the learner's own un-mark from the browser, which only withdraws the
+     *      completion. Log rows leave through the own clear, a teacher's clear or a grader's withdrawal.
      * @return \stdClass The updated progress record.
      * @throws \moodle_exception When the completion lock cannot be acquired.
      */
@@ -2411,7 +2416,8 @@ class util extends \interactivevideo_util {
         bool $updatestate,
         array $completioninputs,
         \stdClass $cm,
-        bool $writelog = true
+        bool $writelog = true,
+        bool $deletelog = true
     ): \stdClass {
         global $DB, $CFG;
 
@@ -2512,7 +2518,7 @@ class util extends \interactivevideo_util {
             ]);
 
             // Add/delete details to flexbook_log table.
-            if ($writelog && $completion->hasDetails) { // We don't want to query the database if there is no details.
+            if ($writelog && $completion->hasDetails && ($markdone || $deletelog)) { // No query without details.
                 if (!$markdone) {
                     $DB->delete_records_select('flexbook_log', "annotationid = :annotationid AND userid = :userid", [
                         'annotationid' => $completion->id,

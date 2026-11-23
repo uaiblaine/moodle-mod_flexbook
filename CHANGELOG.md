@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026112013`)
+
+- **A learner's un-mark no longer deletes the learner's answers.** Un-marking an interaction now only withdraws
+  the completion: the learner's saved answers for it, such as a poll vote, a form submission or a recording, and
+  their files stay, whether or not the interaction was completed. They leave through the learner's clear where the
+  interaction offers it, a teacher's clear, or a grader's withdrawal, all unchanged.
+
 ### Security (version `2026112012`)
 
 - **A learner can no longer withdraw their own completion of an interaction that does not offer it.** Un-marking
