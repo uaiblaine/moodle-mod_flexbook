@@ -414,6 +414,20 @@ function flexbook_is_user_owned_filearea($filearea) {
 }
 
 /**
+ * Whether a file of this area must be sent as an attachment rather than rendered by the browser.
+ *
+ * A file a learner wrote into, or a copy in the public area served without a session, would otherwise run as a page
+ * of the site for whoever opens it. The content area stays inline because local_ivhtmlviewer frames it on purpose;
+ * itext1-3, asset, endscreentext and posterimage are authored content that pages render.
+ *
+ * @param string $filearea The file area being served.
+ * @return bool True when the file is sent as an attachment.
+ */
+function flexbook_pluginfile_forcedownload(string $filearea): bool {
+    return flexbook_is_user_owned_filearea($filearea) || $filearea === 'public';
+}
+
+/**
  * Whether the current user may read the files attached to a flexbook log.
  *
  * The course module id confines the log to one activity: without it, a viewreport holder on one
@@ -570,6 +584,7 @@ function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $a
  */
 function flexbook_pluginfile($course, $cm, $context, $filearea, $args, $forcedownload, $options = []) {
     $file = flexbook_pluginfile_resolve($course, $cm, $context, $filearea, $args);
+    $forcedownload = $forcedownload || flexbook_pluginfile_forcedownload($filearea);
     send_stored_file($file, 0, 0, $forcedownload, $options);
 }
 
