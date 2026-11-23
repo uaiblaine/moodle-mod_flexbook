@@ -83,6 +83,9 @@ final class pluginfile_test extends \advanced_testcase {
      * @return string The file content, or 'not found'; any other refusal throws.
      */
     private function serve(\context $context, \stdClass $course, ?\stdClass $cm, string $filearea, int $itemid): string {
+        global $PAGE;
+        // Each request has its own page: a page whose theme an earlier call set up refuses the next require_login().
+        $PAGE = new \moodle_page();
         set_error_handler(fn($errno, $message) => str_starts_with($message, 'Cannot modify header information'), E_WARNING);
         try {
             return flexbook_pluginfile_resolve($course, $cm, $context, $filearea, [$itemid, 'a.txt'])->get_content();
