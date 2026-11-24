@@ -252,27 +252,16 @@ class util extends \interactivevideo_util {
     /**
      * Whether the current user may reach a user's data in an activity, as far as groups decide.
      *
-     * The rule is core's ({@see groups_user_groups_visible()}): under separate groups a caller without
-     * moodle/site:accessallgroups sees only the members of the groups they share in the activity's
-     * grouping, so a learner in no group is seen by nobody short of that capability. Visible groups and
-     * no groups restrict nothing. The caller's own data is never restricted, nor the guest account's:
-     * preview acts as the guest, so it is nobody's learner data. Whether the caller may act on another
-     * user at all is a capability, which this does not check.
+     * Decides nothing itself: the separate-groups rule has one definition, the host's
+     * {@see \mod_interactivevideo\local\group_visibility::user_visible()}, so the two activities cannot
+     * drift apart. Whether the caller may act on another user at all is a capability, which this does not check.
      *
      * @param \context_module $context The activity's module context.
      * @param int $userid The user whose data is being reached.
      * @return bool
      */
     public static function learner_in_visible_group(\context_module $context, int $userid): bool {
-        global $USER;
-        if ($userid === (int) $USER->id || isguestuser($userid)) {
-            return true;
-        }
-        if (has_capability('moodle/site:accessallgroups', $context)) {
-            return true;
-        }
-        [$course, $cm] = get_course_and_cm_from_cmid($context->instanceid);
-        return groups_user_groups_visible($course, $userid, $cm);
+        return \mod_interactivevideo\local\group_visibility::user_visible($context, $userid);
     }
 
     /**

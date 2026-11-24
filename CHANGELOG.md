@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026112015`)
+
+- **The separate-groups rule now has one definition, shared with Interactive Video.** The activity asks the
+  host's rule instead of keeping its own copy, so the two cannot drift apart. There is no change in behaviour.
+- **A test now lists every web service and checks that each one calls an authorising helper.** It proves the call
+  is present (and that each helper reaches `validate_context()`); which capability is asked, that the context is
+  derived from the object and that the call is reachable stay with the per-service behavioural tests. Its value
+  is the service nobody listed: one added without an authorising call fails the day it is added.
+
 ### Security (version `2026112014`)
 
 - **Files a learner attached to an answer, and the copies in the public area, are now always downloaded.** They are
