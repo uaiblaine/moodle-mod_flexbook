@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026112401`)
+
+- **A file request answers "not found" for two odd inputs.** A request for a folder entry of a served area is "not
+  found" instead of an empty page, as in Interactive Video, and an item id that is not a plain number is "not found"
+  before any query sees it (it was a database error on PostgreSQL for a learner's answer area, and elsewhere it was
+  read as item 0). Nothing new is served.
+
 ### Fixed (version `2026112400`)
 
 - **The delete button of an interaction follows the activity's current completion in every content type.** Each
