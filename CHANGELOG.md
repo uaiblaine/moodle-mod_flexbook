@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed (version `2026112400`)
+
+- **The delete button of an interaction follows the activity's current completion in every content type.** Each
+  content type kept its own copy of the activity's state, so after another content type's save, or after the book was
+  read to the end, a delete button could be offered that the activity then refused, with no message. The page now
+  keeps one state that every content type reads.
+
 ### Security (version `2026112015`)
 
 - **The separate-groups rule now has one definition, shared with Interactive Video.** The activity asks the

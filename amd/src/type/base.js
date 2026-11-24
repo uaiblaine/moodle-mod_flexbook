@@ -189,9 +189,18 @@ export default class Base {
             isEditMode: state.config.isEditMode,
             isPreviewMode: state.config.isPreviewMode,
             isEmbedMode: state.config.isEmbedMode,
-            isCompleted: state.config.isCompleted,
             isGuest: state.config.isGuest
         };
+        /* The activity's completion is one fact for the page, kept in the shared state: a save made by one content
+           type's renderer, or the page's own save at the end of the book, changes what every renderer draws next.
+           The content types read and write it here, as options.isCompleted, so this stays an accessor of it. */
+        Object.defineProperty(this.options, 'isCompleted', {
+            enumerable: true,
+            get: () => state.config.isCompleted,
+            set: (value) => {
+                state.config.isCompleted = value;
+            },
+        });
 
         /**
          * Cache the annotations
