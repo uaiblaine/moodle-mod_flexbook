@@ -451,4 +451,38 @@ final class group_isolation_test extends \advanced_testcase {
 
         $this->assertNull($this->refusal(fn() => util::require_user_access((int) $CFG->siteguest, $context)));
     }
+
+    /**
+     * The activity's rule is the host's: both answer the same for every kind of user.
+     *
+     * @return void
+     */
+    public function test_rule_is_the_hosts_rule(): void {
+        global $CFG;
+        [, $context] = $this->activity();
+        $this->setUser($this->tutor);
+
+        $users = [
+            'same group' => (int) $this->learnera->id,
+            'other group' => (int) $this->learnerb->id,
+            'no group' => (int) $this->learnern->id,
+            'caller' => (int) $this->tutor->id,
+            'guest' => (int) $CFG->siteguest,
+        ];
+        $answers = [];
+        foreach ($users as $label => $userid) {
+            $answers[$label] = util::learner_in_visible_group($context, $userid);
+            $this->assertSame(
+                \mod_interactivevideo\local\group_visibility::user_visible($context, $userid),
+                $answers[$label],
+                $label
+            );
+        }
+        // The control: the answers are not all the same, so agreement is not a constant.
+        $this->assertTrue($answers['same group']);
+        $this->assertFalse($answers['other group']);
+        $this->assertFalse($answers['no group']);
+        $this->assertTrue($answers['caller']);
+        $this->assertTrue($answers['guest']);
+    }
 }
