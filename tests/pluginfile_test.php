@@ -83,12 +83,26 @@ final class pluginfile_test extends \advanced_testcase {
      * @return string The file content, or 'not found'; any other refusal throws.
      */
     private function serve(\context $context, \stdClass $course, ?\stdClass $cm, string $filearea, int $itemid): string {
+        return $this->serve_args($context, $course, $cm, $filearea, [$itemid, 'a.txt']);
+    }
+
+    /**
+     * Ask for a file with the raw URL arguments core hands over (item id, path, name), as strings.
+     *
+     * @param \context $context The context the URL names.
+     * @param \stdClass $course The course core resolved.
+     * @param \stdClass|null $cm The course module, null outside a module context.
+     * @param string $filearea The area.
+     * @param array $args The arguments after the area, the item id first and the file name last.
+     * @return string The file content, or 'not found'; any other refusal throws.
+     */
+    private function serve_args(\context $context, \stdClass $course, ?\stdClass $cm, string $filearea, array $args): string {
         global $PAGE;
         // Each request has its own page: a page whose theme an earlier call set up refuses the next require_login().
         $PAGE = new \moodle_page();
         set_error_handler(fn($errno, $message) => str_starts_with($message, 'Cannot modify header information'), E_WARNING);
         try {
-            return flexbook_pluginfile_resolve($course, $cm, $context, $filearea, [$itemid, 'a.txt'])->get_content();
+            return flexbook_pluginfile_resolve($course, $cm, $context, $filearea, $args)->get_content();
         } catch (\moodle_exception $e) {
             if ($e->errorcode !== 'filenotfound') {
                 throw $e;
@@ -143,6 +157,98 @@ final class pluginfile_test extends \advanced_testcase {
         $this->assertSame("attachments {$logid}", $this->serve_in_module($flexbook, 'attachments', $logid), 'control');
 
         $this->assertSame('not found', $this->serve($coursecontext, get_course($course->id), null, 'attachments', $logid));
+    }
+
+    /**
+     * A directory entry of a served area is not found, as in Interactive Video; the file beside it is served.
+     *
+     * The file storage answers the name '.' with the directory's own record, which the sender would answer with an
+     * empty page.
+     *
+     * @return void
+     */
+    public function test_a_directory_entry_of_a_served_area_is_not_found(): void {
+        $course = $this->getDataGenerator()->create_course();
+        $flexbook = $this->create_flexbook([], $course);
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $cm = get_coursemodule_from_id('flexbook', $flexbook->cmid, 0, false, MUST_EXIST);
+        $context = \context_module::instance($cm->id);
+        $this->store_in($context, 'content', 7);
+        $entry = get_file_storage()->get_file($context->id, 'mod_flexbook', 'content', 7, '/', '.');
+        $this->assertTrue($entry->is_directory(), 'precondition');
+
+        $this->setUser($teacher);
+        $course = get_course($cm->course);
+        $this->assertSame('content 7', $this->serve_args($context, $course, $cm, 'content', ['7', 'a.txt']), 'control');
+        $this->assertSame('not found', $this->serve_args($context, $course, $cm, 'content', ['7', '.']));
+    }
+
+    /**
+     * A directory entry of the course-level end screen is not found either; its file is served.
+     *
+     * @return void
+     */
+    public function test_a_directory_entry_at_course_level_is_not_found(): void {
+        $course = $this->getDataGenerator()->create_course();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $coursecontext = \context_course::instance($course->id);
+        $this->store_in($coursecontext, 'endscreentext', 0);
+
+        $this->setUser($teacher);
+        $course = get_course($course->id);
+        $served = $this->serve_args($coursecontext, $course, null, 'endscreentext', ['0', 'a.txt']);
+        $this->assertSame('endscreentext 0', $served, 'control');
+        $this->assertSame('not found', $this->serve_args($coursecontext, $course, null, 'endscreentext', ['0', '.']));
+    }
+
+    /**
+     * A non-numeric item id in a learner-owned area is not found, with no database error; a real id is served.
+     *
+     * The id reaches a query on the log table, which PostgreSQL refuses for a string it cannot read as a number.
+     *
+     * @return void
+     */
+    public function test_a_non_numeric_item_id_in_a_log_area_is_not_found(): void {
+        global $DB;
+        $course = $this->getDataGenerator()->create_course();
+        $flexbook = $this->create_flexbook([], $course);
+        $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
+        $logid = (int) $DB->insert_record('flexbook_log', (object) [
+            'userid' => $learner->id,
+            'cmid' => $flexbook->cmid,
+            'annotationid' => 0,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+        $cm = get_coursemodule_from_id('flexbook', $flexbook->cmid, 0, false, MUST_EXIST);
+        $context = \context_module::instance($cm->id);
+        $this->store_in($context, 'attachments', $logid);
+
+        $this->setUser($learner);
+        $course = get_course($cm->course);
+        $served = $this->serve_args($context, $course, $cm, 'attachments', [(string) $logid, 'a.txt']);
+        $this->assertSame("attachments {$logid}", $served, 'control');
+        foreach (['abc', "{$logid}abc", '', '-1', '1.5'] as $bad) {
+            $this->assertSame('not found', $this->serve_args($context, $course, $cm, 'attachments', [$bad, 'a.txt']), "'{$bad}'");
+        }
+    }
+
+    /**
+     * A non-numeric item id is not read as item 0, which the course's default end screen uses.
+     *
+     * @return void
+     */
+    public function test_a_non_numeric_item_id_is_not_item_zero(): void {
+        $course = $this->getDataGenerator()->create_course();
+        $teacher = $this->getDataGenerator()->create_and_enrol($course, 'editingteacher');
+        $coursecontext = \context_course::instance($course->id);
+        $this->store_in($coursecontext, 'endscreentext', 0);
+
+        $this->setUser($teacher);
+        $course = get_course($course->id);
+        $served = $this->serve_args($coursecontext, $course, null, 'endscreentext', ['0', 'a.txt']);
+        $this->assertSame('endscreentext 0', $served, 'control');
+        $this->assertSame('not found', $this->serve_args($coursecontext, $course, null, 'endscreentext', ['abc', 'a.txt']));
     }
 
     /**

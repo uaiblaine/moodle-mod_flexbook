@@ -549,7 +549,13 @@ function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $a
         }
     }
 
+    /* Item ids are digits. A text that is not is not found rather than read as item 0, which the course's default
+       end screen uses, and the log query never receives it. */
     $itemid = array_shift($args);
+    if (!is_string($itemid) && !is_int($itemid) || !ctype_digit((string) $itemid)) {
+        send_file_not_found();
+    }
+    $itemid = (int) $itemid;
     $filename = array_pop($args);
     if (!$args) {
         $filepath = '/';
@@ -564,7 +570,8 @@ function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $a
 
     $fs = get_file_storage();
     $file = $fs->get_file($context->id, 'mod_flexbook', $filearea, $itemid, $filepath, $filename);
-    if (!$file) {
+    // A directory entry (the name '.') is not a file to send.
+    if (!$file || $file->is_directory()) {
         send_file_not_found();
     }
     return $file;
