@@ -25,8 +25,13 @@ Flexbook's rows are arrays on the payload paths: the type receives an object and
 result back into an array. A learner gets no row whose type no enabled content type declares, and an
 empty render for one. `id`, `type`, `annotationid`, `cmid` and `contextid` are copied back from the
 stored row after the projection, and a server-graded type with no `learner_item()` makes the payload
-throw rather than send its rows whole. The editor page (`interactions.php`) requires `mod/flexbook:edit`;
-`import_items` requires it on the source activity as well. The report (`report.php`) sends the stored
+throw rather than send its rows whole. The editor page (`interactions.php`) requires `mod/flexbook:edit`.
+`import_items` asks `util::require_import_source_access()` of every source activity before it copies anything:
+the caller may enter the source course (an active enrolment, or a role that views the course without one), sees
+the activity (`uservisible`, so a hidden or restricted one is refused) and holds `mod/flexbook:edit` on it. The
+capability alone is not the rule, because core keeps a role after the enrolment that gave it is suspended or
+ends. `mod_interactivevideo` keeps the same rule for its import, and `tests/import_source_rule_test.php` asks
+both about the same callers. The report (`report.php`) sends the stored
 rows, answer keys included, to every `mod/flexbook:viewreport` holder (manager and editingteacher by
 default): **granting `:viewreport` without `:edit` to a learner-like role exposes the keys.**
 

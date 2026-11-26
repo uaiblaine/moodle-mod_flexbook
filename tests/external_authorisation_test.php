@@ -19,6 +19,8 @@ namespace mod_flexbook;
 use mod_flexbook\external\actions;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\CoversMethod;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 defined('MOODLE_INTERNAL') || die();
@@ -45,6 +47,7 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
  */
 #[RunTestsInSeparateProcesses]
 #[CoversClass(\mod_flexbook\external\actions::class)]
+#[CoversMethod(\mod_flexbook\util::class, 'require_import_source_access')]
 final class external_authorisation_test extends \advanced_testcase {
     use flexbook_fixture;
 
@@ -432,7 +435,10 @@ final class external_authorisation_test extends \advanced_testcase {
                 $payload
             );
             $this->fail('Importing from an activity the caller cannot edit should have been refused.');
-        } catch (\moodle_exception $e) {
+        } catch (\required_capability_exception $e) {
+            // The caller is an active learner of the source course and the source is visible, so the
+            // capability is the only refusal left.
+            $this->assertSame('nopermissions', $e->errorcode);
             $this->assertSame($before, $DB->count_records('flexbook_items', ['cmid' => $this->own->cmid]));
         }
     }
@@ -514,6 +520,247 @@ final class external_authorisation_test extends \advanced_testcase {
             $fs->get_area_files($this->own->contextid, 'mod_flexbook', 'content', $new->id, 'id', false),
             'A file was copied out of the context the payload named.'
         );
+    }
+
+    /**
+     * A source activity with one interaction that carries a file, in a course of its own.
+     *
+     * @param \stdClass|null $course The course to put it in. A new one is created when null.
+     * @return array The activity as create_flexbook() returns it, and its interaction.
+     */
+    private function source_with_item(?\stdClass $course = null): array {
+        $source = $this->create_flexbook([], $course ?? $this->getDataGenerator()->create_course());
+        $item = $this->create_item($source, ['title' => 'Answer key', 'content' => 'B']);
+        get_file_storage()->create_file_from_string([
+            'contextid' => $source->contextid,
+            'component' => 'mod_flexbook',
+            'filearea' => 'content',
+            'itemid' => $item->id,
+            'filepath' => '/',
+            'filename' => 'key.txt',
+        ], 'the key');
+        return [$source, $item];
+    }
+
+    /**
+     * Paste interactions into the caller's own activity, as the editor's paste button does.
+     *
+     * @param \stdClass $source The activity the request names as the source.
+     * @param array $itemids The ids of the interactions pasted, in order.
+     * @return array The web service result.
+     */
+    private function paste(\stdClass $source, array $itemids): array {
+        return actions::import_items(
+            $this->own->contextid,
+            $source->courseid,
+            $this->own->courseid,
+            $source->cmid,
+            $this->own->id,
+            $this->own->cmid,
+            json_encode(array_map(fn($id) => ['id' => $id], $itemids))
+        );
+    }
+
+    /**
+     * How many interactions and interaction files the caller's own activity holds.
+     *
+     * @return array The row count, then the file count.
+     */
+    private function arrived(): array {
+        global $DB;
+        return [
+            $DB->count_records('flexbook_items', ['annotationid' => $this->own->id]),
+            $DB->count_records_select(
+                'files',
+                "contextid = :contextid AND component = :component AND filename <> :dot",
+                ['contextid' => $this->own->contextid, 'component' => 'mod_flexbook', 'dot' => '.']
+            ),
+        ];
+    }
+
+    /**
+     * The caller's one enrolment in a course.
+     *
+     * @param int $courseid The course.
+     * @return int The user_enrolments row id.
+     */
+    private function enrolment_id(int $courseid): int {
+        global $DB;
+        return (int) $DB->get_field_sql(
+            "SELECT ue.id
+               FROM {user_enrolments} ue
+               JOIN {enrol} e ON e.id = ue.enrolid
+              WHERE e.courseid = :courseid AND ue.userid = :userid",
+            ['courseid' => $courseid, 'userid' => $this->teacher->id],
+            MUST_EXIST
+        );
+    }
+
+    /**
+     * The two ways an enrolment stops letting its user into the course while its role assignment stays.
+     *
+     * @return array
+     */
+    public static function lapsed_enrolment_provider(): array {
+        return [
+            'suspended' => ['suspended'],
+            'ended' => ['ended'],
+        ];
+    }
+
+    /**
+     * An editor whose enrolment in the source course was suspended, or has ended, copies nothing out of it.
+     *
+     * Core keeps the role assignment an enrolment gave when that enrolment is suspended or ends, so the
+     * edit capability on the source still answers yes: the test says so before it asks for the refusal.
+     * The control is the same enrolment made active again, and nothing else changed.
+     *
+     * @param string $lapse Which way the enrolment stopped: suspended or ended.
+     * @return void
+     */
+    #[DataProvider('lapsed_enrolment_provider')]
+    public function test_import_items_refuses_a_source_course_the_caller_can_no_longer_enter(string $lapse): void {
+        global $DB;
+
+        [$source, $item] = $this->source_with_item();
+        $this->getDataGenerator()->enrol_user($this->teacher->id, $source->courseid, 'editingteacher');
+        $enrolmentid = $this->enrolment_id($source->courseid);
+        $DB->update_record('user_enrolments', match ($lapse) {
+            'suspended' => (object) ['id' => $enrolmentid, 'status' => ENROL_USER_SUSPENDED],
+            'ended' => (object) ['id' => $enrolmentid, 'timeend' => time() - HOURSECS],
+        });
+
+        $sourcecontext = \context_module::instance($source->cmid);
+        $this->assertTrue(has_capability('mod/flexbook:edit', $sourcecontext), 'The role went with the enrolment.');
+        $this->assertTrue(is_enrolled($sourcecontext, $this->teacher), 'The enrolment row is gone.');
+        $this->assertFalse(is_enrolled($sourcecontext, $this->teacher, '', true), 'The enrolment is still active.');
+
+        try {
+            $this->paste($source, [$item->id]);
+            $this->fail('An editor who can no longer enter the source course copied its interactions.');
+        } catch (\require_login_exception $e) {
+            $this->assertSame('requireloginerror', $e->errorcode);
+        }
+        $this->assertSame([0, 0], $this->arrived());
+
+        $DB->update_record('user_enrolments', (object) [
+            'id' => $enrolmentid,
+            'status' => ENROL_USER_ACTIVE,
+            'timeend' => 0,
+        ]);
+        $this->paste($source, [$item->id]);
+        $this->assertSame([1, 1], $this->arrived());
+    }
+
+    /**
+     * Every source activity of a paste is asked, and all of them before anything is written.
+     *
+     * The source the caller may still enter holds the interaction with the lower id, and the service
+     * asks the sources in the order of their interactions' ids: a rule asked only of the first source,
+     * or a copy that starts before the last source is asked, lets that interaction arrive.
+     *
+     * @return void
+     */
+    public function test_import_items_asks_every_source_before_copying_any(): void {
+        global $DB;
+
+        [$open, $openitem] = $this->source_with_item();
+        $this->getDataGenerator()->enrol_user($this->teacher->id, $open->courseid, 'editingteacher');
+        [$closed, $closeditem] = $this->source_with_item();
+        $this->getDataGenerator()->enrol_user($this->teacher->id, $closed->courseid, 'editingteacher');
+        $DB->set_field('user_enrolments', 'status', ENROL_USER_SUSPENDED, ['id' => $this->enrolment_id($closed->courseid)]);
+
+        try {
+            $this->paste($open, [$openitem->id, $closeditem->id]);
+            $this->fail('The second source of a paste was not asked.');
+        } catch (\require_login_exception $e) {
+            $this->assertSame('requireloginerror', $e->errorcode);
+        }
+        $this->assertSame([0, 0], $this->arrived());
+
+        // The control: the same paste without the closed source's interaction.
+        $this->paste($open, [$openitem->id]);
+        $this->assertSame([1, 1], $this->arrived());
+    }
+
+    /**
+     * A source activity the caller cannot see, hidden or behind a restriction they do not meet, is refused.
+     *
+     * The caller is a learner of the source course whose role was given the edit capability, so that
+     * only visibility can refuse: an editing teacher also sees hidden activities and ignores restrictions.
+     * The control comes first, the same paste while the source is visible and unrestricted.
+     *
+     * @return void
+     */
+    public function test_import_items_refuses_a_source_activity_the_caller_cannot_see(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/course/lib.php');
+
+        [$source, $item] = $this->source_with_item();
+        $studentrole = (int) $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST);
+        assign_capability('mod/flexbook:edit', CAP_ALLOW, $studentrole, \context_course::instance($source->courseid)->id, true);
+        $this->getDataGenerator()->enrol_user($this->teacher->id, $source->courseid, 'student');
+        $sourcecontext = \context_module::instance($source->cmid);
+
+        $this->paste($source, [$item->id]);
+        $this->assertSame([1, 1], $this->arrived());
+
+        set_coursemodule_visible($source->cmid, 0);
+        rebuild_course_cache($source->courseid, true);
+        $this->assertTrue(has_capability('mod/flexbook:edit', $sourcecontext), 'Hiding the activity took the capability.');
+        try {
+            $this->paste($source, [$item->id]);
+            $this->fail('A hidden source activity was copied by somebody who cannot see it.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('activityiscurrentlyhidden', $e->errorcode);
+        }
+        $this->assertSame([1, 1], $this->arrived());
+
+        // Visible again, and pasted from again, so that the refusal after this is the restriction's.
+        set_coursemodule_visible($source->cmid, 1);
+        rebuild_course_cache($source->courseid, true);
+        $this->paste($source, [$item->id]);
+        $this->assertSame([2, 2], $this->arrived());
+
+        $DB->set_field('course_modules', 'availability', json_encode([
+            'op' => '&',
+            'c' => [['type' => 'date', 'd' => '>=', 't' => time() + DAYSECS]],
+            'showc' => [false],
+        ]), ['id' => $source->cmid]);
+        rebuild_course_cache($source->courseid, true);
+        try {
+            $this->paste($source, [$item->id]);
+            $this->fail('A source activity behind a restriction the caller does not meet was copied.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('activityiscurrentlyhidden', $e->errorcode);
+        }
+        $this->assertSame([2, 2], $this->arrived());
+    }
+
+    /**
+     * A manager of the source course's category copies from it without an enrolment.
+     *
+     * The rule asks whether the caller may enter the source course, not whether they are enrolled in
+     * it. It also leaves the page on the destination: entering the source course in this request would
+     * move it.
+     *
+     * @return void
+     */
+    public function test_import_items_accepts_a_category_manager_who_is_not_enrolled(): void {
+        global $DB, $PAGE;
+
+        $category = $this->getDataGenerator()->create_category();
+        [$source, $item] = $this->source_with_item(
+            $this->getDataGenerator()->create_course(['category' => $category->id])
+        );
+        $managerrole = (int) $DB->get_field('role', 'id', ['shortname' => 'manager'], MUST_EXIST);
+        role_assign($managerrole, $this->teacher->id, \context_coursecat::instance($category->id)->id);
+        $this->assertFalse(is_enrolled(\context_course::instance($source->courseid), $this->teacher));
+
+        $this->paste($source, [$item->id]);
+
+        $this->assertSame([1, 1], $this->arrived());
+        $this->assertSame((int) $this->own->courseid, (int) $PAGE->course->id);
     }
 
     /**

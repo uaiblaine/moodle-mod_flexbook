@@ -222,6 +222,44 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Resolve the source activity of a paste and require that the caller may copy out of it.
+     *
+     * A paste copies whole rows and their files, answer keys included, so three things are asked of the
+     * source, in this order: the caller may enter its course, sees the activity, and may edit it. The
+     * capability alone is not the rule. Core keeps a role assignment when the enrolment that gave it is
+     * suspended or ends, so it still answers yes for an editor who can no longer open the course, and it
+     * never looks at whether the activity is hidden from the caller or behind a restriction.
+     *
+     * require_login() on the source would ask the first two, but it sets the page's course and course
+     * module, which the request has already done for the destination; these calls leave $PAGE alone.
+     *
+     * Overrides the host's method of the same name, which resolves an Interactive Video instance and asks
+     * that module's capability. The rule is otherwise the same and has to stay so:
+     * tests/import_source_rule_test.php asks both about the same callers.
+     *
+     * @param int $sourceinstance The source flexbook instance id.
+     * @return array The source's course module record and its module context.
+     * @throws \require_login_exception When the caller may not enter the source course.
+     * @throws \moodle_exception activityiscurrentlyhidden when the caller cannot see the source activity.
+     * @throws \required_capability_exception When the caller may not edit the source activity.
+     */
+    public static function require_import_source_access($sourceinstance): array {
+        global $USER;
+        [$sourcecm, $sourcecontext] = self::resolve_instance_context($sourceinstance);
+        $sourcecourse = get_course($sourcecm->course);
+        // The last argument asks for an active enrolment: without it a suspended or ended one counts.
+        if (!can_access_course($sourcecourse, null, '', true)) {
+            throw new \require_login_exception('Course is not available to this user');
+        }
+        $cminfo = get_fast_modinfo($sourcecourse, (int) $USER->id)->get_cm($sourcecm->id);
+        if (!$cminfo->uservisible) {
+            throw new \moodle_exception('activityiscurrentlyhidden');
+        }
+        require_capability('mod/flexbook:edit', $sourcecontext);
+        return [$sourcecm, $sourcecontext];
+    }
+
+    /**
      * Require that the caller may act on another user's data in this activity.
      *
      * Acting on your own data is always allowed. Anything else needs the plugin's own report

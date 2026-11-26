@@ -1492,9 +1492,9 @@ class actions extends external_api {
            file areas out of the context the record names, so a payload naming another activity's
            context pulled that activity's files into this one — and every other column was inserted
            as the caller wrote it. The rows are re-read here, the source context is resolved from
-           each row's own annotationid rather than from the request, and the caller has to be able
-           to edit that source: copying between activities is the feature, copying out of one you
-           cannot open is not. */
+           each row's own annotationid rather than from the request, and the caller has to pass
+           util::require_import_source_access() for that source: copying between activities is the
+           feature, copying out of one you cannot open is not. */
         $decoded = json_decode($items, true);
         $ids = [];
         foreach (is_array($decoded) ? $decoded : [] as $item) {
@@ -1507,17 +1507,18 @@ class actions extends external_api {
             throw new \moodle_exception('selectinteraction', 'mod_interactivevideo');
         }
         [$insql, $inparams] = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED);
-        $records = $DB->get_records_select('flexbook_items', "id $insql", $inparams);
+        // Sorted, so that which source is refused first does not depend on the database.
+        $records = $DB->get_records_select('flexbook_items', "id $insql", $inparams, 'id');
 
         $sourcecontexts = [];
         foreach ($records as $record) {
             $instanceid = (int) $record->annotationid;
+            // Every distinct source is asked here, before the copy below writes anything.
             if (!isset($sourcecontexts[$instanceid])) {
-                [, $sourcecontext] = util::resolve_instance_context($instanceid);
-                /* require_capability rather than require_in_context: the destination is the context
-                   this request belongs to, and entering the source's course mid-request would move
-                   $PAGE and $COURSE for everything after it. Authorisation is all that is wanted. */
-                require_capability('mod/flexbook:edit', $sourcecontext);
+                /* Not require_in_context(): the destination is the context this request belongs to,
+                   and entering the source's course mid-request would move $PAGE and $COURSE for
+                   everything after it. The rule asks the same questions without the page. */
+                [, $sourcecontext] = util::require_import_source_access($instanceid);
                 $sourcecontexts[$instanceid] = $sourcecontext->id;
             }
             $record->contextid = $sourcecontexts[$instanceid];
