@@ -996,7 +996,8 @@ class util extends \interactivevideo_util {
                     $properties['hideonchooser'] = true;
                 }
 
-                if ($fromview) { // Remove unneeded properties.
+                // Remove unneeded properties.
+                if ($fromview) {
                     unset($properties['form']);
                     unset($properties['description']);
                     unset($properties['stringcomponent']);
@@ -2544,8 +2545,8 @@ class util extends \interactivevideo_util {
                 'courseid',
             ]);
 
-            // Add/delete details to flexbook_log table.
-            if ($writelog && $completion->hasDetails && ($markdone || $deletelog)) { // No query without details.
+            // Add/delete details to flexbook_log table. No query without details.
+            if ($writelog && $completion->hasDetails && ($markdone || $deletelog)) {
                 if (!$markdone) {
                     $DB->delete_records_select('flexbook_log', "annotationid = :annotationid AND userid = :userid", [
                         'annotationid' => $completion->id,
