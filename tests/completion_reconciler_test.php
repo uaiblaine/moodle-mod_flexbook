@@ -670,7 +670,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             $this->assertSame($fields, $declared->getFields());
         }
         // Every later step ran too, the reconciler state's table among them, up to the last savepoint.
-        $this->assertEquals(2026112008, get_config('mod_flexbook', 'version'));
+        $this->assertEquals(2026112700, get_config('mod_flexbook', 'version'));
     }
 
     /**

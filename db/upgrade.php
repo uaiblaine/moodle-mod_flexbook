@@ -118,6 +118,13 @@ function xmldb_flexbook_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026112008, 'flexbook');
     }
 
+    if ($oldversion < 2026112700) {
+        // Deleting a course left its settings and interaction defaults behind; remove those of courses already gone.
+        \mod_flexbook\local\course_configuration::delete_orphaned();
+
+        upgrade_mod_savepoint(true, 2026112700, 'flexbook');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing.
     // Say so while the administrator is looking at the upgrade output.
     flexbook_report_unactivated_contenttypes($OUTPUT);
