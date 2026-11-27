@@ -239,7 +239,7 @@ final class reconciler_state_test extends \advanced_testcase {
         }
 
         $this->assertTrue($dbman->table_exists($table));
-        $this->assertEquals(2026112008, get_config('mod_flexbook', 'version'));
+        $this->assertEquals(2026112700, get_config('mod_flexbook', 'version'));
         $xmldb = new \xmldb_file($CFG->dirroot . '/mod/flexbook/db/install.xml');
         $this->assertTrue($xmldb->loadXMLStructure());
         $declared = $xmldb->getStructure()->getTable(reconciler_state::TABLE);
