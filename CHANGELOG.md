@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026112701`)
+
+- **Pasting interactions from another activity asks whether you can still enter its course and see it.** The source
+  of a paste was checked by the edit capability alone, and Moodle keeps the role an enrolment gave after that
+  enrolment is suspended or ends. A former editor of a course could therefore still copy its interactions and their
+  files, answer keys included, into an activity they edit elsewhere, and a hidden or restricted activity could be
+  copied by somebody who could not open it. A source is now refused unless the caller may enter its course (an
+  active enrolment, or a role that views the course without one, as a manager's), can see the activity and may edit
+  it: the rule Interactive Video keeps for its own import. Every source of a paste is asked before anything is
+  copied. A course that lets visitors in without a password still lets a former editor in as one, as it does on
+  the course's own pages.
+
 ### Fixed (version `2026112700`)
 
 - **Deleting a course removes the activity's configuration of that course.** The course's Flexbook defaults (the
