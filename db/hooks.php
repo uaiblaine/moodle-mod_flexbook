@@ -45,4 +45,9 @@ $callbacks = [
         'callback' => \mod_flexbook\hook_callbacks::class . '::forget_deleted_course',
         'priority' => 0,
     ],
+    [
+        'hook' => \core_course\hook\before_course_deleted::class,
+        'callback' => \mod_flexbook\hook_callbacks::class . '::delete_course_configuration',
+        'priority' => 0,
+    ],
 ];

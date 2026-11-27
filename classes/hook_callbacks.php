@@ -84,4 +84,18 @@ class hook_callbacks {
     public static function forget_deleted_course(\core_course\hook\before_course_deleted $hook): void {
         \mod_flexbook\local\reconciler_state::forget_course((int) $hook->course->id);
     }
+
+    /**
+     * Remove the activity's configuration of a course that is about to be deleted: its settings, their cached copy and
+     * its interaction defaults.
+     *
+     * They are keyed by the course alone, so the deletion of the course's activities never reaches them. The
+     * course-context end screen files go with the course context, which core deletes.
+     *
+     * @param \core_course\hook\before_course_deleted $hook The hook instance.
+     * @return void
+     */
+    public static function delete_course_configuration(\core_course\hook\before_course_deleted $hook): void {
+        \mod_flexbook\local\course_configuration::delete((int) $hook->course->id);
+    }
 }
