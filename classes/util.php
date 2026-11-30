@@ -1359,6 +1359,7 @@ class util extends \interactivevideo_util {
                 }
                 $packfiles = isset($item->files) && is_array($item->files) ? $item->files : [];
                 $oldid = (int) ($item->id ?? 0);
+                $isvideopage = self::is_pack_video_page($item, $columns);
                 $record = self::pack_item_record($item, $columns);
                 if ($record === null) {
                     $skipped[] = $oldid;
@@ -1397,7 +1398,7 @@ class util extends \interactivevideo_util {
                     if ($item->type !== 'contentbank' && !in_array($area, self::ITEM_FILEAREAS, true)) {
                         continue;
                     }
-                    if ($item->type === self::VIDEO_PAGE_TYPE && $area === 'content') {
+                    if ($isvideopage && $area === 'content') {
                         // The video arrives through the save guard below, never copied from the archive.
                         continue;
                     }
@@ -1496,9 +1497,9 @@ class util extends \interactivevideo_util {
      *
      * A video page's video is the file in its content area, and mod_interactivevideo admits one there only
      * through its save guard, as its own forms and util::quick_edit() do. Each video page the import will
-     * create (the same three tests as the import's loop: a usable type, a storable row, the video page type)
-     * has its content files copied from the unpacked archive into a draft area of the importer's, and the
-     * guard decides that draft as it decides any other: a file passes when the importer's ready upload in
+     * create ({@see self::is_pack_video_page()}, which the import's loop asks too) has its content files
+     * copied from the unpacked archive into a draft area of the importer's, and the guard decides that draft
+     * as it decides any other: a file passes when the importer's ready upload in
      * the destination's course vouches for its bytes, or when it is held. Held here is the paste exemption
      * ({@see self::pasteable_video_hashes()}): bytes the importer could already bring by pasting the page they
      * belong to. A draft is made only for a page that carries a file, so the guard always has one to decide.
@@ -1520,11 +1521,7 @@ class util extends \interactivevideo_util {
             $hashes = [];
             foreach ($rows as $index => $row) {
                 $row = (object) $row;
-                if (
-                    ($row->type ?? null) !== self::VIDEO_PAGE_TYPE
-                    || !self::type_is_usable(self::VIDEO_PAGE_TYPE)
-                    || self::pack_item_record($row, $columns) === null
-                ) {
+                if (!self::is_pack_video_page($row, $columns)) {
                     continue;
                 }
                 $packfiles = isset($row->files) && is_array($row->files) ? $row->files : [];
@@ -1562,6 +1559,22 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Whether a pack row becomes a video page: a usable type, a storable row, and the video page type.
+     *
+     * The one predicate {@see self::stage_pack_videos()} and the import's loop both ask, so a row whose video is
+     * kept out of the archive copy is a row whose video was decided.
+     *
+     * @param \stdClass $row The pack row, as decoded.
+     * @param array $columns The column objects of flexbook_items, keyed by name.
+     * @return bool
+     */
+    protected static function is_pack_video_page(\stdClass $row, array $columns): bool {
+        return ($row->type ?? null) === self::VIDEO_PAGE_TYPE
+            && self::type_is_usable(self::VIDEO_PAGE_TYPE)
+            && self::pack_item_record($row, $columns) !== null;
+    }
+
+    /**
      * Where one file a pack row lists comes from, and where it goes.
      *
      * The pack is an uploaded file, so every name in it is the uploader's: the area is returned for the caller
@@ -1595,8 +1608,10 @@ class util extends \interactivevideo_util {
      * Which of these content hashes the importer could already bring by pasting a video page.
      *
      * A hash is accepted when a video page's content area holds it, in the page's own activity (the file's
-     * context is that page's course module), and the importer passes {@see self::require_import_source_access()}
-     * for that activity: paste's own rule, so a pack brings no video a paste could not. A file stored under a
+     * context is the page's course module, and that course module is the flexbook instance the page names), and
+     * the importer passes {@see self::require_import_source_access()} for that activity: paste's own rule, so a
+     * pack brings no video a paste could not. The instance authorised and the context the file sits in are the
+     * same activity: a row whose cmid and annotationid disagree matches nothing. A file stored under a
      * page's item id in another context, the same bytes in a page of another type, and an activity the importer
      * may no longer enter or edit are not the exemption.
      *
@@ -1615,11 +1630,14 @@ class util extends \interactivevideo_util {
             'filearea' => 'content',
             'dot' => '.',
             'type' => self::VIDEO_PAGE_TYPE,
+            'modname' => 'flexbook',
         ];
         $sql = "SELECT f.id, f.contenthash, i.annotationid
                   FROM {files} f
                   JOIN {context} ctx ON ctx.id = f.contextid AND ctx.contextlevel = :contextlevel
                   JOIN {flexbook_items} i ON i.id = f.itemid AND i.cmid = ctx.instanceid
+                  JOIN {course_modules} cm ON cm.id = ctx.instanceid AND cm.instance = i.annotationid
+                  JOIN {modules} m ON m.id = cm.module AND m.name = :modname
                  WHERE f.component = :component
                    AND f.filearea = :filearea
                    AND f.filename <> :dot

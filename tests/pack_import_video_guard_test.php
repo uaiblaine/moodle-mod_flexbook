@@ -49,6 +49,7 @@ require_once($CFG->dirroot . '/mod/interactivevideo/tests/fixtures/fake_ffprobe.
 #[CoversClass(\mod_flexbook\external\actions::class)]
 #[CoversMethod(\mod_flexbook\util::class, 'import_pack_from_draft')]
 #[CoversMethod(\mod_flexbook\util::class, 'pasteable_video_hashes')]
+#[CoversMethod(\mod_flexbook\util::class, 'is_pack_video_page')]
 final class pack_import_video_guard_test extends \advanced_testcase {
     use video_upload_fixtures;
 
@@ -390,6 +391,31 @@ final class pack_import_video_guard_test extends \advanced_testcase {
 
         // The control: the same page as a video page is the exemption.
         $DB->set_field('flexbook_items', 'type', 'interactivevideo', ['id' => $page->id]);
+        $this->assert_imported($this->import_video());
+    }
+
+    /**
+     * The activity authorised is the one the file sits in: a page row whose instance names a flexbook the teacher
+     * may paste from, while its course module and its file are another one's, is not the exemption.
+     *
+     * @return void
+     */
+    public function test_page_naming_another_instance_than_its_course_module_is_not_the_exemption(): void {
+        global $DB;
+        $mine = $this->getDataGenerator()->create_course();
+        $this->getDataGenerator()->enrol_user((int) $this->teacher->id, (int) $mine->id, 'editingteacher');
+        $pasteable = $this->getDataGenerator()->create_module('flexbook', ['course' => $mine->id]);
+        $stranger = $this->getDataGenerator()->create_course();
+        $page = $this->page_holding($stranger);
+        $DB->set_field('flexbook_items', 'annotationid', $pasteable->id, ['id' => $page->id]);
+
+        $this->assert_refused($this->import_video());
+
+        // The control: the same row naming its own instance, in a course the teacher edits, is the exemption.
+        $DB->set_field('flexbook_items', 'annotationid', $DB->get_field('course_modules', 'instance', ['id' => $page->cmid]), [
+            'id' => $page->id,
+        ]);
+        $this->getDataGenerator()->enrol_user((int) $this->teacher->id, (int) $stranger->id, 'editingteacher');
         $this->assert_imported($this->import_video());
     }
 
