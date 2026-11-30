@@ -221,6 +221,17 @@ load at all** — see the dependency gotcha below.
   check on what becomes it. `local_ivform` sends `content` with no draft, which
   writes the text and leaves the files alone.
 
+- **A pack import writes a video page's video through the same save guard.**
+  `util::import_pack_from_draft()` never copies a `content` file of an
+  `interactivevideo` row (`util::VIDEO_PAGE_TYPE`) from the archive:
+  `stage_pack_videos()` puts each such page's files in a draft of the importer's
+  and asks the guard before the transaction opens, and the loop moves that draft
+  with `save_draft()`. The held set is `pasteable_video_hashes()`: bytes a video
+  page holds in its own activity where the importer passes
+  `require_import_source_access()`, so a pack brings no video a paste could not.
+  Duplicate, paste (`copy_item_files()`) and restore still copy site files
+  unguarded; that is the exemption's premise, not an oversight to copy.
+
 - **`mod_flexbook/enablecontenttypes` has exactly one reader:**
   `installed_contenttypes::get_enabled()`, which falls back to every installed
   type when the setting is unset or empty. Do not read the config directly —

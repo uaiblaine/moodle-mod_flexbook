@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026113001`)
+
+- **Importing a pack can no longer bring in a video the upload never checked.** A pack (`.fbz`) is a zip the editor
+  uploads, and its Interactive Video pages took their video straight from it, so a pack made by hand or on another
+  site placed any file as a page's video without the video rules or their acknowledgement. A pack's video now goes
+  through the same check as Interactive Video's own forms and the quick edit: it passes when your own video upload
+  in this course accepted those bytes, or when they are the video of a page you could paste from (you can enter
+  that course, see that activity and edit it). Anything else refuses the whole import with the reason, and nothing
+  of the pack is kept.
+
 ### Security (version `2026113000`)
 
 - **A quick edit of an interaction's content can no longer empty a video page or bring in a video the upload never
