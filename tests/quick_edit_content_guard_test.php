@@ -72,6 +72,14 @@ final class quick_edit_content_guard_test extends \advanced_testcase {
     protected function setUp(): void {
         parent::setUp();
         $this->resetAfterTest();
+        // The stored list decides whether the interactivevideo type is usable, and a site where the
+        // local_iv* types installed before this setting had a value stores only those types. Every
+        // assertion below would then be met by contenttypeunknown instead of the guard.
+        set_config(
+            'enablecontenttypes',
+            \mod_flexbook\local\installed_contenttypes::get_default_enabled(),
+            'mod_flexbook'
+        );
         $generator = $this->getDataGenerator();
         $this->course = $generator->create_course();
         $this->teacher = $generator->create_and_enrol($this->course, 'editingteacher');
