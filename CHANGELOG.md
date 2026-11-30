@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed (version `2026112900`)
+
+- **Fullscreen works on an iPhone and in the Moodle App.** The player asked the browser for fullscreen directly, and
+  Safari on iPhone offers it to video elements only, so the button disappeared on the first tap; the app's web view
+  and an embed without the fullscreen permission refuse it, so the button did nothing. The player now uses
+  Interactive Video's fullscreen, which pins it over the screen where the real one is refused, with the same button,
+  the F key and Esc, the kid theme included.
+
 ### Security (version `2026112701`)
 
 - **Pasting interactions from another activity asks whether you can still enter its course and see it.** The source
