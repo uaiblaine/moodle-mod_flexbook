@@ -1027,6 +1027,17 @@ class util extends \interactivevideo_util {
     const ITEM_FILEAREAS = ['content', 'itext1', 'itext2', 'itext3', 'asset'];
 
     /**
+     * The interaction type whose content area holds a video: mod_interactivevideo's video page.
+     *
+     * mod_interactivevideo admits a file into that area only through its save guard
+     * (\mod_interactivevideo\local\video\save_guard), so a door that writes the area from bytes the
+     * caller brings has to go through it too ({@see self::import_pack_from_draft()}).
+     *
+     * @var string
+     */
+    const VIDEO_PAGE_TYPE = 'interactivevideo';
+
+    /**
      * All log file areas, each stored under the id of the flexbook_log row that owns it.
      *
      * Named once because the set is duplicated across every path that removes a learner's data, and
@@ -1270,6 +1281,10 @@ class util extends \interactivevideo_util {
     /**
      * Import items from an uploaded .fbz pack stored in the user draft area.
      *
+     * A video page's video comes only through mod_interactivevideo's save guard, decided for every video
+     * page of the pack before anything is written ({@see self::stage_pack_videos()}); one refusal refuses
+     * the whole pack.
+     *
      * @param int $contextid Destination module context id.
      * @param int $instanceid Destination flexbook instance id (annotationid).
      * @param int $module Destination course module id.
@@ -1278,6 +1293,8 @@ class util extends \interactivevideo_util {
      * @param int $afterid Insert after this existing item id, or 0 to append at the end.
      * @return array{items: array, sequence: string, rejected: int} The rejected count is the number of
      *         pack rows dropped because a value could not be stored (see pack_item_record()).
+     * @throws \moodle_exception The save guard's refusal of a video page's video (videonotuploaded,
+     *     videonotacknowledged, videoblocked); nothing of the pack is written then.
      */
     public static function import_pack_from_draft($contextid, $instanceid, $module, $courseid, $draftitemid, $afterid = 0) {
         global $DB, $USER, $CFG, $PAGE;
@@ -1311,6 +1328,15 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('invalidpack', 'mod_flexbook');
         }
 
+        // Read at run time: a column a later version adds is accepted from a pack without a code change.
+        $columns = $DB->get_columns('flexbook_items');
+        try {
+            [$videodrafts, $heldvideos] = self::stage_pack_videos($pack->items, $columns, (int) $contextid, (int) $module);
+        } catch (\Throwable $e) {
+            $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
+            throw $e;
+        }
+
         /* One transaction for the rows: an insert the database refuses must not leave earlier rows behind
            that no sequence lists. The sequence write takes a lock, which core forbids inside a
            transaction, so it follows the commit and undoes the rows itself when it fails. The unpacked
@@ -1324,9 +1350,7 @@ class util extends \interactivevideo_util {
         try {
             $idmap = [];
             $skipped = [];
-            // Read at run time: a column a later version adds is accepted from a pack without a code change.
-            $columns = $DB->get_columns('flexbook_items');
-            foreach ($pack->items as $item) {
+            foreach ($pack->items as $index => $item) {
                 $item = (object) $item;
                 // A pack can carry interactions of a content type this site may not use.
                 if (!self::type_is_usable($item->type ?? '')) {
@@ -1335,6 +1359,7 @@ class util extends \interactivevideo_util {
                 }
                 $packfiles = isset($item->files) && is_array($item->files) ? $item->files : [];
                 $oldid = (int) ($item->id ?? 0);
+                $isvideopage = self::is_pack_video_page($item, $columns);
                 $record = self::pack_item_record($item, $columns);
                 if ($record === null) {
                     $skipped[] = $oldid;
@@ -1365,23 +1390,16 @@ class util extends \interactivevideo_util {
                        interaction's own areas are written: a log area here would attach the file to
                        whichever learner's answer has this item's id, and the open areas are served
                        without a session. */
-                    $area = $packfile->area ?? 'content';
+                    $source = self::pack_file($packfile, (int) $contextid, (int) $module);
+                    if ($source === null) {
+                        continue;
+                    }
+                    [$area, $filename, $uploaded] = $source;
                     if ($item->type !== 'contentbank' && !in_array($area, self::ITEM_FILEAREAS, true)) {
                         continue;
                     }
-                    $filename = clean_param((string) ($packfile->filename ?? ''), PARAM_FILE);
-                    if ($filename === '') {
-                        continue;
-                    }
-                    $uploaded = $fs->get_file(
-                        $contextid,
-                        'mod_flexbook',
-                        'unpacked',
-                        $module,
-                        '/',
-                        $packfile->formattedfilename
-                    );
-                    if (!$uploaded) {
+                    if ($isvideopage && $area === 'content') {
+                        // The video arrives through the save guard below, never copied from the archive.
                         continue;
                     }
                     if ($item->type === 'contentbank') {
@@ -1406,6 +1424,24 @@ class util extends \interactivevideo_util {
                             'filename' => $filename,
                         ], $uploaded);
                     }
+                }
+
+                if (isset($videodrafts[$index])) {
+                    // Decided before the transaction; decided again here, moved, and what landed verified.
+                    \mod_interactivevideo\local\video\save_guard::save_draft(
+                        (int) $USER->id,
+                        \mod_interactivevideo\local\video\save_guard::course_of_context((int) $contextid),
+                        $videodrafts[$index],
+                        $heldvideos,
+                        \context::instance_by_id($contextid, MUST_EXIST),
+                        'mod_flexbook',
+                        'content',
+                        (int) $item->id,
+                        ['maxfiles' => -1, 'maxbytes' => 0],
+                        null,
+                        0,
+                        true
+                    );
                 }
 
                 $item->formattedtitle = format_string($item->title ?? '');
@@ -1448,11 +1484,201 @@ class util extends \interactivevideo_util {
             throw $e;
         } finally {
             $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
+            self::discard_drafts($videodrafts);
         }
 
         self::invalidate_items_cache($module);
 
         return ['items' => array_values($copied), 'sequence' => $sequence, 'rejected' => $rejected];
+    }
+
+    /**
+     * Decide the videos a pack's video pages bring, before anything of the pack is written.
+     *
+     * A video page's video is the file in its content area, and mod_interactivevideo admits one there only
+     * through its save guard, as its own forms and util::quick_edit() do. Each video page the import will
+     * create ({@see self::is_pack_video_page()}, which the import's loop asks too) has its content files
+     * copied from the unpacked archive into a draft area of the importer's, and the guard decides that draft
+     * as it decides any other: a file passes when the importer's ready upload in
+     * the destination's course vouches for its bytes, or when it is held. Held here is the paste exemption
+     * ({@see self::pasteable_video_hashes()}): bytes the importer could already bring by pasting the page they
+     * belong to. A draft is made only for a page that carries a file, so the guard always has one to decide.
+     *
+     * @param array $rows The pack's rows, as decoded.
+     * @param array $columns The column objects of flexbook_items, keyed by name.
+     * @param int $contextid The destination module context id.
+     * @param int $module The destination course module id, the itemid of the unpacked area.
+     * @return array The draft item id holding each video page's content files, by the page's index in the
+     *     pack, and the content hashes the paste exemption accepts (hash => true).
+     * @throws \moodle_exception The save guard's refusal of one of them; no draft is left behind then.
+     */
+    protected static function stage_pack_videos(array $rows, array $columns, int $contextid, int $module): array {
+        global $USER;
+        $fs = get_file_storage();
+        $usercontextid = \context_user::instance($USER->id)->id;
+        $drafts = [];
+        try {
+            $hashes = [];
+            foreach ($rows as $index => $row) {
+                $row = (object) $row;
+                if (!self::is_pack_video_page($row, $columns)) {
+                    continue;
+                }
+                $packfiles = isset($row->files) && is_array($row->files) ? $row->files : [];
+                foreach ($packfiles as $packfile) {
+                    $source = self::pack_file($packfile, $contextid, $module);
+                    if ($source === null || $source[0] !== 'content') {
+                        continue;
+                    }
+                    [, $filename, $uploaded] = $source;
+                    if (!isset($drafts[$index])) {
+                        $drafts[$index] = file_get_unused_draft_itemid();
+                    }
+                    $fs->create_file_from_storedfile([
+                        'contextid' => $usercontextid,
+                        'component' => 'user',
+                        'filearea' => 'draft',
+                        'itemid' => $drafts[$index],
+                        'filepath' => '/',
+                        'filename' => $filename,
+                    ], $uploaded);
+                    $hashes[$uploaded->get_contenthash()] = true;
+                }
+            }
+            $held = self::pasteable_video_hashes(array_keys($hashes));
+            $guard = \mod_interactivevideo\local\video\save_guard::class;
+            $courseid = $guard::course_of_context($contextid);
+            foreach ($drafts as $draftitemid) {
+                $guard::require_accepted((int) $USER->id, $courseid, $draftitemid, $held, 0, true);
+            }
+        } catch (\Throwable $e) {
+            self::discard_drafts($drafts);
+            throw $e;
+        }
+        return [$drafts, $held];
+    }
+
+    /**
+     * Whether a pack row becomes a video page: a usable type, a storable row, and the video page type.
+     *
+     * The one predicate {@see self::stage_pack_videos()} and the import's loop both ask, so a row whose video is
+     * kept out of the archive copy is a row whose video was decided.
+     *
+     * @param \stdClass $row The pack row, as decoded.
+     * @param array $columns The column objects of flexbook_items, keyed by name.
+     * @return bool
+     */
+    protected static function is_pack_video_page(\stdClass $row, array $columns): bool {
+        return ($row->type ?? null) === self::VIDEO_PAGE_TYPE
+            && self::type_is_usable(self::VIDEO_PAGE_TYPE)
+            && self::pack_item_record($row, $columns) !== null;
+    }
+
+    /**
+     * Where one file a pack row lists comes from, and where it goes.
+     *
+     * The pack is an uploaded file, so every name in it is the uploader's: the area is returned for the caller
+     * to check against what it writes, and the filename is cleaned.
+     *
+     * @param mixed $packfile One entry of a pack row's files.
+     * @param int $contextid The destination module context id, where the archive was unpacked.
+     * @param int $module The destination course module id, the itemid of the unpacked area.
+     * @return array|null The area it names, its cleaned filename and the unpacked file; null when the entry
+     *     names no file or the archive does not carry it.
+     */
+    protected static function pack_file($packfile, int $contextid, int $module): ?array {
+        $packfile = (object) $packfile;
+        $area = $packfile->area ?? 'content';
+        $filename = clean_param((string) ($packfile->filename ?? ''), PARAM_FILE);
+        if ($filename === '') {
+            return null;
+        }
+        $uploaded = get_file_storage()->get_file(
+            $contextid,
+            'mod_flexbook',
+            'unpacked',
+            $module,
+            '/',
+            (string) ($packfile->formattedfilename ?? '')
+        );
+        return $uploaded ? [$area, $filename, $uploaded] : null;
+    }
+
+    /**
+     * Which of these content hashes the importer could already bring by pasting a video page.
+     *
+     * A hash is accepted when a video page's content area holds it, in the page's own activity (the file's
+     * context is the page's course module, and that course module is the flexbook instance the page names), and
+     * the importer passes {@see self::require_import_source_access()} for that activity: paste's own rule, so a
+     * pack brings no video a paste could not. The instance authorised and the context the file sits in are the
+     * same activity: a row whose cmid and annotationid disagree matches nothing. A file stored under a
+     * page's item id in another context, the same bytes in a page of another type, and an activity the importer
+     * may no longer enter or edit are not the exemption.
+     *
+     * @param array $hashes Content hashes.
+     * @return array The accepted ones, hash => true.
+     */
+    protected static function pasteable_video_hashes(array $hashes): array {
+        global $DB;
+        if (!$hashes) {
+            return [];
+        }
+        [$insql, $params] = $DB->get_in_or_equal($hashes, SQL_PARAMS_NAMED, 'hash');
+        $params += [
+            'contextlevel' => CONTEXT_MODULE,
+            'component' => 'mod_flexbook',
+            'filearea' => 'content',
+            'dot' => '.',
+            'type' => self::VIDEO_PAGE_TYPE,
+            'modname' => 'flexbook',
+        ];
+        $sql = "SELECT f.id, f.contenthash, i.annotationid
+                  FROM {files} f
+                  JOIN {context} ctx ON ctx.id = f.contextid AND ctx.contextlevel = :contextlevel
+                  JOIN {flexbook_items} i ON i.id = f.itemid AND i.cmid = ctx.instanceid
+                  JOIN {course_modules} cm ON cm.id = ctx.instanceid AND cm.instance = i.annotationid
+                  JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                 WHERE f.component = :component
+                   AND f.filearea = :filearea
+                   AND f.filename <> :dot
+                   AND i.type = :type
+                   AND f.contenthash $insql";
+        $accepted = [];
+        $sources = [];
+        $rows = $DB->get_recordset_sql($sql, $params);
+        foreach ($rows as $row) {
+            if (isset($accepted[$row->contenthash])) {
+                continue;
+            }
+            $instance = (int) $row->annotationid;
+            if (!array_key_exists($instance, $sources)) {
+                try {
+                    self::require_import_source_access($instance);
+                    $sources[$instance] = true;
+                } catch (\moodle_exception $e) {
+                    $sources[$instance] = false;
+                }
+            }
+            if ($sources[$instance]) {
+                $accepted[$row->contenthash] = true;
+            }
+        }
+        $rows->close();
+        return $accepted;
+    }
+
+    /**
+     * Delete draft areas of the current user's.
+     *
+     * @param array $draftitemids The draft item ids.
+     * @return void
+     */
+    protected static function discard_drafts(array $draftitemids): void {
+        global $USER;
+        $usercontextid = \context_user::instance($USER->id)->id;
+        foreach ($draftitemids as $draftitemid) {
+            get_file_storage()->delete_area_files($usercontextid, 'user', 'draft', (int) $draftitemid);
+        }
     }
 
     /**
