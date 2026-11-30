@@ -487,6 +487,20 @@
     background: #000;
 }
 
+/* Fullscreen simulated over the viewport where the browser refuses the real one (iPhone, the app's web view),
+   by mod_interactivevideo/fullscreen, which adds iv-pseudo-fullscreen. The browser's own sheet pins a real
+   fullscreen element; this repeats it, with the size from the rule above. Below Bootstrap's modals, so they
+   stay visible over it. The page's scroll lock comes from mod_interactivevideo's stylesheet, keyed on the
+   path-mod-interactivevideo body class view.php adds. */
+#page-mod-flexbook-view #wrapper.iv-pseudo-fullscreen.fullscreen {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1045;
+    margin: 0;
+    overscroll-behavior: none;
+}
+
 #wrapper:fullscreen #video-wrapper.fb:where(.path-mod-flexbook *),
 #wrapper.fullscreen #video-wrapper.fb:where(.path-mod-flexbook *) {
     height: calc(100% - 55px);
@@ -1340,6 +1354,14 @@
 /* Chapter panel is fixed outside the player box; clip must not swallow its clicks. */
 .path-mod-flexbook.kidtheme #interactivevideo-container.chapter-open,
 .path-mod-flexbook.kidtheme.hassidebar #interactivevideo-container {
+    overflow: visible;
+    clip-path: none;
+}
+
+/* A clip-path also clips fixed descendants and stacks them inside it, so the wrapper pinned by the simulated
+   fullscreen (iv-pseudo-fullscreen-lock is on the body only then) would stay cut to the page's player box,
+   under the footer. Real fullscreen puts the wrapper in the top layer, outside the clip. */
+.path-mod-flexbook.kidtheme.iv-pseudo-fullscreen-lock #interactivevideo-container {
     overflow: visible;
     clip-path: none;
 }

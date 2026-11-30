@@ -31,6 +31,7 @@ import Notification from 'core/notification';
 import 'mod_interactivevideo/libraries/jquery-ui';
 import state from './state';
 import {effects} from 'mod_interactivevideo/sound';
+import * as Fullscreen from 'mod_interactivevideo/fullscreen';
 import {safeParse} from './utils';
 import {isGlobalInteraction, buildNavigationSequence} from './interaction-utils';
 import {init as initInstructions} from './instructions';
@@ -388,34 +389,31 @@ const init = async config => {
 
     initCover();
 
-    const toggleFullscreen = () => {
-        const elem = document.getElementById('wrapper');
-        if (document.fullscreenElement) {
-            if (document.exitFullscreen) {
-                document.exitFullscreen();
-            }
-            return;
-        }
-        /* Safari on iPhone implements the Fullscreen API on video elements only, so
-           requestFullscreen() is undefined on a div and calling it throws a TypeError.
-           Unguarded, that exception escapes into the #play handler and takes the whole
-           start sequence down with it. */
-        const request = elem.requestFullscreen
-            || elem.webkitRequestFullscreen
-            || elem.msRequestFullscreen;
-        if (!request) {
-            $('#fullscreen').addClass('d-none');
-            return;
-        }
-        const result = request.call(elem);
-        if (result && typeof result.catch === 'function') {
-            result.catch(err => {
-                window.console.error(
-                    `Error attempting to enable full-screen mode: ${err.message} (${err.name})`
-                );
-            });
-        }
+    /**
+     * Show the fullscreen state on the wrapper and its button, and fit the player to the new space.
+     *
+     * Called by the fullscreen controller each time the state really changes, whatever changed it: the
+     * button, the F key, the browser's own exit or Esc in the simulated mode.
+     *
+     * @param {Boolean} on Whether the wrapper is now fullscreen
+     */
+    const applyFullscreenState = (on) => {
+        $('#fullscreen i').toggleClass('bi-fullscreen', !on).toggleClass('bi-fullscreen-exit', on);
+        $wrapper.toggleClass('fullscreen', on);
+        resizeVideoWrapper();
     };
+
+    /* The controller from mod_interactivevideo: real fullscreen where the browser grants it, and the wrapper pinned
+       over the viewport where it does not (Safari on iPhone offers fullscreen to video elements only, the
+       Moodle App's web view and an iframe without the permission refuse it). It reads the wrapper as soon
+       as it is created, so a page without one gets a controller that is never active. */
+    const wrapperElement = $wrapper.get(0);
+    const fullscreen = wrapperElement
+        ? Fullscreen.create(wrapperElement, applyFullscreenState)
+        : {toggle: () => Promise.resolve(), isActive: () => false};
+
+    // No orientation lock: an item is not always a landscape video.
+    const toggleFullscreen = () => fullscreen.toggle(false);
 
     /**
      * The width the stage can actually give the player, capped by the iframe viewport.
@@ -470,7 +468,7 @@ const init = async config => {
         }
         let availableWidth = stageContentWidth($wrapper.width());
 
-        if (!document.fullscreenElement) {
+        if (!fullscreen.isActive()) {
             const $navbar = $('.fixed-top, #nav-drawer'); // Moodle navbar.
             const navbarHeight = $navbar.length ? $navbar.outerHeight() : 0;
             availableHeight -= navbarHeight;
@@ -488,7 +486,7 @@ const init = async config => {
             newWidth = newHeight * ratio;
         }
 
-        const isFullscreen = !!document.fullscreenElement;
+        const isFullscreen = fullscreen.isActive();
         $videowrapper.css({
             width: newWidth + 'px',
             height: newHeight + 'px',
@@ -1328,19 +1326,6 @@ const init = async config => {
         } else if (annotations.length > 0) {
             await navigateToAnnotation(annotations[0].id);
         }
-    });
-
-    // Listen for fullscreen change to update icons and classes.
-    document.addEventListener('fullscreenchange', () => {
-        const icon = $('#fullscreen i');
-        if (document.fullscreenElement) {
-            icon.removeClass('bi-fullscreen').addClass('bi-fullscreen-exit');
-            $wrapper.addClass('fullscreen');
-        } else {
-            icon.removeClass('bi-fullscreen-exit').addClass('bi-fullscreen');
-            $wrapper.removeClass('fullscreen');
-        }
-        resizeVideoWrapper();
     });
 
     $(document).on('click', '#fullscreen', function(e) {

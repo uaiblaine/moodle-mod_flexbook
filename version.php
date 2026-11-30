@@ -26,7 +26,7 @@ defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'mod_flexbook';
 $plugin->release      = '1.6.1+';
-$plugin->version      = 2026112701;
+$plugin->version      = 2026112900;
 $plugin->requires = 2026100501;   // Requires Moodle 5.3.1 or later, as mod_interactivevideo does.
 $plugin->supported = [503, 503];  // Supported on Moodle 5.3 only.
 $plugin->maturity = MATURITY_STABLE;
