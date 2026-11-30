@@ -214,6 +214,12 @@ load at all** — see the dependency gotcha below.
   column added by a later upgrade is unwritable until someone decides
   otherwise. Adding an inline-editable field means adding it there too; the
   failure is an exception naming the field, not a silently ignored edit.
+  A `content` edit that names a draft moves it through
+  `\mod_interactivevideo\local\video\save_guard::save_draft()`, with `$requirefile`
+  when the content points at that draft, and deletes nothing first: the
+  interactivevideo type keeps its video in that area, and the guard is the only
+  check on what becomes it. `local_ivform` sends `content` with no draft, which
+  writes the text and leaves the files alone.
 
 - **`mod_flexbook/enablecontenttypes` has exactly one reader:**
   `installed_contenttypes::get_enabled()`, which falls back to every installed

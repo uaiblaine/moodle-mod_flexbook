@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026113000`)
+
+- **A quick edit of an interaction's content can no longer empty a video page or bring in a video the upload never
+  checked.** The quick edit service deleted the interaction's files before saving the draft it was given, so a call
+  naming an empty draft, or none, left an Interactive Video page without its video, and a file put in a draft by the
+  file picker became the page's video without the video rules or their acknowledgement. The draft now goes through
+  the same check Interactive Video applies to its own forms: every file must be the page's own or one its video
+  upload accepted, a content that points at an empty draft is refused, and a refusal leaves the files and the text
+  as they were. A quick edit without a draft (local_ivform's editor saves this way) changes the text and keeps the
+  files, where it used to delete them. Requires Interactive Video `2026113002`.
+
 ### Fixed (version `2026112900`)
 
 - **Fullscreen works on an iPhone and in the Moodle App.** The player asked the browser for fullscreen directly, and
