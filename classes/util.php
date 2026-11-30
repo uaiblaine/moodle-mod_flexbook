@@ -95,12 +95,11 @@ class util extends \interactivevideo_util {
      * column editable from this endpoint the day it is created, and nothing about adding a column
      * would prompt anyone to revisit this.
      *
-     * title and xp are what the editor edits inline (templates/editor/annotationlistitem.mustache);
-     * they are the only values any caller in the tree sends. content is here because quick_edit()
-     * has a branch that saves its draft area files, so the column is designed for even though no
-     * current caller reaches it. timestamp is deliberately absent: in this plugin it is not a
-     * position but the flag that pins an interaction outside the navigation sequence, and nothing
-     * edits it inline.
+     * title and xp are what the editor edits inline (templates/editor/annotationlistitem.mustache).
+     * content is what local_ivform's editor saves (its fbmain.js, with no draft); a call that names a
+     * draft moves it into the item's content area through mod_interactivevideo's save guard.
+     * timestamp is deliberately absent: in this plugin it is not a position but the flag that pins an
+     * interaction outside the navigation sequence, and nothing edits it inline.
      *
      * Adding an inline-editable field means adding it here too. That is deliberate: the failure is
      * an exception naming the field, not a silently ignored edit.
@@ -1970,9 +1969,11 @@ class util extends \interactivevideo_util {
      * @param int $olddraftitemid The old draft item ID.
      * @return \stdClass The updated item record.
      * @throws \invalid_parameter_exception When $field is not a column this endpoint may write.
+     * @throws \moodle_exception A save guard refusal of the draft (videonotuploaded, videonotacknowledged,
+     *     videoblocked, videodraftempty); nothing is written then.
      */
     public static function quick_edit($id, $field, $value, $contextid, $draftitemid = 0, $olddraftitemid = 0) {
-        global $DB, $CFG;
+        global $DB, $CFG, $USER;
 
         /* $field names a column, and set_field() interpolates a column name into the statement
            rather than binding it, so it has to be checked before it gets there. The check is here
@@ -1990,24 +1991,30 @@ class util extends \interactivevideo_util {
 
         // Locked in the editor UI as well; this is what actually refuses the write.
         self::require_usable_type($DB->get_field('flexbook_items', 'type', ['id' => $id], MUST_EXIST));
-        if ($field == 'content') {
+        $draftitemid = (int) $draftitemid;
+        if ($field == 'content' && $draftitemid > 0) {
             require_once($CFG->libdir . '/filelib.php');
-            $context = \context::instance_by_id($contextid);
-            // Delete the old files before saving the new files.
-            $fs = get_file_storage();
-            $fs->delete_area_files($context->id, 'mod_flexbook', 'content', $id);
+            $context = \context::instance_by_id($contextid, MUST_EXIST);
 
-            // Use the provided draftitemid or fallback to request param.
-            if (!$draftitemid) {
-                $draftitemid = file_get_submitted_draft_itemid('content');
-            }
-
-            $postvalue = file_save_draft_area_files(
+            /* The interactivevideo type keeps its video in this area, so the draft replaces it only through the
+               save guard mod_interactivevideo applies to every other door of that area (its fbform, its create):
+               every file must be the area's own or a file its upload vouched for. An empty draft is always
+               refused: the item form names one on every open, so mod_interactivevideo's fbform refuses it only
+               when the content points at it, but a quick edit names a draft only to bring files, and moving an
+               empty one would only empty the area. The guard decides before it moves, and nothing is deleted
+               first, so a refusal leaves the files and the row as they were. The draft is the posted id only:
+               no request parameter outside the declared ones decides it. */
+            $courseid = \mod_interactivevideo\local\video\save_guard::course_of_context($context->id);
+            $held = \mod_interactivevideo\local\video\save_guard::held_hashes($context, 'mod_flexbook', 'content', (int) $id);
+            $postvalue = \mod_interactivevideo\local\video\save_guard::save_draft(
+                (int) $USER->id,
+                $courseid,
                 $draftitemid,
-                $contextid,
+                $held,
+                $context,
                 'mod_flexbook',
                 'content',
-                $id,
+                (int) $id,
                 [
                     'maxfiles' => -1,
                     'maxbytes' => 0,
@@ -2015,7 +2022,9 @@ class util extends \interactivevideo_util {
                     'noclean' => true,
                     'context' => $context,
                 ],
-                $value
+                $value,
+                0,
+                true
             );
 
             // Remove orphaned files.
