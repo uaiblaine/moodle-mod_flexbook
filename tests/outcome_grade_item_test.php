@@ -381,7 +381,9 @@ final class outcome_grade_item_test extends \advanced_testcase {
                 function (\SplFileInfo $file) use ($root, $skip) {
                     $relative = substr($file->getPathname(), strlen($root) + 1);
                     if ($file->isDir()) {
-                        return !in_array($relative, $skip, true);
+                        // A hidden directory ships nothing, and it can hold a whole copy of the plugin: an agent's
+                        // git worktree under .claude/ inside the mounted checkout, whose own tests this scan would read.
+                        return !in_array($relative, $skip, true) && !str_starts_with($file->getFilename(), '.');
                     }
                     return $file->getExtension() === 'php';
                 }
