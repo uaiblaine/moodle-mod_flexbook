@@ -40,6 +40,9 @@ jobs:
   # dependency with the PLUGIN_DEPENDENCIES_TOKEN secret (mapped from IV_READ_TOKEN). It is needed by the static-checks job too, not
   # only the runtime ones: the install step builds the admin settings tree, which loads
   # this plugin's settings.php, which autoloads util and fails on the missing include.
+  #
+  # mod_interactivevideo's main supports Moodle 5.3.1+ only (from 2026111900), so the older
+  # legs install its frozen/moodle-405-502 branch, the line the 4.5-5.2 stacks run.
   ci-503:
     name: Moodle 5.03
     uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
@@ -59,7 +62,7 @@ jobs:
       moodle-core-branch: MOODLE_502_STABLE
       one-db-only: true
       plugin-dependencies: |
-        uaiblaine/moodle-mod_interactivevideo,main
+        uaiblaine/moodle-mod_interactivevideo,frozen/moodle-405-502
     secrets:
       PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
 
@@ -71,7 +74,7 @@ jobs:
       moodle-core-branch: MOODLE_501_STABLE
       one-db-only: true
       plugin-dependencies: |
-        uaiblaine/moodle-mod_interactivevideo,main
+        uaiblaine/moodle-mod_interactivevideo,frozen/moodle-405-502
     secrets:
       PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
 
@@ -83,7 +86,7 @@ jobs:
       moodle-core-branch: MOODLE_500_STABLE
       one-db-only: true
       plugin-dependencies: |
-        uaiblaine/moodle-mod_interactivevideo,main
+        uaiblaine/moodle-mod_interactivevideo,frozen/moodle-405-502
     secrets:
       PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
 
@@ -95,6 +98,6 @@ jobs:
       moodle-core-branch: MOODLE_405_STABLE
       one-db-only: true
       plugin-dependencies: |
-        uaiblaine/moodle-mod_interactivevideo,main
+        uaiblaine/moodle-mod_interactivevideo,frozen/moodle-405-502
     secrets:
       PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
