@@ -187,10 +187,8 @@ the code below, a site with Flexbook installed reaches two services of the upstr
 This repository is a fork. The plugins directory entry for `mod_flexbook` and its AMOS component
 belong to the upstream project, so translations of the upstream strings are contributed there.
 The repository keeps `lang/pt_br` (Brazilian Portuguese, complete) and `lang/km` (Khmer, from
-upstream, partial) for development, but the release package ships English only: both are
-`export-ignore`d in `.gitattributes`, as the plugins directory accepts only English strings in a
-package. A site that wants the Portuguese strings can copy `lang/pt_br/flexbook.php` into its
-language pack customisation.
+upstream, partial), and both ship in its downloads and release zips. A package for the plugins
+directory, which accepts only English strings, is built without them.
 
 ## Standalone interaction embed ##
 
