@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026120100`)
+
+- **An editor whose own enrolment has lapsed no longer pastes or imports pages from a course open to guests.** The
+  role a suspended or ended enrolment leaves behind still holds "Edit Flexbook", and in a course whose guest access
+  needs no password core lets that editor in as a temporary guest, so the source rule of a paste, an import and a
+  pack import admitted them. The source course must now be entered as staff (an active enrolment, or
+  `moodle/course:view`), as Interactive Video's import asks from its version `2026120103`.
+
 ### Security (version `2026113001`)
 
 - **Importing a pack can no longer bring in a video the upload never checked.** A pack (`.fbz`) is a zip the editor

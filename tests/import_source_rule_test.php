@@ -77,6 +77,11 @@ final class import_source_rule_test extends \advanced_testcase {
             'a learner whose role may edit, hidden course' => ['editinglearner', 'hiddencourse', self::NO_COURSE],
             'an active editor, hidden activity' => ['editor', 'hiddenactivity', self::ALLOWED],
             'an active editor, hidden course' => ['editor', 'hiddencourse', self::ALLOWED],
+            'an editor whose enrolment is suspended, guest access open' => ['suspendededitor', 'guestopen', self::NO_COURSE],
+            'an editor whose enrolment has ended, guest access open' => ['endededitor', 'guestopen', self::NO_COURSE],
+            'somebody with no enrolment and no role, guest access open' => ['stranger', 'guestopen', self::NO_COURSE],
+            'an active editor, guest access open' => ['editor', 'guestopen', self::ALLOWED],
+            'a category manager who is not enrolled, guest access open' => ['categorymanager', 'guestopen', self::ALLOWED],
         ];
     }
 
@@ -165,6 +170,13 @@ final class import_source_rule_test extends \advanced_testcase {
             case 'hiddencourse':
                 $DB->set_field('course', 'visible', 0, ['id' => $course->id]);
                 break;
+            case 'guestopen':
+                // A guest method with no password: core admits anybody without an active enrolment as a temporary
+                // guest, an editor whose own enrolment lapsed included.
+                $guest = $DB->get_record('enrol', ['courseid' => $course->id, 'enrol' => 'guest'], '*', MUST_EXIST);
+                $DB->set_field('enrol', 'password', '', ['id' => $guest->id]);
+                enrol_get_plugin('guest')->update_status($guest, ENROL_INSTANCE_ENABLED);
+                break;
             default:
                 throw new \coding_exception("Unknown state: {$state}");
         }
@@ -207,6 +219,12 @@ final class import_source_rule_test extends \advanced_testcase {
         $this->apply_state($state, $course, [$flexbook->cmid, $video->cmid]);
         $this->setUser($this->caller($kind, $course));
         $pagecourse = (int) $PAGE->course->id;
+        if ($state === 'guestopen' && in_array($kind, ['suspendededitor', 'endededitor'], true)) {
+            // The convenient facts answer yes for this editor: the role, and core's way in as a temporary guest.
+            $coursecontext = \context_course::instance($course->id);
+            $this->assertTrue(has_capability('mod/flexbook:edit', $coursecontext), 'Precondition: the role survives.');
+            $this->assertTrue(can_access_course($course, null, '', true), 'Precondition: core lets them in as a guest.');
+        }
 
         $own = $this->answer(fn() => util::require_import_source_access($flexbook->id));
         $twin = $this->answer(fn() => \interactivevideo_util::require_import_source_access($video->id));
