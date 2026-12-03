@@ -192,6 +192,9 @@ All notable changes to this project will be documented in this file.
   of 1000 rows (500 by default, the value it always used; from 1 to 10000) before it stops and leaves the
   rest to the next night; it still also stops after 15 minutes. `cli/reconcile_completion.php` gains
   `--max-windows=N` to cap a run by hand; without it the command line reads every window, as before.
+- Release zips and GitHub downloads now carry `lang/pt_br`, with every other language in the
+  repository: many sites install straight from GitHub. The package for the Moodle plugins
+  directory stays English-only and is built apart.
 
 ### Fixed (version `2026112007`)
 
