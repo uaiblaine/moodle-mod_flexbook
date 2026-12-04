@@ -247,6 +247,9 @@ class util extends \interactivevideo_util {
     public static function require_import_source_access($sourceinstance): array {
         global $USER;
         [$sourcecm, $sourcecontext] = self::resolve_instance_context($sourceinstance);
+        // The capability, then the course as staff, then the activity: the order of Interactive Video's twin
+        // (coursestaff::require_staff() there), so both answer every caller alike.
+        require_capability('mod/flexbook:edit', $sourcecontext);
         $sourcecourse = get_course($sourcecm->course);
         // Entered as staff, not can_access_course(): a password-less guest method would let back in an editor
         // whose own enrolment in the source has lapsed, and their role still answers mod/flexbook:edit.
@@ -257,7 +260,6 @@ class util extends \interactivevideo_util {
         if (!$cminfo->uservisible) {
             throw new \moodle_exception('activityiscurrentlyhidden');
         }
-        require_capability('mod/flexbook:edit', $sourcecontext);
         return [$sourcecm, $sourcecontext];
     }
 

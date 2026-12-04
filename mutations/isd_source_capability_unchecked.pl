@@ -2,7 +2,7 @@
 # Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
     $from = q~        require_capability('mod/flexbook:edit', $sourcecontext);
-        return [$sourcecm, $sourcecontext];~;
-    $to = q~        return [$sourcecm, $sourcecontext];~;
+        $sourcecourse = get_course($sourcecm->course);~;
+    $to = q~        $sourcecourse = get_course($sourcecm->course);~;
 }
 s/\Q$from\E/$to/;

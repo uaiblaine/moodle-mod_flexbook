@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
   own component, so a link signed for an interactive video opens nothing here) and valid until the end of the next
   whole hour. A bad, expired or partial signature is answered as a missing file; a request without one needs the
   login and the view capability. Requires `mod_interactivevideo` 2026120403.
+- **The import source rule asks the edit capability before the course,** in the order of Interactive Video's rule
+  since its 2026120400, so both answer a caller with no role in the source course alike ("no permission").
 
 ### Security (version `2026120100`)
 
