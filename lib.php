@@ -454,7 +454,7 @@ function flexbook_can_access_log_file($logid, $context, $cmid = 0) {
         return true;
     }
     if (
-        has_capability('mod/flexbook:viewreport', $context)
+        \mod_flexbook\local\coursestaff::is_staff($context, 'mod/flexbook:viewreport')
         && \mod_flexbook\util::learner_in_visible_group($context, (int) $log->userid)
     ) {
         return true;
@@ -525,9 +525,9 @@ function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $a
         }
         $kind = 'instance';
         require_login($course, true);
-        if (!has_any_capability(['mod/flexbook:manage', 'mod/flexbook:addinstance'], $context)) {
-            throw new \required_capability_exception($context, 'mod/flexbook:manage', 'nopermissions', '');
-        }
+        // As staff: require_login() admits a teacher whose own enrolment lapsed as a temporary guest wherever guest
+        // access needs no password.
+        \mod_flexbook\local\coursestaff::require_staff($context, ['mod/flexbook:manage', 'mod/flexbook:addinstance']);
     } else {
         /* Only a module context reaches the log check below, whose group helper is typed
            \context_module and which confines the log by the course module's id. */
@@ -620,7 +620,7 @@ function flexbook_extend_settings_navigation($settingsnav, $interactivevideonode
     $page = $settingsnav->get_page();
 
     // Interaction tab.
-    if (has_capability('mod/flexbook:edit', $page->context)) {
+    if (\mod_flexbook\local\coursestaff::is_staff($page->context, 'mod/flexbook:edit')) {
         $interactivevideonode->add(
             get_string('interactions', 'mod_flexbook'),
             new \moodle_url('/mod/flexbook/interactions.php', ['id' => $page->cm->id]),
@@ -632,7 +632,7 @@ function flexbook_extend_settings_navigation($settingsnav, $interactivevideonode
     }
 
     // Report tab.
-    if (has_capability('mod/flexbook:viewreport', $page->context)) {
+    if (\mod_flexbook\local\coursestaff::is_staff($page->context, 'mod/flexbook:viewreport')) {
         $interactivevideonode->add(
             get_string('report', 'mod_flexbook'),
             new \moodle_url('/mod/flexbook/report.php', ['id' => $page->cm->id, 'group' => 0]),
@@ -652,7 +652,7 @@ function flexbook_extend_settings_navigation($settingsnav, $interactivevideonode
  * @param \context $context The context of the course.
  */
 function flexbook_extend_navigation_course(\navigation_node $navigation, \stdClass $course, \context $context) {
-    if (!has_capability('mod/flexbook:manage', $context)) {
+    if (!\mod_flexbook\local\coursestaff::is_staff($context, 'mod/flexbook:manage')) {
         return;
     }
     $url = new moodle_url('/mod/flexbook/manage.php', ['courseid' => $course->id]);
@@ -1062,7 +1062,7 @@ function flexbook_output_fragment_getcontent($arg) {
        in their own JS to ask for the draft file area instead of the permanent one while their edit
        form is open. It survives the rebuild, but only for someone who may actually edit here — a
        learner asserting it would otherwise decide a server-side file path for themselves. */
-    $arg['editmode'] = $wantseditmode && has_capability('mod/flexbook:edit', $modulecontext);
+    $arg['editmode'] = $wantseditmode && \mod_flexbook\local\coursestaff::is_staff($modulecontext, 'mod/flexbook:edit');
 
     // The handler comes from the row's own type, through the registry of enabled content types.
     $classmap = [];
@@ -1819,7 +1819,7 @@ function flexbook_output_fragment_format_text($args) {
         }
         require_capability('mod/flexbook:view', $context);
     } else if ($context->contextlevel == CONTEXT_COURSE) {
-        require_capability('mod/flexbook:manage', $context);
+        \mod_flexbook\local\coursestaff::require_staff($context, 'mod/flexbook:manage');
     } else {
         throw new moodle_exception('invalidcontext', 'error');
     }

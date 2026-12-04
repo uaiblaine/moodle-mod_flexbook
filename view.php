@@ -225,8 +225,13 @@ if ($cm->completion == COMPLETION_TRACKING_NONE) {
     $getcompletion = false;
 }
 
+/* Editor or learner, for every flag of the page below: as staff, since require_login() above admits a teacher whose own
+   enrolment lapsed as a temporary guest wherever guest access needs no password, and their role still holds :edit. */
+$isstaffeditor = \mod_flexbook\local\coursestaff::is_staff($modulecontext, 'mod/flexbook:edit');
+$isstaffreporter = \mod_flexbook\local\coursestaff::is_staff($modulecontext, 'mod/flexbook:viewreport');
+
 // Add body class to display editor view vs student view.
-if (has_capability('mod/flexbook:edit', $modulecontext)) {
+if ($isstaffeditor) {
     $PAGE->add_body_class('editorview');
 }
 
@@ -426,12 +431,12 @@ if ($rendernav) {
         "returnurl" => $returnurl,
         "completion" => $completion,
         "manualcompletion" => $cm->completion == 1,
-        "canedit" => has_capability('mod/flexbook:edit', $modulecontext),
-        "settingurl" => has_capability('mod/flexbook:edit', $modulecontext)
+        "canedit" => $isstaffeditor,
+        "settingurl" => $isstaffeditor
             ? new moodle_url('/course/modedit.php', ['update' => $cm->id]) : '',
-        "reporturl" => has_capability('mod/flexbook:viewreport', $modulecontext)
+        "reporturl" => $isstaffreporter
             ? new moodle_url('/mod/flexbook/report.php', ['id' => $cm->id]) : '',
-        "interactionsurl" => has_capability('mod/flexbook:edit', $modulecontext)
+        "interactionsurl" => $isstaffeditor
             ? new moodle_url('/mod/flexbook/interactions.php', ['id' => $cm->id]) : '',
         "useravatar" => $primarymenu['user'],
         "completed" => isset($completed) && $completed,
@@ -540,7 +545,7 @@ $PAGE->requires->js_call_amd('mod_flexbook/view', 'init', [[
     'extendedcompletion' => $moduleinstance->extendedcompletion, // Extended completion settings.
     'isPreviewMode' => $preview, // Preview mode.
     'isCompleted' => $datafortemplate['completed'] ?? false, // Completed status.
-    'iseditor' => has_capability('mod/flexbook:edit', $modulecontext) ? true : false, // Is editor.
+    'iseditor' => $isstaffeditor, // Is editor.
     'isGuest' => isguestuser(),
     'firstname' => $USER->firstname,
     'new' => $new,

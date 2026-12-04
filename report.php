@@ -100,10 +100,10 @@ $PAGE->requires->js_call_amd('mod_flexbook/report', "init", [[
     'courseid' => $course->id,
     'name' => format_string($moduleinstance->name),
     'access' => [
-        'canedit' => has_capability('mod/flexbook:editreport', $context),
-        'canview' => has_capability('mod/flexbook:viewreport', $context),
+        'canedit' => \mod_flexbook\local\coursestaff::is_staff($context, 'mod/flexbook:editreport'),
+        'canview' => \mod_flexbook\local\coursestaff::is_staff($context, 'mod/flexbook:viewreport'),
     ],
-    'iseditor' => has_capability('mod/flexbook:edit', $context) ? true : false,
+    'iseditor' => \mod_flexbook\local\coursestaff::is_staff($context, 'mod/flexbook:edit'),
     // The table pages on the server: get_report_data would refuse its rows.
     'servermode' => $servermode,
     'pageservice' => $reportmodule->page_service(),

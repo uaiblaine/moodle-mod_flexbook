@@ -496,7 +496,7 @@ final class security_audit_test extends \advanced_testcase {
         );
         $page = file_get_contents($CFG->dirroot . '/mod/flexbook/interactions.php');
         $this->assertStringContainsString(
-            '"cansetdefaults" => has_capability(\'mod/flexbook:manage\', $coursecontext),',
+            '"cansetdefaults" => coursestaff::is_staff($coursecontext, \'mod/flexbook:manage\'),',
             $page
         );
     }

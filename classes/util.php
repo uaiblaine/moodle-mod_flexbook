@@ -224,8 +224,8 @@ class util extends \interactivevideo_util {
      * Resolve the source activity of a paste and require that the caller may copy out of it.
      *
      * A paste copies whole rows and their files, answer keys included, so three things are asked of the
-     * source, in this order: the caller enters its course as staff
-     * ({@see \mod_flexbook\local\coursestaff::enters()}), sees the activity, and may edit it. The capability
+     * source, in this order: the caller may edit it as staff, entering its course
+     * ({@see \mod_flexbook\local\coursestaff::require_staff()}), and sees the activity. The capability
      * alone is not the rule. Core keeps a role assignment when the enrolment that gave it is suspended or ends,
      * so it still answers yes for an editor who can no longer open the course, and it never looks at whether
      * the activity is hidden from the caller or behind a restriction. Nor is can_access_course(): in a course
@@ -247,16 +247,11 @@ class util extends \interactivevideo_util {
     public static function require_import_source_access($sourceinstance): array {
         global $USER;
         [$sourcecm, $sourcecontext] = self::resolve_instance_context($sourceinstance);
-        // The capability, then the course as staff, then the activity: the order of Interactive Video's twin
-        // (coursestaff::require_staff() there), so both answer every caller alike.
-        require_capability('mod/flexbook:edit', $sourcecontext);
-        $sourcecourse = get_course($sourcecm->course);
-        // Entered as staff, not can_access_course(): a password-less guest method would let back in an editor
-        // whose own enrolment in the source has lapsed, and their role still answers mod/flexbook:edit.
-        if (!\mod_flexbook\local\coursestaff::enters($sourcecourse)) {
-            throw new \require_login_exception('Course is not available to this user');
-        }
-        $cminfo = get_fast_modinfo($sourcecourse, (int) $USER->id)->get_cm($sourcecm->id);
+        // The capability, then the course as staff, then the activity: the order of Interactive Video's twin, so both
+        // answer every caller alike. The course half is the staff one, not can_access_course(): a password-less guest
+        // method would let back in an editor whose own enrolment in the source has lapsed.
+        \mod_flexbook\local\coursestaff::require_staff($sourcecontext, 'mod/flexbook:edit');
+        $cminfo = get_fast_modinfo($sourcecm->course, (int) $USER->id)->get_cm($sourcecm->id);
         if (!$cminfo->uservisible) {
             throw new \moodle_exception('activityiscurrentlyhidden');
         }
@@ -278,6 +273,8 @@ class util extends \interactivevideo_util {
      * @param string $capability The capability required to act on somebody else's data.
      * @return void
      * @throws \required_capability_exception When the caller lacks the capability.
+     * @throws \require_login_exception When the caller holds it but does not enter the course as staff
+     *         ({@see \mod_flexbook\local\coursestaff::require_staff()}).
      * @throws \moodle_exception groupnotamember when separate groups hide the user from the caller.
      */
     public static function require_user_access($userid, $context, $capability = 'mod/flexbook:viewreport') {
@@ -285,7 +282,7 @@ class util extends \interactivevideo_util {
         if ((int) $userid === (int) $USER->id) {
             return;
         }
-        require_capability($capability, $context);
+        \mod_flexbook\local\coursestaff::require_staff($context, $capability);
         if ($context instanceof \context_module) {
             self::require_learner_in_visible_group($context, (int) $userid);
         }
@@ -430,7 +427,7 @@ class util extends \interactivevideo_util {
      * @throws \moodle_exception nopermission when the activity does not offer it.
      */
     public static function require_own_withdrawal_allowed($cm, int $itemid, int $userid): void {
-        if (has_capability('mod/flexbook:editreport', \context_module::instance($cm->id))) {
+        if (\mod_flexbook\local\coursestaff::is_staff(\context_module::instance($cm->id), 'mod/flexbook:editreport')) {
             return;
         }
         self::require_own_item_deletion_allowed($cm, $itemid, $userid);
@@ -506,7 +503,8 @@ class util extends \interactivevideo_util {
      * Preview is the editor's rehearsal of the book: no view event, no view completion and no
      * progress saved. A learner adding preview=1 to the address would opt out of all three, so the
      * request counts only from someone who may edit the activity, read its reports, or manage the
-     * course's books -- staff capabilities no learner role holds. The same rule as
+     * course's books -- staff capabilities no learner role holds, each counted only for who enters the course
+     * as staff ({@see \mod_flexbook\local\coursestaff::is_staff()}). The same rule as
      * {@see \interactivevideo_util::resolve_preview()}, with this plugin's capabilities.
      *
      * @param bool $requested Whether the request asked for preview mode.
@@ -517,9 +515,9 @@ class util extends \interactivevideo_util {
         if (!$requested) {
             return false;
         }
-        return has_capability('mod/flexbook:edit', $context)
-            || has_capability('mod/flexbook:viewreport', $context)
-            || has_capability('mod/flexbook:manage', $context->get_course_context());
+        $editororreporter = ['mod/flexbook:edit', 'mod/flexbook:viewreport'];
+        return \mod_flexbook\local\coursestaff::is_staff($context, $editororreporter)
+            || \mod_flexbook\local\coursestaff::is_staff($context->get_course_context(), 'mod/flexbook:manage');
     }
 
     /**
@@ -1802,7 +1800,8 @@ class util extends \interactivevideo_util {
      * Whether the current user may add this file to a course's content bank.
      *
      * What create_content_from_file() leaves to its caller: moodle/contentbank:access in the course
-     * and the upload capability of the content type that handles the file. The same check as
+     * and the upload capability of the content type that handles the file, the first asked as staff
+     * ({@see \mod_flexbook\local\coursestaff::is_staff()}): a pack import is an authoring act. The same check as
      * ivplugin_contentbank's own upload path.
      *
      * @param \core_contentbank\contentbank $cb The content bank.
@@ -1815,7 +1814,7 @@ class util extends \interactivevideo_util {
         \context $context,
         \stored_file $file
     ): bool {
-        if (!has_capability('moodle/contentbank:access', $context)) {
+        if (!\mod_flexbook\local\coursestaff::is_staff($context, 'moodle/contentbank:access')) {
             return false;
         }
         $plugin = $cb->get_extension_supporter($cb->get_extension($file->get_filename()), $context);
@@ -3731,7 +3730,7 @@ class util extends \interactivevideo_util {
            by the caller would let anyone holding editreport in any single course override XP for
            every record on the site. */
         [$ownercm, $context] = self::resolve_cm_context($cmid);
-        require_capability('mod/flexbook:editreport', $context);
+        \mod_flexbook\local\coursestaff::require_staff($context, 'mod/flexbook:editreport');
         $contextid = $context->id;
         $courseid = (int) $ownercm->course;
 
