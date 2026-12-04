@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026120400`)
+
+- **The poster image and the public copy of a document are no longer served to anyone without a session.** The
+  poster is read like the rest of the activity (login, then "View Flexbook"). The `public` area, which
+  local_ivofficeviewer fills for the Office 365 and Google Drive viewers, opens without a login only through a link
+  signed by `mod_interactivevideo` (`\mod_interactivevideo\local\public_link`, verified here with this module's
+  own component, so a link signed for an interactive video opens nothing here) and valid until the end of the next
+  whole hour. A bad, expired or partial signature is answered as a missing file; a request without one needs the
+  login and the view capability. Requires `mod_interactivevideo` 2026120403.
+
 ### Security (version `2026120100`)
 
 - **An editor whose own enrolment has lapsed no longer pastes or imports pages from a course open to guests.** The
