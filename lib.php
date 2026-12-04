@@ -416,8 +416,9 @@ function flexbook_is_user_owned_filearea($filearea) {
 /**
  * Whether a file of this area must be sent as an attachment rather than rendered by the browser.
  *
- * A file a learner wrote into, or a copy in the public area served without a session, would otherwise run as a page
- * of the site for whoever opens it. The content area stays inline because local_ivhtmlviewer frames it on purpose;
+ * A file a learner wrote into, or a copy in the public area, served to the online document viewers through a signed
+ * link, would otherwise run as a page of the site for whoever opens it. The content area stays inline because
+ * local_ivhtmlviewer frames it on purpose;
  * itext1-3, asset, endscreentext and posterimage are authored content that pages render.
  *
  * @param string $filearea The file area being served.
@@ -469,12 +470,12 @@ function flexbook_can_access_log_file($logid, $context, $cmid = 0) {
  * The file areas flexbook_pluginfile() serves, and nothing else.
  *
  * Grouped by what the item id means, because that decides who may read them: an interaction's own
- * content, one learner's answer (keyed by log id), the activity's end screen, and the two areas
- * served without a session (the document viewers are external services that fetch these
- * themselves, and the poster image is rendered on the course page). unpacked is absent on purpose:
- * it is the transient extract of an uploaded pack, keyed by course module id, and is never linked.
+ * content, one learner's answer (keyed by log id), the activity's end screen and poster, and the
+ * public copy the online document viewers fetch without a session, which only a signed link opens
+ * that way ({@see \mod_interactivevideo\local\public_link}). unpacked is absent on purpose: it is
+ * the transient extract of an uploaded pack, keyed by course module id, and is never linked.
  *
- * @return array Area name => 'item', 'log', 'instance' or 'open'.
+ * @return array Area name => 'item', 'log', 'instance' or 'public'.
  */
 function flexbook_servable_fileareas(): array {
     return [
@@ -488,8 +489,8 @@ function flexbook_servable_fileareas(): array {
         'text2' => 'log',
         'text3' => 'log',
         'endscreentext' => 'instance',
-        'public' => 'open',
-        'posterimage' => 'open',
+        'public' => 'public',
+        'posterimage' => 'instance',
     ];
 }
 
@@ -538,7 +539,18 @@ function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $a
             send_file_not_found();
         }
 
-        if ($kind !== 'open') {
+        /* Null without a signature. A signature that does not open this very file now is the not-found answer a
+           missing file gets, never a fall back to the login, so a viewer cannot tell a wrong MAC from an expired one.
+           The component is this module's own: a link mod_interactivevideo signed never opens a file here. */
+        $signed = null;
+        if ($kind === 'public') {
+            $signed = \mod_interactivevideo\local\public_link::verify_request($context, 'mod_flexbook', $args);
+            if ($signed === false) {
+                send_file_not_found();
+            }
+        }
+
+        if ($signed !== true) {
             require_login($course, true, $cm);
             /* A second line, not a change of behaviour: require_login() with the course module already
                refuses a viewer without mod/flexbook:view, because cm_info marks the activity not

@@ -69,7 +69,7 @@ final class import_source_rule_test extends \advanced_testcase {
             'an editor whose enrolment is suspended' => ['suspendededitor', 'plain', self::NO_COURSE],
             'an editor whose enrolment has ended' => ['endededitor', 'plain', self::NO_COURSE],
             'a category manager who is not enrolled' => ['categorymanager', 'plain', self::ALLOWED],
-            'somebody with no enrolment and no role' => ['stranger', 'plain', self::NO_COURSE],
+            'somebody with no enrolment and no role' => ['stranger', 'plain', self::NO_CAPABILITY],
             'a learner' => ['learner', 'plain', self::NO_CAPABILITY],
             'a learner whose role may edit' => ['editinglearner', 'plain', self::ALLOWED],
             'a learner whose role may edit, hidden activity' => ['editinglearner', 'hiddenactivity', self::NOT_VISIBLE],
@@ -79,7 +79,7 @@ final class import_source_rule_test extends \advanced_testcase {
             'an active editor, hidden course' => ['editor', 'hiddencourse', self::ALLOWED],
             'an editor whose enrolment is suspended, guest access open' => ['suspendededitor', 'guestopen', self::NO_COURSE],
             'an editor whose enrolment has ended, guest access open' => ['endededitor', 'guestopen', self::NO_COURSE],
-            'somebody with no enrolment and no role, guest access open' => ['stranger', 'guestopen', self::NO_COURSE],
+            'somebody with no enrolment and no role, guest access open' => ['stranger', 'guestopen', self::NO_CAPABILITY],
             'an active editor, guest access open' => ['editor', 'guestopen', self::ALLOWED],
             'a category manager who is not enrolled, guest access open' => ['categorymanager', 'guestopen', self::ALLOWED],
         ];
