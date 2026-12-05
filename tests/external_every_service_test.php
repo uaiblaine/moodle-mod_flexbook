@@ -49,6 +49,8 @@ final class external_every_service_test extends \basic_testcase {
     /** @var array Helpers that reach validate_context() through another helper, and the helper they call. */
     private const DELEGATES = [
         'require_course_capability' => 'require_in_context',
+        'validate_edit_context' => 'require_in_context',
+        'validate_manage_context' => 'require_in_context',
     ];
 
     /** @var array Services that authorise another way, each with the reason. */
@@ -131,7 +133,8 @@ final class external_every_service_test extends \basic_testcase {
 
     /**
      * Whether a method body authorises: one of the helpers is called, or, standalone, a context is
-     * validated and a capability is required in it.
+     * validated and a capability is required in it, directly or through the staff rule
+     * ({@see \mod_flexbook\local\coursestaff::require_staff()}).
      *
      * @param string $code The code of the method, without comments and string contents.
      * @return bool
@@ -142,7 +145,8 @@ final class external_every_service_test extends \basic_testcase {
                 return true;
             }
         }
-        return preg_match('/\bvalidate_context\(/', $code) && preg_match('/\brequire_capability\(/', $code);
+        return preg_match('/\bvalidate_context\(/', $code)
+            && preg_match('/\brequire_capability\(|\bcoursestaff::require_staff\(/', $code);
     }
 
     /**
@@ -235,5 +239,7 @@ final class external_every_service_test extends \basic_testcase {
         $this->assertFalse(self::authorises('<?php self::validate_context($c); return 1;'));
         $this->assertTrue(self::authorises('<?php self::require_in_context($c, "mod/flexbook:edit");'));
         $this->assertTrue(self::authorises('<?php self::validate_context($c); require_capability("x", $c);'));
+        $this->assertTrue(self::authorises('<?php self::validate_context($c); coursestaff::require_staff($c, "x");'));
+        $this->assertFalse(self::authorises('<?php coursestaff::require_staff($c, "x");'));
     }
 }

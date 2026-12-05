@@ -20,6 +20,7 @@ use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_single_structure;
 use core_external\external_value;
+use mod_flexbook\local\coursestaff;
 use mod_flexbook\util;
 
 /**
@@ -63,13 +64,29 @@ class actions extends external_api {
      * therefore resolves the course module from the id it is about — the item, the completion row,
      * the instance — and comes here with that context.
      *
+     * A learner's capability (mod/flexbook:view) is asked as such; any other is a staff capability and is asked
+     * through the staff rule ({@see coursestaff::require_staff()}), because validate_context() admits a teacher whose
+     * own enrolment lapsed as a temporary guest wherever guest access needs no password, and their role still holds
+     * it. Who lacks the capability gets "no permission", as before the rule.
+     *
      * @param \context $context The module context of the activity being acted on.
      * @param string $capability The capability the caller must hold there.
      * @return void
+     * @throws \moodle_exception nopermission without the capability.
+     * @throws \require_login_exception When a staff capability is held by a reader who does not enter the course as
+     *         staff.
      */
     protected static function require_in_context(\context $context, $capability) {
         self::validate_context($context);
-        if (!has_capability($capability, $context)) {
+        if ($capability === 'mod/flexbook:view') {
+            if (!has_capability('mod/flexbook:view', $context)) {
+                throw new \moodle_exception('nopermission', 'error', '', $context->id);
+            }
+            return;
+        }
+        try {
+            coursestaff::require_staff($context, $capability);
+        } catch (\required_capability_exception $e) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
     }
@@ -118,12 +135,7 @@ class actions extends external_api {
         if (!$context) {
             throw new \moodle_exception('invalidcontext', 'error');
         }
-        self::validate_context($context);
-
-        // Check if the user has permission to manage this item.
-        if (!has_capability('mod/flexbook:edit', $context)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
-        }
+        self::require_in_context($context, 'mod/flexbook:edit');
     }
 
     /**
@@ -140,11 +152,7 @@ class actions extends external_api {
         if (!$context) {
             throw new \moodle_exception('invalidcontext', 'error');
         }
-        self::validate_context($context);
-
-        if (!has_capability('mod/flexbook:manage', $context)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
-        }
+        self::require_in_context($context, 'mod/flexbook:manage');
     }
 
     /**
@@ -836,7 +844,8 @@ class actions extends external_api {
 
         [$cm, $context] = util::resolve_cm_context($cmid);
         self::require_in_context($context, 'mod/flexbook:view');
-        $caneditreport = has_capability('mod/flexbook:editreport', $context);
+        // As staff: a report editor whose own enrolment lapsed deletes only as a learner may.
+        $caneditreport = coursestaff::is_staff($context, 'mod/flexbook:editreport');
 
         $moduleinstance = $DB->get_record('flexbook', ['id' => $cm->instance], '*', MUST_EXIST);
         $displayoptions = json_decode($moduleinstance->displayoptions, true);

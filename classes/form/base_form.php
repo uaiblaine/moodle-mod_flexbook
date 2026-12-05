@@ -147,7 +147,7 @@ class base_form extends \core_form\dynamic_form {
      * activities, and asked at a module context it reached roles the activity's editor does not.
      */
     protected function check_access_for_dynamic_submission(): void {
-        require_capability('mod/flexbook:edit', $this->get_context_for_dynamic_submission());
+        \mod_flexbook\local\coursestaff::require_staff($this->get_context_for_dynamic_submission(), 'mod/flexbook:edit');
         $this->require_registered_form();
     }
 

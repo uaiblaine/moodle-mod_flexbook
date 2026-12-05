@@ -17,7 +17,12 @@
 namespace mod_flexbook\local;
 
 /**
- * Whether the current user enters a course as staff: the half of a staff decision that is not the capability.
+ * The plugin's one staff rule: a staff capability counts only for a reader who enters the course as staff.
+ *
+ * Every door that decides on a staff capability (:edit, :manage, :viewreport, :editreport, :addinstance, and
+ * moodle/contentbank:access on an authoring path) asks {@see self::require_staff()} or {@see self::is_staff()}, never
+ * has_capability() alone; tests/every_staff_door_test.php holds every call site of the tree to that.
+ * {@see \mod_interactivevideo\local\coursestaff} is the host's copy of the same rule.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
@@ -44,5 +49,50 @@ final class coursestaff {
             return false;
         }
         return is_viewing($context) || is_enrolled($context, null, '', true);
+    }
+
+    /**
+     * Whether the current user acts as staff in a context: holds one of the capabilities there and, when the
+     * context is in a course, enters that course as staff ({@see self::enters()}).
+     *
+     * A context above every course (a category, the system) has no enrolment that could lapse, so there the
+     * capability alone decides. For the UI flags of a page whose door already let the reader in, and for a decision
+     * that falls back to a learner's own rule; a door asks {@see self::require_staff()}.
+     *
+     * @param \context $context The context the decision is about.
+     * @param string|array $capability A capability, or a list of which any one is enough.
+     * @return bool
+     */
+    public static function is_staff(\context $context, string|array $capability): bool {
+        if (!has_any_capability((array) $capability, $context)) {
+            return false;
+        }
+        $coursecontext = $context->get_course_context(false);
+        return !$coursecontext || self::enters(get_course((int) $coursecontext->instanceid));
+    }
+
+    /**
+     * Require that the current user acts as staff in a context: the capability, then the active way into the course.
+     *
+     * The capability is asked first, so a reader without it gets the refusal every door gave before; the course
+     * half then refuses the holder whose own enrolment lapsed, whom require_login() and validate_context() let in
+     * as a temporary guest where a guest method needs no password. The caller has entered the context already
+     * (require_login(), validate_context()); this decides only what is left.
+     *
+     * @param \context $context The context the decision is about.
+     * @param string|array $capability A capability, or a list of which any one is enough.
+     * @return void
+     * @throws \required_capability_exception Without the capability (the first one named, for a list).
+     * @throws \require_login_exception When the context is in a course the reader does not enter as staff.
+     */
+    public static function require_staff(\context $context, string|array $capability): void {
+        $capabilities = (array) $capability;
+        if (!has_any_capability($capabilities, $context)) {
+            throw new \required_capability_exception($context, reset($capabilities), 'nopermissions', '');
+        }
+        $coursecontext = $context->get_course_context(false);
+        if ($coursecontext && !self::enters(get_course((int) $coursecontext->instanceid))) {
+            throw new \require_login_exception('Course is not available to this user');
+        }
     }
 }

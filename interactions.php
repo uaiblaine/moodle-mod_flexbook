@@ -22,6 +22,8 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
+use mod_flexbook\local\coursestaff;
+
 require(__DIR__ . '/../../config.php');
 
 // Course module id.
@@ -54,8 +56,9 @@ if (isset($moduleinstance->displayoptions['theme']) && $moduleinstance->displayo
 }
 $modulecontext = context_module::instance($cm->id);
 
-// Check if the user has capability to edit the interactions.
-if (!has_capability('mod/flexbook:edit', $modulecontext)) {
+// Check if the user has capability to edit the interactions, as staff: require_login() above admits a teacher whose
+// own enrolment lapsed as a temporary guest wherever guest access needs no password.
+if (!coursestaff::is_staff($modulecontext, 'mod/flexbook:edit')) {
     redirect(
         new moodle_url('/course/view.php', ['id' => $course->id]),
         get_string('nopermissiontoaddinteractions', 'mod_interactivevideo'),
@@ -148,15 +151,15 @@ $datafortemplate = [
     "contextid" => $modulecontext->id,
     "courseid" => $course->id,
     "returnurl" => $returnurl,
-    "canedit" => has_capability('mod/flexbook:edit', $modulecontext),
+    "canedit" => coursestaff::is_staff($modulecontext, 'mod/flexbook:edit'),
     "completion" => ($attempted ? '<span class="mb-0 iv-border-left border-danger iv-pl-3 iv-ml-2"><button class="btn btn-sm"
           type="button" data' . $bs . '-toggle="popover" data' . $bs . '-html="true" data' . $bs . '-content=\'' .
         get_string('interactionscannotbeedited', 'mod_interactivevideo') . '\'>
          <i class="bi bi-exclamation-circle-fill text-warning fs-25px"></i></button></span>' : ''),
     "manualcompletion" => 1,
-    "settingurl" => has_capability('mod/flexbook:edit', $modulecontext)
+    "settingurl" => coursestaff::is_staff($modulecontext, 'mod/flexbook:edit')
         ? new moodle_url('/course/modedit.php', ['update' => $cm->id]) : '',
-    "reporturl" => has_capability('mod/flexbook:viewreport', $modulecontext)
+    "reporturl" => coursestaff::is_staff($modulecontext, 'mod/flexbook:viewreport')
         ? new moodle_url('/mod/flexbook/report.php', ['id' => $cm->id]) : '',
     "interactionsurl" => '',
     "useravatar" => $primarymenu['user'],
@@ -185,7 +188,7 @@ $datafortemplate = [
     "courseindex" => $courseindex,
     "displayoptions" => $moduleinstance->displayoptions,
     // Course defaults are saved with mod/flexbook:manage in the course; the button is not offered without it.
-    "cansetdefaults" => has_capability('mod/flexbook:manage', $coursecontext),
+    "cansetdefaults" => coursestaff::is_staff($coursecontext, 'mod/flexbook:manage'),
 ];
 
 // Get items.

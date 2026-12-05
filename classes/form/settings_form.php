@@ -65,7 +65,7 @@ class settings_form extends \core_form\dynamic_form {
      * Checks access for dynamic submission.
      */
     protected function check_access_for_dynamic_submission(): void {
-        require_capability('mod/flexbook:manage', $this->get_context_for_dynamic_submission());
+        \mod_flexbook\local\coursestaff::require_staff($this->get_context_for_dynamic_submission(), 'mod/flexbook:manage');
     }
 
     /**

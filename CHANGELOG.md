@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026120401`)
+
+- **A teacher whose own enrolment is suspended or has ended no longer edits, reports on or manages Flexbooks in a
+  course open to guests.** Core keeps the role a lapsed enrolment gave, so "Edit Flexbook", "View report", "Edit
+  report" and "Manage Flexbook" still answered yes, and where the course's guest access needs no password core let
+  that teacher in as a temporary guest. Every door that decides on one of those capabilities, or on the content bank's
+  access when a pack is imported, now also asks an active way into the course as staff (an active enrolment, or
+  `moodle/course:view`, in a course visible to them): the editing and report services, the interactions editor, the
+  report page, its export and paging services, the course management page and its settings form, every interaction's
+  form, the course's default end screen, learners' log files, the XP override, deleting and withdrawing progress,
+  preview mode, the format-text fragment and the staff links and figures of the activity page, its navigation and the
+  course overview. Learners' own doors (viewing, saving progress) are unchanged. The rule is
+  `\mod_flexbook\local\coursestaff::require_staff()`, the twin of Interactive Video's from its 2026120400, and
+  `tests/every_staff_door_test.php` holds every staff capability read of the tree to it.
+
 ### Security (version `2026120400`)
 
 - **The poster image and the public copy of a document are no longer served to anyone without a session.** The

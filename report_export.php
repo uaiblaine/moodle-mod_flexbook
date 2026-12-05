@@ -38,7 +38,7 @@ $format = required_param('format', PARAM_ALPHA);
 [$cm, $context] = \mod_flexbook\util::resolve_cm_context($id);
 $course = get_course($cm->course);
 require_login($course, false, $cm);
-require_capability('mod/flexbook:viewreport', $context);
+\mod_flexbook\local\coursestaff::require_staff($context, 'mod/flexbook:viewreport');
 require_sesskey();
 
 $PAGE->set_url(new moodle_url('/mod/flexbook/report_export.php', ['id' => $cm->id]));
