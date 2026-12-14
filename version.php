@@ -25,13 +25,15 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'mod_flexbook';
-$plugin->release      = '1.6.1+';
-$plugin->version      = 2026110902;
+$plugin->release      = '1.7.1+';
+$plugin->version      = 2026110903;
 $plugin->requires = 2024100700;
 $plugin->supported = [405, 503];
 $plugin->maturity = MATURITY_STABLE;
 $plugin->dependencies = [
-    // The floor is the fork's merge of Interactive Video 2.4, which ships the mod_interactivevideo/sound module:
+    // Upstream 1.7.1 raised its own floor to its IV 2.5.1; nothing this line took from 1.7.1 calls into IV, so the
+    // frozen IV line still qualifies. The floor is the fork's merge of Interactive Video 2.4, which ships the
+    // mod_interactivevideo/sound module:
     // 1.6.1's player (view.js) and interaction editor (interactions.js) take their sound effects from its
     // effects(), including the undo sound the content types' mark-undone plays (type/base.js), in place of the
     // sounds/*.mp3 files 2.4 deleted. Nothing else 1.6.1 adds calls into 2.4: the cover's and the launch popup's

@@ -245,6 +245,123 @@ final class external_authorisation_test extends \advanced_testcase {
     }
 
     /**
+     * A non-editing teacher of the caller's own course who may read the report there and nothing more.
+     *
+     * Staff with an active enrolment, holding "View report" and not "Edit report" in the activity, so
+     * every guard on a write for another learner admits them except the capability it asks.
+     *
+     * @return \stdClass The user record, already set as the current user.
+     */
+    private function report_reader(): \stdClass {
+        global $DB;
+        $reader = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($reader->id, $this->own->courseid, 'teacher');
+        $teacherrole = (int) $DB->get_field('role', 'id', ['shortname' => 'teacher'], MUST_EXIST);
+        assign_capability(
+            'mod/flexbook:viewreport',
+            CAP_ALLOW,
+            $teacherrole,
+            \context_course::instance($this->own->courseid)->id
+        );
+        accesslib_clear_all_caches_for_unit_testing();
+        $this->setUser($reader);
+        $context = \context::instance_by_id($this->own->contextid);
+        $this->assertTrue(has_capability('mod/flexbook:viewreport', $context));
+        $this->assertFalse(has_capability('mod/flexbook:editreport', $context));
+        return $reader;
+    }
+
+    /**
+     * Give the non-editing teacher role "Edit report" in the caller's own course: the controls' change.
+     *
+     * @param \stdClass $reader The report reader, set as the current user again.
+     * @return void
+     */
+    private function grant_editreport(\stdClass $reader): void {
+        global $DB;
+        $teacherrole = (int) $DB->get_field('role', 'id', ['shortname' => 'teacher'], MUST_EXIST);
+        assign_capability(
+            'mod/flexbook:editreport',
+            CAP_ALLOW,
+            $teacherrole,
+            \context_course::instance($this->own->courseid)->id
+        );
+        accesslib_clear_all_caches_for_unit_testing();
+        $this->setUser($reader);
+        $this->assertTrue(has_capability('mod/flexbook:editreport', \context::instance_by_id($this->own->contextid)));
+    }
+
+    /**
+     * Assert a call is refused for lacking "Edit report", and nothing else.
+     *
+     * @param callable $call The web service call.
+     * @param string $name The call's name, for the failure message.
+     * @return void
+     */
+    private function assert_refused_without_editreport(callable $call, string $name): void {
+        try {
+            $call();
+            $this->fail("$name for another learner was accepted on View report alone.");
+        } catch (\required_capability_exception $e) {
+            $this->assertSame(get_capability_string('mod/flexbook:editreport'), $e->a, $name);
+        }
+    }
+
+    /**
+     * Saving progress or a log for another learner is a write on their report: "View report" does not admit it.
+     *
+     * @return void
+     */
+    public function test_progress_and_log_for_another_learner_need_editreport(): void {
+        global $DB;
+
+        $item = $this->create_item($this->own);
+        $learner = $this->enrolled_learner();
+        $reader = $this->report_reader();
+        $savelog = fn() => actions::save_log(
+            $this->own->contextid,
+            $learner->id,
+            $item->id,
+            $this->own->cmid,
+            json_encode(['text1' => 'written by the reader'])
+        );
+
+        $this->assert_refused_without_editreport(fn() => $this->post_progress($item, $learner->id), 'save_progress');
+        $this->assert_refused_without_editreport($savelog, 'save_log');
+        $this->assertFalse($DB->record_exists('flexbook_completion', ['userid' => $learner->id]));
+        $this->assertFalse($DB->record_exists('flexbook_log', ['userid' => $learner->id]));
+
+        // The control: the same calls by the same reader, once the role may edit the report.
+        $this->grant_editreport($reader);
+        $this->post_progress($item, $learner->id);
+        $savelog();
+        $this->assertTrue($DB->record_exists('flexbook_completion', ['cmid' => $this->own->cmid, 'userid' => $learner->id]));
+        $this->assertTrue($DB->record_exists('flexbook_log', ['userid' => $learner->id, 'annotationid' => $item->id]));
+    }
+
+    /**
+     * Writing another learner's interaction data (reading position, time spent, reached the end) needs "Edit report".
+     *
+     * @return void
+     */
+    public function test_interaction_data_for_another_learner_needs_editreport(): void {
+        global $DB;
+
+        $learner = $this->enrolled_learner();
+        $record = util::get_or_create_progress($this->own->cmid, $learner->id, $this->own->courseid);
+        $reader = $this->report_reader();
+        $write = fn() => actions::save_interaction_data($this->own->contextid, $record->id, '{"views":{"1":2}}', 0, false);
+
+        $this->assert_refused_without_editreport($write, 'save_interaction_data');
+        $this->assertNull($DB->get_field('flexbook_completion', 'details', ['id' => $record->id]));
+
+        // The control: the same write by the same reader, once the role may edit the report.
+        $this->grant_editreport($reader);
+        $write();
+        $this->assertSame('{"views":{"1":2}}', $DB->get_field('flexbook_completion', 'details', ['id' => $record->id]));
+    }
+
+    /**
      * Nor may they write a log row against somebody else's name.
      *
      * @return void

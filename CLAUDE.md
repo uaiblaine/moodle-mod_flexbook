@@ -539,6 +539,35 @@ code loaded). Nothing in `db/`. Facts a future sync needs:
   `!important` visually-hidden heading: core stylelint on 4.5, 5.2 and 5.3 passes all three.
 - `gha.yml` and the root `phpunit.xml` stay deleted; upstream edited both.
 
+## The 1.7.1 sync of the frozen line (2026-12-13)
+
+Merged upstream `4fe6052` into `frozen/moodle-405-502`, on the decisions of master's 1.7.1 sync (its CLAUDE.md
+section and merge commit `14fd48d`, branch `sync/upstream-1.7.1`). Version `2026110903`, release `1.7.1+`;
+`requires` and `supported` stay; the `mod_interactivevideo` floor stays `2026111001` (nothing taken calls into IV,
+and upstream's `2026121000` is above the frozen IV line). Only where this line differs from master's merge:
+
+- **No staff rule and no groups here.** `util::require_user_access()` is a bare `require_capability()` (default
+  "View report") on this line, and `actions::require_in_context()` a bare `has_capability()`. Upstream's
+  "Edit report" for writes for another user (save_progress, save_interaction_data, save_log) is therefore the only
+  thing between a report reader and a learner's progress, and was taken; `resolve_target_userid()` delegates to
+  that bare rule. The tests from master that pin it (`report_reader()` and the two `*_need(s)_editreport` tests in
+  `external_authorisation_test.php`) need no staff fixture.
+- **Three silent merge defects instead of two.** As on master: upstream's second `base_form::get_data()` (this
+  line's own already forces annotationid, cmid, courseid and contextid from the row the posted id names) and
+  `require_completion_in_context($id, $context)` in `override_completion_xp()` before `$context` exists. Only here:
+  upstream's `$item = self::require_item_in_context(...)` sat inside a `quick_edit()` conflict while its next line,
+  `require_usable_type($item->type)`, merged clean, leaving `$item` undefined; and `import_items()` came out a
+  hybrid, the frozen head with upstream's loop body reading an undefined `$cm` and `$context`. Both restored to the
+  frozen side; `actions::import_items()` already reloads every row and asks "Edit Flexbook" on each source
+  activity (resolved from `annotationid`), which is upstream's source rule.
+- **Not on this line, and not supplied by upstream either:** master's later fork guards (base_form's type and id
+  pinning and registered-form check, `coursestaff`, `require_learner_in_visible_group()`,
+  `require_own_withdrawal_allowed()`, `require_import_source_access()`). Upstream's 1.6.2 does not cover them, so
+  this merge neither adds nor removes them.
+- `tests/scope_test.php` is master's adaptation with its attributes turned into class-level `@covers` tags.
+- Upstream's 0ab6408 (comments off `if` lines) was lost in `lib.php`'s conflict, which kept this side, and the
+  current moodle-cs refuses the same shape in `util::save_progress()`: both comments moved above their `if`.
+
 ## Known gaps
 
 Recorded so nobody rediscovers them; none are fixed yet.

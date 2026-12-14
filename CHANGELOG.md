@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Upstream 1.7.1 merged into the frozen line (version `2026110903`, release `1.7.1+`)
+
+- **Upstream 1.6.2's scoping is in, decided on this fork's terms.** Every door already resolved its activity from
+  the record it acts on (the interaction's `annotationid`, the completion row, the instance), so upstream's checks
+  against the posted context were not taken in place of them. Taken around them: an interaction a staff clear names
+  must belong to the cleared record's activity (`mod_flexbook_delete_completion_data`); `util::get_item()`,
+  `copy_item()`, `delete_item()` and `download_items()` refuse an interaction of another activity themselves.
+- **Saving progress, interaction data or a log for somebody else needs "Edit report".** It asked "View report", a
+  reading capability, for a write. The learner's own saves are unchanged; the default roles hold both.
+- `util::require_item_in_context()` and `util::get_item_context()` decide on the interaction's `annotationid`, and
+  `util::resolve_target_userid()` on `require_user_access()`, not on the `contextid` and `cmid` columns or a bare
+  capability as upstream's do.
+- **Not taken:** the install step that writes `enablecontenttypes` (the content types leave an unset list to the
+  defaults pass, which enables every installed type; written during the install, the list would leave out the
+  Interactive Video content type); the client's title and timestamp on a paste (the stored row is copied whole);
+  the Moodle 4.1 and PHP 7.4 range; upstream's Interactive Video floor (`2026121000`): nothing taken calls into it,
+  so the floor stays at the frozen IV line's `2026111001`.
+
 ### Upstream 1.6.1 merged (version `2026110902`, release `1.6.1+`)
 
 - **Upstream's "Show start screen only" is in**: the activity page shows a cover (title, poster, progress,
@@ -424,6 +442,29 @@ and `a1765b4` (formatting). Upstream files the notes under 1.4.0, kept as releas
 
 - The `(string)` cast before decoding `details` in `delete_completion_data()` (`f1109fd`) has been
   here since 1.2.2.
+
+## [1.7.1] - 2026-12-10
+
+### Security
+- **Requests are tied to the activity they were authorised for.** The editor, player and report
+  checked a capability on the activity the browser named, then acted on whatever item, progress
+  record, course or user ids came with it. Now:
+  - Copying, editing, deleting, exporting and reordering interactions, and the interaction form,
+    only reach interactions of that activity, and new or imported interactions land in it.
+  - Pasting interactions copies the stored originals, and needs edit rights in the activity
+    they come from.
+  - Progress, interaction data and logs are saved for the current user, in that activity and
+    against its own course and grade item; acting for another user needs the edit report
+    capability. Reading other users' logs needs the view report capability.
+  - Report data, progress resets, completion data and XP overrides only reach records of that
+    activity, and groups of its course.
+  - Course defaults and settings are saved for the course of the page.
+
+### Fixed
+- Moodle 4.1 to 4.4 and PHP 7.4: the progress report's activity-wide log query and the cover
+  page's due dates used functions those versions don't have.
+- On a new site installed together with content type add-ons, the built-in interaction types
+  started out disabled. Installing now enables every installed type, as the setting's default does.
 
 ## [1.6.1] - 2026-11-09
 
