@@ -41,26 +41,16 @@ jobs:
   # only the runtime ones: the install step builds the admin settings tree, which loads
   # this plugin's settings.php, which autoloads util and fails on the missing include.
   #
-  # mod_interactivevideo's main supports Moodle 5.3.1+ only (from 2026111900), so the older
-  # legs install its frozen/moodle-405-502 branch, the line the 4.5-5.2 stacks run.
-  ci-503:
-    name: Moodle 5.03
-    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
-    with:
-      runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || '' }}
-      moodle-core-branch: MOODLE_503_STABLE
-      plugin-dependencies: |
-        uaiblaine/moodle-mod_interactivevideo,main
-    secrets:
-      PLUGIN_DEPENDENCIES_TOKEN: ${{ secrets.IV_READ_TOKEN }}
-
+  # This is the frozen/moodle-405-502 line, the one the 4.5-5.2 stacks run; Moodle 5.3 runs
+  # master. Every leg installs mod_interactivevideo's frozen/moodle-405-502 branch, because its
+  # main supports Moodle 5.3.1+ only (from 2026111900). There is no 5.03 job: on 5.3 this line
+  # could only be tested against IV main, which it does not follow.
   ci-502:
     name: Moodle 5.02
     uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
     with:
       runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || '' }}
       moodle-core-branch: MOODLE_502_STABLE
-      one-db-only: true
       plugin-dependencies: |
         uaiblaine/moodle-mod_interactivevideo,frozen/moodle-405-502
     secrets:

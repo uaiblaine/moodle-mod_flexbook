@@ -11,11 +11,11 @@ navigable book, tracking per-learner completion and XP. It owns five tables
 (`flexbook`, `flexbook_items`, `flexbook_completion`, `flexbook_log`,
 `flexbook_settings`, `flexbook_defaults`) and its interaction types are
 separate `local_iv*` plugins shared with `mod_interactivevideo`. Supports
-Moodle **4.5 through 5.3** (`$plugin->requires = 2024100700`,
-`$plugin->supported = [405, 503]`). CI is the moodle-an-hochschulen reusable
+Moodle **4.5 through 5.2** on this frozen line (`$plugin->requires = 2024100700`,
+`$plugin->supported = [405, 502]`; 5.3 runs `master`). CI is the moodle-an-hochschulen reusable
 workflow, one job per supported branch in `.github/workflows/ci.yml` —
 **update those jobs when `supported` changes**. This repo is mounted into
-every stack its `supported` range covers (m405, m501, m502, m502b, m503, m503b) at `mod/flexbook` (see `~/dev/moodle-dev/plugins.conf`).
+m405, m501, m502 and m502b at `mod/flexbook`, by an explicit stacks column (see `~/dev/moodle-dev/plugins.conf`).
 
 This is a **fork** of `sokunthearithmakara/moodle-mod_flexbook` (remote
 `upstream`). Much of the tree is upstream-authored; where a fleet rule and the
@@ -55,7 +55,7 @@ definition, and none runs on the session model.
 ```sh
 mdl ci moodle-mod_flexbook                          # one leg (5.1/php8.3/pgsql), NOT the pipeline
 mdl ci moodle-mod_flexbook --branch MOODLE_405_STABLE   # the floor — run before every push
-mdl ci moodle-mod_flexbook --branch MOODLE_503_STABLE   # the ceiling — likewise
+mdl ci moodle-mod_flexbook --branch MOODLE_502_STABLE   # the ceiling — likewise
 mdl phpunit m501 mod_flexbook                       # targeted tests
 mdl grunt m501 mod/flexbook                         # rebuild amd/build (commit with src)
 ```
