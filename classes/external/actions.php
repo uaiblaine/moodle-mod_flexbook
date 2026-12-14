@@ -998,7 +998,6 @@ class actions extends external_api {
      * @return array
      */
     public static function delete_completion_data($contextid, $id, $itemid, $userid) {
-        global $DB;
         self::validate_parameters(self::delete_completion_data_parameters(), [
             'contextid' => $contextid,
             'id' => $id,
@@ -1009,9 +1008,7 @@ class actions extends external_api {
         [$record, , $context] = util::resolve_completion_context($id);
         self::require_in_context($context, 'mod/flexbook:editreport');
         // An interaction deleted since keeps its progress; one that exists must be this activity's.
-        if ($DB->record_exists('flexbook_items', ['id' => $itemid])) {
-            util::require_item_in_context($itemid, $context);
-        }
+        util::require_clearable_item_for_record((int) $itemid, $record, $context);
 
         $result = util::delete_completion_data($id, $itemid, $userid, $context->id);
         $resdecode = json_decode($result);

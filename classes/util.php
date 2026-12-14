@@ -1667,7 +1667,67 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Require that an interaction named in a staff clear of a completion record may be cleared.
+     *
+     * An existing interaction must belong to the record's own activity. One whose row is gone is accepted
+     * only when the record itself names it (in completeditems or completiondetails): an interaction deleted
+     * since keeps its progress, and nothing else about a missing id is revealed, so the refusal is the same
+     * for an id of another activity and for one that never existed.
+     *
+     * @param int $itemid The interaction id the client sent.
+     * @param \stdClass $record The completion record the caller was authorised against.
+     * @param \context $context The context of the record's activity.
+     * @return void
+     * @throws \moodle_exception invalidrecord when the interaction is not this record's to clear.
+     */
+    public static function require_clearable_item_for_record(int $itemid, \stdClass $record, \context $context): void {
+        global $DB;
+        $cm = self::get_context_cm($context);
+        $item = $DB->get_record('flexbook_items', ['id' => $itemid], 'id, annotationid');
+        if ($item) {
+            if ((int) $item->annotationid !== (int) $cm->instance) {
+                throw new \moodle_exception('invalidrecord', 'error', '', 'flexbook_items');
+            }
+            return;
+        }
+
+        // From the primary: the record decides what a missing row may be named by.
+        $fresh = self::read_from_primary(
+            function () use ($DB, $record) {
+                return $DB->get_record(
+                    'flexbook_completion',
+                    ['id' => $record->id],
+                    'id, completeditems, completiondetails',
+                    IGNORE_MISSING
+                );
+            },
+            'flexbook_completion'
+        );
+        $named = [];
+        if ($fresh) {
+            $completeditems = json_decode((string) $fresh->completeditems);
+            foreach (is_array($completeditems) ? $completeditems : [] as $value) {
+                if (is_int($value) || is_string($value)) {
+                    $named[] = (string) $value;
+                }
+            }
+            $details = json_decode((string) $fresh->completiondetails);
+            foreach (is_array($details) ? $details : [] as $entry) {
+                $decoded = is_string($entry) ? json_decode($entry) : null;
+                if (is_object($decoded) && isset($decoded->id) && (is_int($decoded->id) || is_string($decoded->id))) {
+                    $named[] = (string) $decoded->id;
+                }
+            }
+        }
+        if (!in_array((string) $itemid, $named, true)) {
+            throw new \moodle_exception('invalidrecord', 'error', '', 'flexbook_items');
+        }
+    }
+
+    /**
      * The context of an interaction, from its own record's activity.
+     *
+     * No door of this fork calls it; it is kept by name and signature for upstream merges.
      *
      * @param \stdClass $item The item record, with its annotationid.
      * @return \context
@@ -1678,6 +1738,8 @@ class util extends \interactivevideo_util {
 
     /**
      * Load a completion record of the activity of $context.
+     *
+     * No door of this fork calls it; it is kept by name and signature for upstream merges.
      *
      * @param int $recordid The completion record ID.
      * @param \context $context The context the capability was checked against.
@@ -1701,6 +1763,8 @@ class util extends \interactivevideo_util {
 
     /**
      * Resolve the user a self-service request may act on.
+     *
+     * No door of this fork calls it; it is kept by name and signature for upstream merges.
      *
      * Acting for anybody but the current user is a report-level operation, decided by
      * {@see self::require_user_access()}, the one rule every door asks. Writes pass the default, editreport.
@@ -1875,11 +1939,15 @@ class util extends \interactivevideo_util {
             );
         }
 
+        /* The item must belong to the activity of $contextid: this chokepoint checks it itself rather
+           than trusting that its caller did. */
+        $context = \context::instance_by_id($contextid, MUST_EXIST);
+        $item = self::require_item_in_context($id, $context);
+
         // Locked in the editor UI as well; this is what actually refuses the write.
-        self::require_usable_type($DB->get_field('flexbook_items', 'type', ['id' => $id], MUST_EXIST));
+        self::require_usable_type($item->type);
         if ($field == 'content') {
             require_once($CFG->libdir . '/filelib.php');
-            $context = \context::instance_by_id($contextid);
             // Delete the old files before saving the new files.
             $fs = get_file_storage();
             $fs->delete_area_files($context->id, 'mod_flexbook', 'content', $id);

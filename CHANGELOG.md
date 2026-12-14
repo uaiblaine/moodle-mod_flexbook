@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`util::quick_edit()` checks the interaction itself.** It trusted its only caller to have tied the id to the posted
+  context; it now requires the interaction to belong to that context's activity and reads the type from that row.
+- **Clearing one interaction's progress is no longer an existence oracle.** `mod_flexbook_delete_completion_data`
+  refused an existing interaction of another activity but let a non-existent id through. An id with no row is now
+  accepted only when the completion record itself names it (`completeditems` or `completiondetails`), the
+  "interaction deleted since keeps its progress" case; every other id gets the same `invalidrecord` refusal.
+- The helpers `require_completion_in_context()`, `resolve_target_userid()` and `get_item_context()` are called by no
+  door of this fork and stay for upstream merges; each is now pinned by a test.
+
 ### The frozen line declares Moodle 4.5 to 5.2
 
 - `supported` is `[405, 502]` and `ci.yml` has no 5.03 job. Moodle 5.3 runs `master`; on 5.3 this line could
