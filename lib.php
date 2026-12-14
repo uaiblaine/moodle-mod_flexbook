@@ -867,7 +867,8 @@ function flexbook_reset_userdata($data) {
     $resetcompletion = isset($data->reset_completion) && $data->reset_completion;
     $courseid = $data->courseid;
 
-    if ($resetcompletion) { // Reset completion and grade since they are related.
+    // Reset completion and grade since they are related.
+    if ($resetcompletion) {
         /* Both tables key on a course_modules.id, so the course's course modules are what selects
            the rows. The previous predicate matched cmid against {flexbook}.id — an instance id —
            which deleted nothing on an ordinary site and, wherever some other activity's course

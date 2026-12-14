@@ -139,7 +139,7 @@ class cover {
      */
     protected static function due_date(cm_info $cm, int $userid): ?int {
         foreach (\core\activity_dates::get_dates_for_module($cm, $userid) as $date) {
-            if (str_contains((string) ($date['dataid'] ?? ''), 'due')) {
+            if (strpos((string) ($date['dataid'] ?? ''), 'due') !== false) {
                 return (int) $date['timestamp'];
             }
         }

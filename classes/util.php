@@ -808,7 +808,8 @@ class util extends \interactivevideo_util {
                     $properties['hideonchooser'] = true;
                 }
 
-                if ($fromview) { // Remove unneeded properties.
+                // Remove unneeded properties.
+                if ($fromview) {
                     unset($properties['form']);
                     unset($properties['description']);
                     unset($properties['stringcomponent']);
@@ -865,7 +866,7 @@ class util extends \interactivevideo_util {
      */
     public static function copy_item($id, $contextid, $timestamp = 0): mixed {
         global $DB;
-        $record = $DB->get_record('flexbook_items', ['id' => $id], '*', MUST_EXIST);
+        $record = self::require_item_in_context($id, \context::instance_by_id($contextid, MUST_EXIST));
         // Copying creates a new interaction, so the same activation rule applies.
         self::require_usable_type($record->type);
         $record->title = $record->title . ' (' . get_string('copynoun', 'mod_interactivevideo') . ')';
@@ -1411,8 +1412,8 @@ class util extends \interactivevideo_util {
      * Package selected items (with their files) into a downloadable .fbz archive.
      *
      * @param string $items JSON encoded array of item records.
-     * @param int $cmid The course module id.
-     * @param int $courseid The course id.
+     * @param int $cmid Unused; taken from the context.
+     * @param int $courseid Unused; taken from the context.
      * @param int $contextid The module context id.
      * @return string The draft file download URL.
      */
@@ -1421,11 +1422,18 @@ class util extends \interactivevideo_util {
         require_once($CFG->libdir . '/filelib.php');
         $fs = get_file_storage();
         $usercontext = \context_user::instance($USER->id);
-        $coursecontextid = \context_course::instance($courseid)->id;
+        $context = \context::instance_by_id($contextid, MUST_EXIST);
+        $cm = self::get_context_cm($context);
+        $cmid = $cm->id;
+        $coursecontextid = \context_course::instance($cm->course)->id;
         $items = json_decode($items);
         if (!is_array($items) || empty($items)) {
             throw new \moodle_exception('selectinteraction', 'mod_interactivevideo');
         }
+        // Export the stored interactions of this activity, not what the request describes.
+        $items = array_map(function ($item) use ($context) {
+            return self::require_item_in_context((int) (((object) $item)->id ?? 0), $context);
+        }, $items);
 
         $items = array_map(function ($item) use ($contextid, $fs, $coursecontextid) {
             $item = (object) $item;
@@ -1622,21 +1630,105 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * The flexbook course module of a module context.
+     *
+     * @param \context $context The context a capability was checked against.
+     * @return \stdClass The course module.
+     * @throws \moodle_exception If the context is not a flexbook activity.
+     */
+    public static function get_context_cm($context) {
+        if ($context->contextlevel != CONTEXT_MODULE) {
+            throw new \moodle_exception('invalidcontext', 'error');
+        }
+        return get_coursemodule_from_id('flexbook', $context->instanceid, 0, false, MUST_EXIST);
+    }
+
+    /**
+     * Load an interaction, requiring it to belong to the activity of $context.
+     *
+     * Callers check their capability against a context, so every id they act on has to be tied to
+     * that context, or a right in one activity reaches all of them. The tie is the row's annotationid,
+     * as in {@see self::resolve_item_context()}: its contextid and cmid columns were written from
+     * import payloads before the importers forced them, so they are data, not an authorisation source.
+     *
+     * @param int $itemid The item ID.
+     * @param \context $context The context the capability was checked against.
+     * @return \stdClass The item record.
+     * @throws \moodle_exception If the item is in another activity.
+     */
+    public static function require_item_in_context($itemid, $context) {
+        global $DB;
+        $cm = self::get_context_cm($context);
+        $item = $DB->get_record('flexbook_items', ['id' => $itemid]);
+        if (!$item || (int) $item->annotationid !== (int) $cm->instance) {
+            throw new \moodle_exception('invalidrecord', 'error', '', 'flexbook_items');
+        }
+        return $item;
+    }
+
+    /**
+     * The context of an interaction, from its own record's activity.
+     *
+     * @param \stdClass $item The item record, with its annotationid.
+     * @return \context
+     */
+    public static function get_item_context($item) {
+        return self::resolve_instance_context((int) $item->annotationid)[1];
+    }
+
+    /**
+     * Load a completion record of the activity of $context.
+     *
+     * @param int $recordid The completion record ID.
+     * @param \context $context The context the capability was checked against.
+     * @param int|null $requireuserid When set, the record must belong to this user.
+     * @return \stdClass The completion record.
+     * @throws \moodle_exception If the record is in another activity or of another user.
+     */
+    public static function require_completion_in_context($recordid, $context, $requireuserid = null) {
+        global $DB;
+        $cm = self::get_context_cm($context);
+        $record = $DB->get_record('flexbook_completion', ['id' => $recordid], '*', MUST_EXIST);
+        // The completion table stores the course module id in its cmid column.
+        if ((int) $record->cmid !== (int) $cm->id) {
+            throw new \moodle_exception('invalidrecord', 'error', '', 'flexbook_completion');
+        }
+        if ($requireuserid !== null && (int) $record->userid !== (int) $requireuserid) {
+            throw new \moodle_exception('nopermission', 'error');
+        }
+        return $record;
+    }
+
+    /**
+     * Resolve the user a self-service request may act on.
+     *
+     * Acting for anybody but the current user is a report-level operation, decided by
+     * {@see self::require_user_access()}, the one rule every door asks. Writes pass the default, editreport.
+     *
+     * @param \context $context The context the request was authorised against.
+     * @param int $requesteduserid The user id the client sent.
+     * @param string $capability The capability that permits acting on another user.
+     * @return int The user id to act on.
+     * @throws \required_capability_exception If the caller may not act on that user.
+     */
+    public static function resolve_target_userid($context, $requesteduserid, $capability = 'mod/flexbook:editreport') {
+        self::require_user_access((int) $requesteduserid, $context, $capability);
+        return (int) $requesteduserid;
+    }
+
+    /**
      * Get one interaction by id.
      *
      * @param int $id The item ID.
-     * @param int $contextid The context ID.
-     * @return \stdClass|null The item record.
+     * @param int $contextid The context of the activity the item must belong to.
+     * @return \stdClass The item record.
+     * @throws \moodle_exception invalidrecord when the item is missing or belongs to another activity.
      */
     public static function get_item($id, $contextid) {
-        global $DB, $PAGE;
-        if ($contextid) {
-            $PAGE->set_context(\context::instance_by_id($contextid));
-        }
-        $record = $DB->get_record('flexbook_items', ['id' => $id]);
-        if (!$record) {
-            return null;
-        }
+        global $PAGE;
+        $context = \context::instance_by_id($contextid);
+        $PAGE->set_context($context);
+        $record = self::require_item_in_context($id, $context);
         $record->formattedtitle = format_string($record->title);
         if (empty($record->contextid)) {
             $record->contextid = $contextid;
@@ -1654,7 +1746,9 @@ class util extends \interactivevideo_util {
      */
     public static function delete_item($id, $cmid, $contextid) {
         global $DB;
-        $deleteditem = $DB->get_record('flexbook_items', ['id' => $id], 'id, annotationid, advanced', IGNORE_MISSING);
+        $context = \context::instance_by_id($contextid, MUST_EXIST);
+        $deleteditem = self::require_item_in_context($id, $context);
+        $cmid = self::get_context_cm($context)->id;
         $DB->delete_records('flexbook_items', ['id' => $id]);
         /* From the primary: the rows all go below whatever this says, but the files of a log the
            replica has not seen would stay behind with nothing pointing at them. */
@@ -1688,7 +1782,7 @@ class util extends \interactivevideo_util {
         self::invalidate_items_cache($cmid);
 
         // An interaction that fed outcomes leaves ratings behind that no longer add up.
-        if ($deleteditem && \mod_interactivevideo\local\outcome_mapping::parse_mapping($deleteditem)) {
+        if (\mod_interactivevideo\local\outcome_mapping::parse_mapping($deleteditem)) {
             \mod_interactivevideo\local\outcome_mapping::queue_backfill('flexbook', (int) $deleteditem->annotationid);
         }
 
@@ -2243,7 +2337,8 @@ class util extends \interactivevideo_util {
             ]);
 
             // Add/delete details to flexbook_log table.
-            if ($completion->hasDetails) { // We don't want to query the database if there is no details.
+            // We don't want to query the database if there is no details.
+            if ($completion->hasDetails) {
                 if (!$markdone) {
                     $DB->delete_records_select('flexbook_log', "annotationid = :annotationid AND userid = :userid", [
                         'annotationid' => $completion->id,
