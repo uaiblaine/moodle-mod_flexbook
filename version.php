@@ -25,14 +25,18 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'mod_flexbook';
-$plugin->release      = '1.6.1+';
-$plugin->version      = 2026120401;
+$plugin->release      = '1.7.1+';
+$plugin->version      = 2026121001;
 $plugin->requires = 2026100501;   // Requires Moodle 5.3.1 or later, as mod_interactivevideo does.
 $plugin->supported = [503, 503];  // Supported on Moodle 5.3 only.
 $plugin->maturity = MATURITY_STABLE;
 $plugin->dependencies = [
-    // The floor is the fork's release that ships \mod_interactivevideo\local\public_link, which
-    // flexbook_pluginfile_resolve() asks to verify a signed link to the public area. Before that, it was the fork's
+    // The floor is upstream 1.7.1's, Interactive Video 2.5.1's number. Nothing this module calls is new in 2.5.1: the
+    // scope helpers 1.7.1 added (get_context_cm(), require_item_in_context(), resolve_target_userid()) are this
+    // module's own, with the signatures 2.5.1 gives the parent's methods of the same names, so they still override
+    // them once the fork merges 2.5.1. Every fork release numbered above it qualifies. Before that, it was the fork's
+    // release that ships \mod_interactivevideo\local\public_link, which flexbook_pluginfile_resolve() asks to verify
+    // a signed link to the public area. Before that, it was the fork's
     // release whose save guard takes $requirefile (save_guard::save_draft()'s last parameter): util::quick_edit()
     // passes it, and an older guard would drop the argument without a word and let a content naming an empty draft
     // empty the item's video. Before that, it was the fork's release that ships
@@ -67,5 +71,5 @@ $plugin->dependencies = [
     // which 1.5 calls. It also covers the earlier reasons for raising it: read_from_primary() and
     // pin_tables_to_primary(), which custom_completion inherits through \mod_flexbook\util, and
     // contenttype_activation::is_paid(), which resolve_activation_fields() calls.
-    'mod_interactivevideo' => 2026120403,
+    'mod_interactivevideo' => 2026121000,
 ];

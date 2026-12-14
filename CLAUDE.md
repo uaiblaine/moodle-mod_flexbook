@@ -557,6 +557,43 @@ code loaded). Nothing in `db/`. Facts a future sync needs:
   `!important` visually-hidden heading: core stylelint on 4.5, 5.2 and 5.3 passes all three.
 - `gha.yml` and the root `phpunit.xml` stay deleted; upstream edited both.
 
+## The 1.7.1 sync (2026-12-13)
+
+Merged upstream `4fe6052` (their 1.6.2 security release "tie requests to the activity they were authorised for",
+renamed 1.7.1 with a Moodle 4.1 / PHP 7.4 pass). Version `2026121001`, release `1.7.1+`; `requires` and
+`supported` stay ours; the `mod_interactivevideo` floor is `2026121000`, upstream's (their IV 2.5.1, which the
+fork's IV has not merged yet: nothing here calls into it, so the number qualifies every fork release above it).
+Nothing in `db/` and no `amd/src`. Facts a future sync needs:
+
+- **Upstream's model and this fork's are different, and the fork's wins.** Upstream checks the capability on the
+  posted `contextid` and forces every posted id into that context; here the record the request names decides
+  (`resolve_item_context()`, `resolve_cm_context()`, `resolve_instance_context()`, `resolve_completion_context()`),
+  through the staff rule and groups. All fifteen `actions.php` conflicts and the six in `util.php` kept the fork's
+  side. Upstream's `tests/scope_test.php` is kept, adapted to that model: where upstream asserts a write landing in
+  the posted context, it asserts the write landing in the named record's activity, or refused.
+- **Upstream's helpers were kept by name and signature, on the fork's terms**, so their next edits merge:
+  `require_item_in_context()` and `get_item_context()` decide on `annotationid` (not the `contextid`/`cmid`
+  columns), `resolve_target_userid()` delegates to `require_user_access()` (a bare `has_capability()` there fails
+  `every_staff_door_test`). `get_item()` now throws `invalidrecord` instead of returning null.
+- **Two defects the merge made without a marker:** a second `base_form::get_data()` (upstream's beside the fork's,
+  a fatal redeclaration; the fork's already forces every placement column and the type), and upstream's
+  `require_completion_in_context($id, $context)` landing in `override_completion_xp()` before `$context` exists.
+  Both removed. Also redundant and removed: upstream's course override in `settings_form` and `save_defaults`
+  (the fork's `get_data()` and `require_course_capability()` already decide it).
+- **Taken from upstream around the fork's guards:** `editreport` (not `viewreport`) to write another user's
+  progress, interaction data or log, as the IV fork already asks (`tests/external_authorisation_test.php` has
+  the refusal with its control); an existing interaction named by a staff clear must be the cleared activity's;
+  `copy_item()`, `delete_item()`, `download_items()` and `get_item()` check the item themselves.
+- **Not taken:** `db/install.php`'s write of `enablecontenttypes`. Upstream needs it because its add-ons append
+  to an unset list; the fork's add-ons (`contenttype_setting::add()`) leave an unset list to the defaults pass,
+  which runs after `upgrade_finished()` and lists every type (the `t_` and `b_` sites on m503 hold all fifteen).
+  Written during the install, while `get_plugins_with_function()` answers `[]`, the list would miss
+  `mod_interactivevideo`'s content type, which registers through its `fbplugin` callback and installs after
+  flexbook. Also not taken: the client's title and timestamp on a paste (the stored row is copied whole), the
+  4.1 / 7.4 range, and the root `phpunit.xml` (stays deleted). Taken though only needed for 7.4, to keep the
+  tree close to upstream: `strpos()` for `str_contains()` in `cover.php`.
+- The `grade_item::fetch(` inventory is unchanged (five sites, all pinned).
+
 ## Known gaps
 
 Recorded so nobody rediscovers them; none are fixed yet.

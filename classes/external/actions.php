@@ -596,7 +596,8 @@ class actions extends external_api {
            a learner could post another learner's id and have their progress overwritten. */
         [$cm, $context] = util::resolve_cm_context($cmid);
         self::require_in_context($context, 'mod/flexbook:view');
-        util::require_user_access($uid, $context);
+        // Writing somebody else's progress edits the report: reading it is not enough.
+        util::require_user_access($uid, $context, 'mod/flexbook:editreport');
         $courseid = $cm->course;
 
         $progress = util::save_progress(
@@ -687,7 +688,7 @@ class actions extends external_api {
                grants activity completion. */
             [$record, $cm, $context] = util::resolve_completion_context($completionid);
             self::require_in_context($context, 'mod/flexbook:view');
-            util::require_user_access($record->userid, $context);
+            util::require_user_access($record->userid, $context, 'mod/flexbook:editreport');
 
             /* These three columns are written one at a time and deliberately without the completion
                lock: the browser sends this through sendBeacon on every tab switch and unload, so a
@@ -1014,6 +1015,7 @@ class actions extends external_api {
      * @return array
      */
     public static function delete_completion_data($contextid, $id, $itemid, $userid) {
+        global $DB;
         self::validate_parameters(self::delete_completion_data_parameters(), [
             'contextid' => $contextid,
             'id' => $id,
@@ -1024,6 +1026,10 @@ class actions extends external_api {
         [$record, , $context] = util::resolve_completion_context($id);
         self::require_in_context($context, 'mod/flexbook:editreport');
         util::require_learner_in_visible_group($context, (int) $record->userid);
+        // An interaction deleted since keeps its progress; one that exists must be this activity's.
+        if ($DB->record_exists('flexbook_items', ['id' => $itemid])) {
+            util::require_item_in_context($itemid, $context);
+        }
 
         $result = util::delete_completion_data($id, $itemid, $userid, $context->id);
         $resdecode = json_decode($result);
@@ -1231,7 +1237,7 @@ class actions extends external_api {
            unchecked — a learner could write a log row against another learner's name. */
         [$item, $cm, $context] = util::resolve_item_context($annotationid);
         self::require_in_context($context, 'mod/flexbook:view');
-        util::require_user_access($userid, $context);
+        util::require_user_access($userid, $context, 'mod/flexbook:editreport');
         /* A server-graded type's report reads this row, so only its grader may write it; a type that keeps its own
            records in the log validates them in its own service, so this generic write may not stand in for it. */
         util::require_client_writable_log_type((string) $item->type);
@@ -1819,6 +1825,7 @@ class actions extends external_api {
             throw new \moodle_exception('invaliddefaults', 'mod_flexbook');
         }
         foreach ($records as &$record) {
+            $record = (array) $record;
             $record['courseid'] = $courseid;
         }
         unset($record);
