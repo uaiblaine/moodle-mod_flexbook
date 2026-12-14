@@ -31,7 +31,7 @@ $plugin->requires = 2024100700;
 $plugin->supported = [405, 503];
 $plugin->maturity = MATURITY_STABLE;
 $plugin->dependencies = [
-    // Upstream 1.7.1 raised its own floor to its IV 2.5.1; nothing this line took from 1.7.1 calls into IV, so the
+    // Upstream 1.7.1 raised its own floor to its IV 2.5.1, but nothing this line took from 1.7.1 calls into IV, so the
     // frozen IV line still qualifies. The floor is the fork's merge of Interactive Video 2.4, which ships the
     // mod_interactivevideo/sound module:
     // 1.6.1's player (view.js) and interaction editor (interactions.js) take their sound effects from its
