@@ -2103,6 +2103,59 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Require that a staff clear of one interaction names something of the completion record's activity.
+     *
+     * Accepted: the interaction exists and belongs to the record's activity; or no such row exists and the
+     * record itself names the id in its completed items or its details, the "interaction deleted since keeps
+     * its progress" case (ids are unique, so such an id can only have been this activity's). Anything else is
+     * refused with the same exception whether the id belongs to another activity or never existed, so the
+     * caller learns nothing about interactions elsewhere.
+     *
+     * @param int $itemid The interaction id the request names.
+     * @param \stdClass $record The completion record, with id and cmid.
+     * @param \context $context The activity context the capability was checked against.
+     * @return void
+     * @throws \moodle_exception invalidrecord when the id is neither this activity's interaction nor named by the record.
+     */
+    public static function require_clearable_item_for_record(int $itemid, \stdClass $record, \context $context): void {
+        global $DB;
+        $item = $DB->get_record('flexbook_items', ['id' => $itemid]);
+        if ($item) {
+            self::require_item_in_context($itemid, $context);
+            return;
+        }
+        $row = self::read_from_primary(
+            function () use ($DB, $record) {
+                return $DB->get_record('flexbook_completion', ['id' => $record->id], 'id, completeditems, completiondetails');
+            },
+            'flexbook_completion'
+        );
+        if ($row) {
+            $completed = json_decode((string) $row->completeditems);
+            if (is_array($completed)) {
+                foreach ($completed as $named) {
+                    if ((is_int($named) || is_string($named)) && (string) $named === (string) $itemid) {
+                        return;
+                    }
+                }
+            }
+            $details = json_decode((string) $row->completiondetails);
+            if (is_array($details)) {
+                foreach ($details as $detail) {
+                    $decoded = is_string($detail) ? json_decode($detail) : $detail;
+                    if (
+                        is_object($decoded) && isset($decoded->id) && (is_int($decoded->id) || is_string($decoded->id))
+                            && (string) $decoded->id === (string) $itemid
+                    ) {
+                        return;
+                    }
+                }
+            }
+        }
+        throw new \moodle_exception('invalidrecord', 'error', '', 'flexbook_items');
+    }
+
+    /**
      * The context of an interaction, from its own record's activity.
      *
      * @param \stdClass $item The item record, with its annotationid.
@@ -2314,8 +2367,12 @@ class util extends \interactivevideo_util {
             );
         }
 
+        /* The item is tied to the context here, not only by the caller: a reusable API that wrote what its caller
+           had authorised against a different activity would let a right in one activity reach all of them. */
+        $item = self::require_item_in_context($id, \context::instance_by_id($contextid, MUST_EXIST));
+
         // Locked in the editor UI as well; this is what actually refuses the write.
-        self::require_usable_type($DB->get_field('flexbook_items', 'type', ['id' => $id], MUST_EXIST));
+        self::require_usable_type($item->type);
         $draftitemid = (int) $draftitemid;
         if ($field == 'content' && $draftitemid > 0) {
             require_once($CFG->libdir . '/filelib.php');

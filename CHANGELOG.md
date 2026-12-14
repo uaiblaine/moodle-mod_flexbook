@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`util::quick_edit()` checks the interaction itself.** It trusted its only caller to have tied the item to the
+  context; it now requires the item to belong to the activity of the context it is given.
+- **Clearing an interaction from a learner's progress is no longer an existence oracle.** A staff clear of an id that
+  belongs to another activity and one of an id that never existed are refused alike; a deleted interaction is
+  accepted only when the completion record itself names it (`util::require_clearable_item_for_record()`).
+- **`base_form::get_data()` pins `id`** to the resolved interaction (0 when creating), so the content types that
+  write `get_data()->id` without calling the parent never take the posted text.
+
 ### Upstream 1.7.1 merged (version `2026121001`, release `1.7.1+`)
 
 - **Upstream 1.6.2's scoping is in, decided on this fork's terms.** Every door already resolved its activity from

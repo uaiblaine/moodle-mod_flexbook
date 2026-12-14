@@ -148,6 +148,106 @@ final class external_authorisation_test extends \advanced_testcase {
     }
 
     /**
+     * The reusable API refuses an item of another activity on its own, whoever called it.
+     *
+     * Called directly, so no caller's check stands in front of it.
+     *
+     * @return void
+     */
+    public function test_util_quick_edit_ties_the_item_to_the_context_it_is_given(): void {
+        global $DB;
+
+        $item = $this->create_item($this->own, ['title' => 'Before']);
+
+        try {
+            util::quick_edit($item->id, 'title', 'Owned', $this->victim->contextid);
+            $this->fail('A context of another activity should have been refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('invalidrecord', $e->errorcode);
+        }
+        $this->assertSame('Before', $DB->get_field('flexbook_items', 'title', ['id' => $item->id]));
+
+        // The control: the activity's own context changes the field.
+        util::quick_edit($item->id, 'title', 'After', $this->own->contextid);
+        $this->assertSame('After', $DB->get_field('flexbook_items', 'title', ['id' => $item->id]));
+    }
+
+    /**
+     * Run a staff clear through the real door and return the error code, or 'allowed'.
+     *
+     * @param int $recordid The completion record.
+     * @param int $itemid The interaction named.
+     * @param \stdClass $learner The record's owner.
+     * @return string
+     */
+    private function staff_clear(int $recordid, int $itemid, \stdClass $learner): string {
+        $this->setUser($this->teacher);
+        $_POST['sesskey'] = sesskey();
+        $result = \core_external\external_api::call_external_function('mod_flexbook_delete_completion_data', [
+            'contextid' => $this->own->contextid,
+            'id' => $recordid,
+            'itemid' => $itemid,
+            'userid' => $learner->id,
+        ]);
+        return $result['error'] ? $result['exception']->errorcode : 'allowed';
+    }
+
+    /**
+     * A staff clear says the same thing for another activity's interaction and for an id that never existed.
+     *
+     * Controls: an interaction of the record's own activity, and a deleted one the record names, are cleared.
+     *
+     * @return void
+     */
+    public function test_staff_clear_is_no_existence_oracle(): void {
+        global $DB;
+
+        $learner = $this->enrolled_learner();
+        $record = util::get_or_create_progress($this->own->cmid, $learner->id, $this->own->courseid);
+        $ownitem = $this->create_item($this->own);
+        $gone = $this->create_item($this->own);
+        $details = [json_encode(['id' => (int) $gone->id, 'timecompleted' => 1000])];
+        $DB->set_field('flexbook_completion', 'completeditems', json_encode([(string) $gone->id]), ['id' => $record->id]);
+        $DB->set_field('flexbook_completion', 'completiondetails', json_encode($details), ['id' => $record->id]);
+        $DB->delete_records('flexbook_items', ['id' => $gone->id]);
+        $before = $DB->get_record('flexbook_completion', ['id' => $record->id]);
+
+        $never = (int) $DB->get_field_sql('SELECT MAX(id) FROM {flexbook_items}') + 1000;
+        $foreign = $this->staff_clear((int) $record->id, (int) $this->victimitem->id, $learner);
+        $missing = $this->staff_clear((int) $record->id, $never, $learner);
+        $this->assertSame('invalidrecord', $foreign);
+        $this->assertSame($foreign, $missing);
+        $this->assertEquals($before, $DB->get_record('flexbook_completion', ['id' => $record->id]));
+
+        // Control: a deleted interaction the record names is accepted and its detail becomes a tombstone.
+        $this->assertSame('allowed', $this->staff_clear((int) $record->id, (int) $gone->id, $learner));
+        $after = $DB->get_record('flexbook_completion', ['id' => $record->id]);
+        $this->assertSame([], json_decode($after->completeditems));
+        $detail = json_decode(json_decode($after->completiondetails)[0]);
+        $this->assertTrue($detail->deleted);
+        $this->assertSame((int) $gone->id, (int) $detail->id);
+
+        // Control: an existing interaction of the record's own activity is accepted.
+        $this->assertSame('allowed', $this->staff_clear((int) $record->id, (int) $ownitem->id, $learner));
+    }
+
+    /**
+     * A malformed completion column names nothing, so a missing id is refused rather than accepted.
+     *
+     * @return void
+     */
+    public function test_staff_clear_ignores_malformed_completion_columns(): void {
+        global $DB;
+
+        $learner = $this->enrolled_learner();
+        $record = util::get_or_create_progress($this->own->cmid, $learner->id, $this->own->courseid);
+        $DB->set_field('flexbook_completion', 'completeditems', '{not json', ['id' => $record->id]);
+        $DB->set_field('flexbook_completion', 'completiondetails', '"nope"', ['id' => $record->id]);
+
+        $this->assertSame('invalidrecord', $this->staff_clear((int) $record->id, 987654, $learner));
+    }
+
+    /**
      * The field name no longer carries anything that could be a statement fragment.
      *
      * The refusal has to come from the parameter declaration rather than from the allowlist behind

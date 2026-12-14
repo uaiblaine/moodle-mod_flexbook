@@ -121,7 +121,7 @@ final class replica_and_locks_test extends \advanced_testcase {
     public function test_every_deciding_read_is_routed_to_the_primary(): void {
         $util = file_get_contents(__DIR__ . '/../classes/util.php');
         $this->assertSame(
-            19,
+            20,
             substr_count($util, 'self::read_from_primary('),
             'a deciding read in util.php is no longer routed to the primary, or one was added'
         );
@@ -144,6 +144,7 @@ final class replica_and_locks_test extends \advanced_testcase {
             'save_defaults' => 1,
             'require_own_item_deletion_allowed' => 1,
             'require_unmark_allowed' => 1,
+            'require_clearable_item_for_record' => 1,
         ];
         foreach ($routed as $function => $count) {
             $this->assertSame(
