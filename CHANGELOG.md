@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### The frozen line declares Moodle 4.5 to 5.2
+
+- `supported` is `[405, 502]` and `ci.yml` has no 5.03 job. Moodle 5.3 runs `master`; on 5.3 this line could
+  only be tested against mod_interactivevideo's main, which it does not follow, and that job failed.
+
 ### Upstream 1.7.1 merged into the frozen line (version `2026110903`, release `1.7.1+`)
 
 - **Upstream 1.6.2's scoping is in, decided on this fork's terms.** Every door already resolved its activity from

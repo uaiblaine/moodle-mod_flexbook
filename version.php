@@ -28,7 +28,7 @@ $plugin->component    = 'mod_flexbook';
 $plugin->release      = '1.7.1+';
 $plugin->version      = 2026110903;
 $plugin->requires = 2024100700;
-$plugin->supported = [405, 503];
+$plugin->supported = [405, 502];
 $plugin->maturity = MATURITY_STABLE;
 $plugin->dependencies = [
     // Upstream 1.7.1 raised its own floor to its IV 2.5.1, but nothing this line took from 1.7.1 calls into IV, so the
