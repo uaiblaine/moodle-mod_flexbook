@@ -564,6 +564,11 @@ and upstream's `2026121000` is above the frozen IV line). Only where this line d
   pinning and registered-form check, `coursestaff`, `require_learner_in_visible_group()`,
   `require_own_withdrawal_allowed()`, `require_import_source_access()`). Upstream's 1.6.2 does not cover them, so
   this merge neither adds nor removes them.
+- **Uncalled upstream helpers are kept on purpose.** `util::require_completion_in_context()`,
+  `util::resolve_target_userid()` and `util::get_item_context()` are called by no door of this fork; they keep
+  upstream's names and signatures so its next edits merge (master records the same decision), and flexbook's `util`
+  extends `\interactivevideo_util`, so deleting an override would fall back silently to IV's version over IV's
+  tables. Each is pinned in `tests/security_low_hardening_test.php`; do not delete them.
 - `tests/scope_test.php` is master's adaptation with its attributes turned into class-level `@covers` tags.
 - Upstream's 0ab6408 (comments off `if` lines) was lost in `lib.php`'s conflict, which kept this side, and the
   current moodle-cs refuses the same shape in `util::save_progress()`: both comments moved above their `if`.
