@@ -84,6 +84,18 @@ class outcome_source extends \mod_interactivevideo\local\outcome_source_base {
     }
 
     /**
+     * A learner's completion record as stored now.
+     *
+     * @param \stdClass $row The row of the recordset.
+     * @return \stdClass|null
+     */
+    public function current_progress(\stdClass $row): ?\stdClass {
+        $cm = $this->get_cm();
+        $progress = $cm ? \mod_flexbook\util::read_progress_from_primary((int) $cm->id, (int) $row->userid) : false;
+        return $progress ?: null;
+    }
+
+    /**
      * Drops the cached interactions.
      */
     public function invalidate_items_cache(): void {

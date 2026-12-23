@@ -91,7 +91,7 @@
                 <KEY NAME="courseid" TYPE="foreign" FIELDS="courseid" REFTABLE="course" REFFIELDS="id"/>
             </KEYS>
             <INDEXES>
-                <INDEX NAME="cmiduserid" UNIQUE="false" FIELDS="cmid, userid" COMMENT="Hot lookup: one learner's progress in one activity, and the reconciler's probe"/>
+                <INDEX NAME="cmiduserid" UNIQUE="true" FIELDS="cmid, userid" COMMENT="One row per learner and activity, and the hot lookup of it"/>
                 <INDEX NAME="timecreatedid" UNIQUE="false" FIELDS="timecreated, id" COMMENT="Incremental reconciler: keyset walk of rows created since the watermark"/>
             </INDEXES>
         </TABLE>

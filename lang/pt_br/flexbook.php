@@ -84,6 +84,7 @@ $string['displaydescriptiononactivityheader'] = 'Exibir descrição no cabeçalh
 $string['distractionfreemode'] = 'Modo sem distrações';
 $string['draftsaved'] = 'Mudanças salvas com sucesso.';
 $string['duo'] = 'Coruja';
+$string['duplicateprogress'] = 'As linhas de progresso do usuário {$a->userid} na atividade {$a->cmid} não puderam ser unidas em uma só, por isso a atualização parou. Nada foi perdido: execute a atualização novamente, ou antes execute mod/flexbook/cli/reconcile_completion.php para ver o motivo.';
 $string['editinteractiontitle'] = 'Editar {$a->name}';
 $string['embedinteraction'] = 'Interação incorporada';
 $string['endscreen'] = 'Tela final';

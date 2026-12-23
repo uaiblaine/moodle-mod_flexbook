@@ -16,6 +16,7 @@
 
 namespace mod_flexbook;
 
+use mod_flexbook\tests\fixtures\duplicate_progress;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\CoversMethod;
@@ -26,6 +27,7 @@ global $CFG;
 require_once($CFG->libdir . '/completionlib.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/servergraded_contenttype.php');
+require_once(__DIR__ . '/fixtures/duplicate_progress.php');
 
 /**
  * What a clear and an un-mark leave on the learner's row: the percentage, the completion instant, core's completion
@@ -44,7 +46,18 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/servergraded_contentt
 #[CoversMethod(\mod_flexbook\util::class, 'require_own_withdrawal_allowed')]
 #[CoversClass(\mod_flexbook\completion_reconciler::class)]
 final class clear_and_unmark_test extends \advanced_testcase {
+    use duplicate_progress;
     use flexbook_fixture;
+
+    /**
+     * Make the pair unique again after a test that needed two rows.
+     *
+     * @return void
+     */
+    protected function tearDown(): void {
+        $this->forbid_duplicate_progress();
+        parent::tearDown();
+    }
 
     /**
      * An activity with a threshold and its interactions, each worth 10 XP.
@@ -75,7 +88,7 @@ final class clear_and_unmark_test extends \advanced_testcase {
     private function row(\stdClass $flexbook, array $completed, int $percentage, int $timecompleted, ?int $userid = null): array {
         global $DB;
         $userid = $userid ?? (int) $this->getDataGenerator()->create_user()->id;
-        $id = (int) $DB->insert_record('flexbook_completion', (object) [
+        $id = $this->insert_progress_row((object) [
             'cmid' => $flexbook->cmid,
             'userid' => $userid,
             'courseid' => $flexbook->courseid,

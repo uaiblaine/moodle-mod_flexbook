@@ -125,6 +125,14 @@ function xmldb_flexbook_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026112700, 'flexbook');
     }
 
+    if ($oldversion < 2026122300) {
+        // One progress row per learner and activity, held by the database rather than by the lock alone.
+        require_once(__DIR__ . '/upgradelib.php');
+        flexbook_make_progress_unique();
+
+        upgrade_mod_savepoint(true, 2026122300, 'flexbook');
+    }
+
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing.
     // Say so while the administrator is looking at the upgrade output.
     flexbook_report_unactivated_contenttypes($OUTPUT);

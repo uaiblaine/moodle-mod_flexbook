@@ -18,6 +18,7 @@ namespace mod_flexbook;
 
 use mod_flexbook\local\reconciler_state;
 use mod_flexbook\tests\fixtures\completion_lock_probe;
+use mod_flexbook\tests\fixtures\duplicate_progress;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use mod_flexbook\tests\fixtures\throwing_lock_factory;
 use mod_flexbook\tests\fixtures\tracking_lock_factory;
@@ -35,6 +36,7 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/recording_lock_factor
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/throwing_lock_factory.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/tracking_lock_factory.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/completion_lock_probe.php');
+require_once(__DIR__ . '/fixtures/duplicate_progress.php');
 
 /**
  * The reconciler's scheduling at scale: windows, watermark, cursor, retry list, and the command line.
@@ -50,6 +52,7 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/completion_lock_probe
 #[CoversFunction('xmldb_flexbook_upgrade')]
 #[CoversMethod(\mod_flexbook\util::class, 'delete_completion_data')]
 final class completion_reconciler_test extends \advanced_testcase {
+    use duplicate_progress;
     use flexbook_fixture;
 
     /**
@@ -61,6 +64,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         global $CFG;
         unset($CFG->lock_factory);
         throwing_lock_factory::$failon = [];
+        $this->forbid_duplicate_progress();
         parent::tearDown();
     }
 
@@ -77,7 +81,7 @@ final class completion_reconciler_test extends \advanced_testcase {
         global $DB;
         $ids = [];
         for ($i = 0; $i < $count; $i++) {
-            $ids[] = (int) $DB->insert_record('flexbook_completion', (object) array_merge([
+            $ids[] = $this->insert_progress_row((object) array_merge([
                 'cmid' => $flexbook->cmid,
                 'userid' => $userid,
                 'courseid' => $flexbook->courseid,
@@ -670,7 +674,7 @@ final class completion_reconciler_test extends \advanced_testcase {
             $this->assertSame($fields, $declared->getFields());
         }
         // Every later step ran too, the reconciler state's table among them, up to the last savepoint.
-        $this->assertEquals(2026112700, get_config('mod_flexbook', 'version'));
+        $this->assertEquals(2026122300, get_config('mod_flexbook', 'version'));
     }
 
     /**

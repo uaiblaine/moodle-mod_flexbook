@@ -16,14 +16,17 @@
 
 namespace mod_flexbook;
 
+use mod_flexbook\local\learner_results;
 use mod_flexbook\local\reconciler_state;
+use mod_flexbook\task\settle_merged_progress;
 use stdClass;
 
 /**
  * Merges duplicate flexbook_completion rows for one (course module, user).
  *
  * The rows exist because the existence check before an insert was answered by a read replica
- * that had not seen the first row yet; there is no unique index to stop the second. While both
+ * that had not seen the first row yet, before (cmid, userid) was unique; the upgrade that makes it
+ * unique runs this merge first, and leaves nothing for the nightly run to find. While both
  * exist, which one a learner's save or the report reaches is decided by whichever the query
  * returns first. The oldest row is the survivor, because that is the one
  * util::read_progress_from_primary() returns, so the rows a learner has been writing to since
@@ -807,30 +810,16 @@ class completion_reconciler {
     private static function after_commit(int $cmid, int $userid, array &$summary) {
         global $CFG;
 
-        $record = util::read_progress_from_primary($cmid, $userid);
+        require_once($CFG->libdir . '/completionlib.php');
         $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, IGNORE_MISSING);
-        if (!$record || !$cm) {
+        if (!$cm || !util::read_progress_from_primary($cmid, $userid)) {
             return;
         }
-        $inputs = util::get_completion_inputs($cmid);
-        util::push_grade_from_xp($cmid, $userid, $record->xp, array_sum($inputs['items']));
-        [$outcomedetails, $outcomecompleted] = \mod_interactivevideo\local\outcome_mapping::decode_progress($record);
-        \mod_interactivevideo\local\outcome_mapping::rate_user(
-            'flexbook',
-            (int) $cm->instance,
-            $userid,
-            \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cm->id),
-            $outcomedetails,
-            $outcomecompleted
-        );
+        $totalmax = (float) array_sum(util::get_completion_inputs($cmid)['items']);
+        learner_results::derive($cm, $userid, $totalmax, COMPLETION_UNKNOWN);
         if ((int) $cm->completion !== COMPLETION_TRACKING_AUTOMATIC) {
             return;
         }
-        require_once($CFG->libdir . '/completionlib.php');
-        if (util::uses_read_replica()) {
-            util::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
-        }
-        (new \completion_info(get_course($cm->course)))->update_state($cm, COMPLETION_UNKNOWN, $userid);
         $summary['stateupdated']++;
     }
 
@@ -855,6 +844,88 @@ class completion_reconciler {
             self::after_commit($cmid, $userid, $summary);
         }
         return $removed;
+    }
+
+    /**
+     * Merge the rows of every learner who has more than one in an activity, for the upgrade that makes the pair unique.
+     *
+     * Only the rows: what follows a merge ({@see self::settle()}) is queued for cron, and before the first merge. A
+     * learner whose lock stays busy, or whose merge fails, stops the upgrade with the pair named, because the index
+     * cannot be built over two rows and choosing one of them would lose what the other holds; the next attempt no
+     * longer finds the learners merged by then, and their work has to be on the queue already.
+     *
+     * @param callable|null $report Called as $report(string $message).
+     * @return array [course module id, user id] of each learner merged.
+     */
+    public static function merge_every_duplicate(?callable $report = null): array {
+        global $DB;
+
+        // Read whole before the first merge: the merges write to the table being read.
+        $pairs = [];
+        $rows = $DB->get_recordset_sql(
+            "SELECT cmid, userid
+               FROM {flexbook_completion}
+           GROUP BY cmid, userid
+             HAVING COUNT(1) > 1"
+        );
+        foreach ($rows as $row) {
+            $pairs[] = [(int) $row->cmid, (int) $row->userid];
+        }
+        $rows->close();
+        settle_merged_progress::queue($pairs);
+
+        foreach ($pairs as [$cmid, $userid]) {
+            upgrade_set_timeout();
+            try {
+                $removed = self::merge_rows($cmid, $userid, false, $report);
+            } catch (\Throwable $e) {
+                throw new \moodle_exception(
+                    'duplicateprogress',
+                    'mod_flexbook',
+                    '',
+                    (object) ['cmid' => $cmid, 'userid' => $userid],
+                    $e->getMessage()
+                );
+            }
+            if ($removed === null) {
+                throw new \moodle_exception(
+                    'duplicateprogress',
+                    'mod_flexbook',
+                    '',
+                    (object) ['cmid' => $cmid, 'userid' => $userid],
+                    'lock busy'
+                );
+            }
+        }
+        return $pairs;
+    }
+
+    /**
+     * Do what follows a merge for the learners merge_every_duplicate() queued, one failing learner not stopping the rest.
+     *
+     * @param array $pairs [course module id, user id] pairs.
+     * @param callable|null $report Called as $report(string $message).
+     * @return void
+     * @throws \Throwable The last failure, once every learner has been tried.
+     */
+    public static function settle(array $pairs, ?callable $report = null): void {
+        $summary = self::empty_summary();
+        $failure = null;
+        foreach ($pairs as [$cmid, $userid]) {
+            if ((int) $userid <= 0) {
+                // A row an old restore stored for a user it could not map: nobody's grade.
+                continue;
+            }
+            try {
+                self::after_commit((int) $cmid, (int) $userid, $summary);
+            } catch (\Throwable $e) {
+                self::note_failure($summary, $report, (int) $cmid, (int) $userid, $e, true);
+                $failure = $e;
+            }
+        }
+        if ($failure) {
+            throw $failure;
+        }
     }
 
     /**

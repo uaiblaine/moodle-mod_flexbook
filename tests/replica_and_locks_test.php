@@ -17,6 +17,7 @@
 namespace mod_flexbook;
 
 use mod_flexbook\external\actions;
+use mod_flexbook\tests\fixtures\duplicate_progress;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use mod_flexbook\tests\fixtures\recording_lock_factory;
 use mod_flexbook\tests\fixtures\throwing_lock_factory;
@@ -32,6 +33,7 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/recording_lock_factory.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/unavailable_lock_factory.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/throwing_lock_factory.php');
+require_once(__DIR__ . '/fixtures/duplicate_progress.php');
 
 /**
  * Reads that decide a write go to the primary, and the writers that had no lock now hold one.
@@ -60,6 +62,7 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/throwing_lock_factory
 #[CoversClass(\mod_flexbook\completion_reconciler::class)]
 #[CoversClass(\mod_flexbook\task\reconcile_completion::class)]
 final class replica_and_locks_test extends \advanced_testcase {
+    use duplicate_progress;
     use flexbook_fixture;
 
     /**
@@ -70,6 +73,7 @@ final class replica_and_locks_test extends \advanced_testcase {
     protected function tearDown(): void {
         global $CFG;
         unset($CFG->lock_factory);
+        $this->forbid_duplicate_progress();
         parent::tearDown();
     }
 
@@ -97,7 +101,7 @@ final class replica_and_locks_test extends \advanced_testcase {
      */
     private function insert_completion(\stdClass $flexbook, int $userid, array $fields = []): int {
         global $DB;
-        return (int) $DB->insert_record('flexbook_completion', (object) array_merge([
+        return $this->insert_progress_row((object) array_merge([
             'cmid' => $flexbook->cmid,
             'userid' => $userid,
             'courseid' => $flexbook->courseid,
@@ -205,9 +209,10 @@ final class replica_and_locks_test extends \advanced_testcase {
     public function test_every_update_state_is_pinned(): void {
         foreach (
             [
-                'classes/util.php' => 4,
+                'classes/util.php' => 0,
+                'classes/local/learner_results.php' => 1,
                 'classes/external/actions.php' => 1,
-                'classes/completion_reconciler.php' => 1,
+                'classes/completion_reconciler.php' => 0,
             ] as $file => $expected
         ) {
             $source = file_get_contents(__DIR__ . '/../' . $file);
