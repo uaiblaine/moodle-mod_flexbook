@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Removed (version `2026122301`)
+
+- **The nightly search for duplicate progress rows.** Since `2026122300` the database refuses a learner's second row in
+  an activity, so the search could no longer find anything. Gone with it: the scheduled task _Merge duplicate Flexbook
+  progress records_ (`\mod_flexbook\task\reconcile_completion`), the script `cli/reconcile_completion.php`, the setting
+  _Progress merge: windows per run_ (`reconcilemaxwindows`), the table `flexbook_reconcile` with its privacy declaration,
+  and the index on `(timecreated, id)` of `flexbook_completion`, which only the search used. A cron or script of the site
+  that calls the command line script has to stop calling it.
+- The merge itself stays: the upgrade to `2026122300` runs it on a site that comes from any older version.
+- Learners the nightly task had merged but not yet graded are handed to the ad hoc task `settle_merged_progress` before
+  its table is dropped.
+
+### Changed (version `2026122301`)
+
+- When the upgrade stops at a learner whose progress rows cannot be merged, the message says why, instead of naming the
+  script that is gone.
+
 ### Fixed (version `2026122300`)
 
 - **The grade follows the stored progress when two requests of one learner cross.** The grade was written after the

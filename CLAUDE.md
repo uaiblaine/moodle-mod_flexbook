@@ -7,7 +7,7 @@ repeat them here. This file keeps only what is true for this plugin.
 
 Plugin context: a Moodle **activity module** ("Flexbook") that presents a
 sequence of interactions — rich text, quizzes, embedded content — as a
-navigable book, tracking per-learner completion and XP. It owns five tables
+navigable book, tracking per-learner completion and XP. It owns six tables
 (`flexbook`, `flexbook_items`, `flexbook_completion`, `flexbook_log`,
 `flexbook_settings`, `flexbook_defaults`) and its interaction types are
 separate `local_iv*` plugins shared with `mod_interactivevideo`. Supports
@@ -211,8 +211,13 @@ load at all** — see the dependency gotcha below.
 - **One progress row per (cmid, userid), unique in the database since 2026122300**,
   as in Interactive Video (its `CLAUDE.md` says how the upgrade step works and why).
   `util::create_progress()` answers a refused insert with the row that won, so a new
-  insert into `flexbook_completion` goes through it. A test that needs two rows for a
-  learner uses `tests/fixtures/duplicate_progress.php`.
+  insert into `flexbook_completion` goes through it. Nothing searches for duplicates
+  any more (the nightly task went in 2026122301): `completion_reconciler` is only the
+  merge the 2026122300 step runs, for a site coming from any older version, and
+  `settle()`, which the ad hoc task `settle_merged_progress` runs after it. The plugin
+  has no `db/tasks.php`; core drops the old task's row at the upgrade. A test that needs
+  two rows for a learner uses `tests/fixtures/duplicate_progress.php`, and its
+  `merge_duplicates()` to merge them.
 
 - **Authorisation is evaluated against the record, never against the
   `contextid` in the request.** Every web service accepts one and it decides

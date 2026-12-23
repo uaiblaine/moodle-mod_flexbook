@@ -37,13 +37,15 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\CoversMethod;
 
 /**
- * One progress row per learner and activity: the unique index, the upgrade that makes it, and a create that loses.
+ * One progress row per learner and activity: the unique index, the upgrade that makes it and the one that removes the
+ * nightly search for duplicates, and a create that loses.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 #[CoversFunction('flexbook_make_progress_unique')]
+#[CoversFunction('flexbook_queue_owed_progress')]
 #[CoversFunction('xmldb_flexbook_upgrade')]
 #[CoversClass(settle_merged_progress::class)]
 #[CoversClass(\mod_flexbook\completion_reconciler::class)]
@@ -72,6 +74,7 @@ final class unique_progress_test extends \advanced_testcase {
         unset($CFG->lock_factory);
         throwing_lock_factory::$failon = [];
         $this->forbid_duplicate_progress();
+        $this->drop_nightly_schema();
         parent::tearDown();
     }
 
@@ -127,20 +130,109 @@ final class unique_progress_test extends \advanced_testcase {
     }
 
     /**
-     * Run the plugin's upgrade from the version before the unique index.
+     * Run the plugin's upgrade, from the version before the unique index unless told otherwise.
      *
+     * @param int $from The version the site has.
      * @return void
      */
-    private function upgrade(): void {
-        set_config('version', 2026121001, 'mod_flexbook');
+    private function upgrade(int $from = 2026121001): void {
+        set_config('version', $from, 'mod_flexbook');
         ob_start();
         try {
-            xmldb_flexbook_upgrade(2026121001);
+            xmldb_flexbook_upgrade($from);
         } finally {
             ob_end_clean();
             // As core does when the upgrade ends; a merge extends its time limit, which marks the site as upgrading.
             unset_config('upgraderunning');
         }
+    }
+
+    /**
+     * The table and the index of the nightly search, as a site at 2026122300 has them.
+     *
+     * @return void
+     */
+    private function create_nightly_schema(): void {
+        global $DB;
+        // Changing the schema commits MariaDB's transaction.
+        $this->preventResetByRollback();
+        $dbman = $DB->get_manager();
+        $table = new \xmldb_table('flexbook_reconcile');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('name', XMLDB_TYPE_CHAR, '64', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('cmid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('value', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL, null, null);
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_index('name', XMLDB_INDEX_UNIQUE, ['name']);
+        $dbman->create_table($table);
+        $dbman->add_index(new \xmldb_table('flexbook_completion'), $this->nightly_index());
+    }
+
+    /**
+     * Drop what create_nightly_schema() made and a failed test left; for tearDown().
+     *
+     * @return void
+     */
+    private function drop_nightly_schema(): void {
+        global $DB;
+        $dbman = $DB->get_manager();
+        if ($dbman->table_exists('flexbook_reconcile')) {
+            $dbman->drop_table(new \xmldb_table('flexbook_reconcile'));
+        }
+        $table = new \xmldb_table('flexbook_completion');
+        if ($dbman->index_exists($table, $this->nightly_index())) {
+            $dbman->drop_index($table, $this->nightly_index());
+        }
+    }
+
+    /**
+     * The index the nightly search walked.
+     *
+     * @return \xmldb_index
+     */
+    private function nightly_index(): \xmldb_index {
+        return new \xmldb_index('timecreatedid', XMLDB_INDEX_NOTUNIQUE, ['timecreated', 'id']);
+    }
+
+    /**
+     * Where this plugin's tables differ from install.xml, a table of the plugin that it does not declare included.
+     *
+     * @return array Table name => differences, as core's schema check words them.
+     */
+    private function schema_differences(): array {
+        global $CFG, $DB;
+        $xmldb = new \xmldb_file($CFG->dirroot . '/mod/flexbook/db/install.xml');
+        $this->assertTrue($xmldb->loadXMLStructure());
+        return array_filter(
+            $DB->get_manager()->check_database_schema($xmldb->getStructure()),
+            fn($table) => $table === 'flexbook' || str_starts_with($table, 'flexbook_'),
+            ARRAY_FILTER_USE_KEY
+        );
+    }
+
+    /**
+     * A list in order, for a comparison that does not depend on it.
+     *
+     * @param array $values The values.
+     * @return array
+     */
+    private function sorted(array $values): array {
+        sort($values);
+        return $values;
+    }
+
+    /**
+     * The names of the plugin's settings that belonged to the nightly search.
+     *
+     * @return array
+     */
+    private function nightly_settings(): array {
+        return array_values(array_filter(
+            array_keys((array) get_config('mod_flexbook')),
+            fn($name) => str_starts_with($name, 'reconcile')
+        ));
     }
 
     /**
@@ -246,6 +338,11 @@ final class unique_progress_test extends \advanced_testcase {
         } catch (\moodle_exception $e) {
             $this->assertSame('duplicateprogress', $e->errorcode);
             $this->assertStringContainsString((string) $data->student->id, $e->getMessage());
+            $this->assertStringContainsString(
+                get_string('duplicateprogressbusy', 'mod_flexbook'),
+                $e->getMessage(),
+                'the reason is not named'
+            );
         }
         $this->assertSame(2, $DB->count_records('flexbook_completion', ['cmid' => $data->key]));
         $this->assertFalse($this->pair_is_unique());
@@ -273,6 +370,7 @@ final class unique_progress_test extends \advanced_testcase {
             $this->fail('the upgrade went on over two rows');
         } catch (\moodle_exception $e) {
             $this->assertSame('duplicateprogress', $e->errorcode);
+            $this->assertStringContainsString('lock failure for', $e->getMessage(), 'the reason is not named');
         }
         $this->assertSame(2, $DB->count_records('flexbook_completion', ['cmid' => $stuck->key]));
 
@@ -315,6 +413,120 @@ final class unique_progress_test extends \advanced_testcase {
         $DB->import_record('course', $course);
         $task->execute();
         $this->assertEquals(100.0, $this->grade($broken), 'the run core repeats finishes the first');
+    }
+
+    /**
+     * The upgrade from the version that made the pair unique removes the nightly search: its table, its index, its
+     * settings and, through core, its scheduled task, customised by the site or not. Run again, it changes nothing.
+     *
+     * @return void
+     */
+    public function test_the_upgrade_removes_the_nightly_search(): void {
+        global $DB;
+        $this->assertSame([], $this->schema_differences(), 'the precondition: a new site matches install.xml');
+        $this->create_nightly_schema();
+        $this->assertSame(['flexbook_completion', 'flexbook_reconcile'], $this->sorted(array_keys($this->schema_differences())));
+        $settings = ['reconcile_cursor', 'reconcile_lastfull', 'reconcile_lastrun', 'reconcile_retry', 'reconcilemaxwindows'];
+        foreach ($settings as $name) {
+            set_config($name, '7', 'mod_flexbook');
+        }
+        $this->assertSame($settings, $this->sorted($this->nightly_settings()));
+        set_config('defaultbehavior', 'kept', 'mod_flexbook');
+        $progress = $DB->insert_record('flexbook_completion', (object) ['cmid' => 4242, 'userid' => 4243, 'timecreated' => 1]);
+        $DB->insert_record('task_scheduled', (object) [
+            'component' => 'mod_flexbook',
+            'classname' => '\mod_flexbook\task\reconcile_completion',
+            'minute' => '5',
+            'hour' => '3',
+            'day' => '*',
+            'month' => '*',
+            'dayofweek' => '*',
+            'customised' => 1,
+        ]);
+        $othertasks = $DB->count_records_select('task_scheduled', "component <> 'mod_flexbook'");
+
+        foreach (['first', 'again'] as $attempt) {
+            $this->upgrade(2026122300);
+            // What core does for a plugin after its upgrade.
+            \core\task\manager::reset_scheduled_tasks_for_component('mod_flexbook');
+
+            $this->assertSame([], $this->schema_differences(), $attempt);
+            $this->assertSame([], $this->nightly_settings(), $attempt);
+            $this->assertSame(0, $DB->count_records('task_scheduled', ['component' => 'mod_flexbook']), $attempt);
+            $this->assertEquals(2026122301, get_config('mod_flexbook', 'version'), $attempt);
+        }
+        $this->assertSame('kept', get_config('mod_flexbook', 'defaultbehavior'), 'the control: another setting stays');
+        $this->assertSame($othertasks, $DB->count_records('task_scheduled'), 'the control: the tasks of others stay');
+        $this->assertTrue($DB->record_exists('flexbook_completion', ['id' => $progress]));
+        $this->assertSame([], \core\task\manager::get_adhoc_tasks(settle_merged_progress::class), 'nothing was owed');
+    }
+
+    /**
+     * A learner whose rows the nightly task merged without writing the grade is graded after the upgrade drops the list
+     * that names them, wherever the site's version kept it.
+     *
+     * @return void
+     */
+    public function test_the_upgrade_does_what_the_retry_list_still_owed(): void {
+        global $DB;
+        $intable = $this->duplicated();
+        $insettings = $this->duplicated();
+        $this->merge_duplicates();
+        // The work those merges queued is what the nightly task failed to do.
+        $DB->delete_records('task_adhoc', ['component' => 'mod_flexbook']);
+        $this->create_nightly_schema();
+        $DB->insert_record('flexbook_reconcile', (object) ['name' => 'lastrun', 'value' => '1000']);
+        $DB->insert_record('flexbook_reconcile', (object) [
+            'name' => "retry:{$intable->key}:{$intable->student->id}",
+            'cmid' => $intable->key,
+            'userid' => $intable->student->id,
+            'value' => json_encode(['n' => 1, 'post' => true]),
+        ]);
+        $list = ["{$insettings->key}:{$insettings->student->id}" => ['n' => 1, 'post' => true]];
+        set_config('reconcile_retry', json_encode($list), 'mod_flexbook');
+
+        $this->upgrade(2026122300);
+
+        $this->assertNull($this->grade($intable), 'the control: the upgrade itself grades nobody');
+        $this->assertNull($this->grade($insettings));
+        $this->run_all_adhoc_tasks();
+        $this->assertEquals(100.0, $this->grade($intable), 'the table\'s learner lost the grade owed');
+        $this->assertEquals(100.0, $this->grade($insettings), 'the settings\' learner lost the grade owed');
+    }
+
+    /**
+     * A site from before the plugin had any index on its progress rows ends with the schema of a new site, its duplicates
+     * merged; the lookup index is there for the merge when the upgrade stops at it.
+     *
+     * @return void
+     */
+    public function test_a_site_from_before_the_indexes_reaches_the_schema_of_a_new_one(): void {
+        global $CFG, $DB;
+        $data = $this->duplicated();
+        $DB->get_manager()->drop_index(
+            new \xmldb_table('flexbook_completion'),
+            new \xmldb_index('cmiduserid', XMLDB_INDEX_NOTUNIQUE, ['cmid', 'userid'])
+        );
+        set_config('reconcile_lastrun', '900', 'mod_flexbook');
+        $this->assertNull($this->pair_is_unique(), 'the precondition: no index on the pair');
+        $this->assertArrayHasKey('flexbook_completion', $this->schema_differences());
+
+        $CFG->lock_factory = '\\' . unavailable_lock_factory::class;
+        try {
+            $this->upgrade(2026101301);
+            $this->fail('the upgrade went on over two rows');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('duplicateprogress', $e->errorcode);
+        }
+        $this->assertFalse($this->pair_is_unique(), 'the merge ran without the lookup index');
+
+        unset($CFG->lock_factory);
+        $this->upgrade(2026101301);
+        $this->assertSame([], $this->schema_differences());
+        $this->assertTrue($this->pair_is_unique());
+        $this->assertSame([], $this->nightly_settings());
+        $this->assertSame(1, $DB->count_records('flexbook_completion', ['cmid' => $data->key]));
+        $this->assertEquals(2026122301, get_config('mod_flexbook', 'version'));
     }
 
     /**

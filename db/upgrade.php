@@ -76,18 +76,12 @@ function xmldb_flexbook_upgrade($oldversion) {
     }
 
     if ($oldversion < 2026101400) {
-        // The scheduled reconciler walks the rows created since its last run by (timecreated, id).
-        $table = new xmldb_table('flexbook_completion');
-        $index = new xmldb_index('timecreatedid', XMLDB_INDEX_NOTUNIQUE, ['timecreated', 'id']);
-        if (!$dbman->index_exists($table, $index)) {
-            $dbman->add_index($table, $index);
-        }
-
+        // Nothing to do: the index this step added is dropped by 2026122301.
         upgrade_mod_savepoint(true, 2026101400, 'flexbook');
     }
 
     if ($oldversion < 2026101401) {
-        // Every learner lookup, the reconciler's probe included, filters on (cmid, userid).
+        // Every learner lookup filters on (cmid, userid), those of the merge that 2026122300 runs included.
         $table = new xmldb_table('flexbook_completion');
         $pairindex = new xmldb_index('cmiduserid', XMLDB_INDEX_NOTUNIQUE, ['cmid', 'userid']);
         if (!$dbman->index_exists($table, $pairindex)) {
@@ -98,23 +92,7 @@ function xmldb_flexbook_upgrade($oldversion) {
     }
 
     if ($oldversion < 2026112008) {
-        // The reconciler's cursor, watermarks and retry list move out of plugin config, where each write invalidated
-        // the config cache on every node, into a table of their own. A site upgraded mid-period resumes it there.
-        $table = new xmldb_table('flexbook_reconcile');
-        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
-        $table->add_field('name', XMLDB_TYPE_CHAR, '64', null, XMLDB_NOTNULL, null, null);
-        $table->add_field('cmid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
-        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
-        $table->add_field('value', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL, null, null);
-        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
-        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
-        $table->add_index('name', XMLDB_INDEX_UNIQUE, ['name']);
-        if (!$dbman->table_exists($table)) {
-            $dbman->create_table($table);
-        }
-
-        \mod_flexbook\local\reconciler_state::migrate_from_config();
-
+        // Nothing to do: the table this step created and filled is dropped by 2026122301.
         upgrade_mod_savepoint(true, 2026112008, 'flexbook');
     }
 
@@ -131,6 +109,31 @@ function xmldb_flexbook_upgrade($oldversion) {
         flexbook_make_progress_unique();
 
         upgrade_mod_savepoint(true, 2026122300, 'flexbook');
+    }
+
+    if ($oldversion < 2026122301) {
+        // With the pair unique there is nothing to search for, so what the nightly search kept goes: its table, the index
+        // it walked, its setting and the settings that held its state before the table did. Core removes its task.
+        require_once(__DIR__ . '/upgradelib.php');
+        flexbook_queue_owed_progress();
+
+        $table = new xmldb_table('flexbook_reconcile');
+        if ($dbman->table_exists($table)) {
+            $dbman->drop_table($table);
+        }
+
+        $table = new xmldb_table('flexbook_completion');
+        $index = new xmldb_index('timecreatedid', XMLDB_INDEX_NOTUNIQUE, ['timecreated', 'id']);
+        if ($dbman->index_exists($table, $index)) {
+            $dbman->drop_index($table, $index);
+        }
+
+        $names = ['reconcilemaxwindows', 'reconcile_cursor', 'reconcile_lastrun', 'reconcile_lastfull', 'reconcile_retry'];
+        foreach ($names as $name) {
+            unset_config($name, 'mod_flexbook');
+        }
+
+        upgrade_mod_savepoint(true, 2026122301, 'flexbook');
     }
 
     // Enforcement is otherwise silent: an unactivated content type simply stops appearing.

@@ -26,9 +26,8 @@
 /**
  * Make (cmid, userid) unique on flexbook_completion: one progress row per learner and activity.
  *
- * The rows two requests once made for one learner are merged first, by the merge the reconciler runs. What follows a
- * merge (the grade, the outcomes, activity completion and its events) is left to an ad hoc task, since an upgrade
- * raises no events.
+ * The rows two requests once made for one learner are merged first. What follows a merge (the grade, the outcomes,
+ * activity completion and its events) is left to an ad hoc task, since an upgrade raises no events.
  *
  * The non-unique index on the same columns has to go before the unique one is added: index_exists() compares columns
  * and not uniqueness, so add_index() would refuse. Safe to run again after a failure at any point.
@@ -55,4 +54,31 @@ function flexbook_make_progress_unique(): int {
     $dbman->add_index($table, $index);
 
     return count($merged);
+}
+
+/**
+ * Queue what follows a merge for the learners the nightly merge had left on its retry list, before the list is dropped.
+ *
+ * A learner whose rows it merged but whose grade or completion it could not write has one row like anybody else, so the
+ * list is the only record that the work is owed. Doing it for a learner who is owed nothing is harmless.
+ *
+ * @return void
+ */
+function flexbook_queue_owed_progress(): void {
+    global $DB;
+
+    $pairs = [];
+    if ($DB->get_manager()->table_exists('flexbook_reconcile')) {
+        // The rows that name no learner are the walk's own state.
+        foreach ($DB->get_records_select('flexbook_reconcile', 'userid > 0', null, 'id', 'id, cmid, userid') as $row) {
+            $pairs[] = [(int) $row->cmid, (int) $row->userid];
+        }
+    }
+    // A site from before 2026112008 has the list as JSON in the plugin's configuration, keyed "cmid:userid".
+    $legacy = json_decode((string) get_config('mod_flexbook', 'reconcile_retry'), true);
+    foreach (array_keys(is_array($legacy) ? $legacy : []) as $key) {
+        [$cmid, $userid] = array_map('intval', explode(':', (string) $key) + [1 => 0]);
+        $pairs[] = [$cmid, $userid];
+    }
+    \mod_flexbook\task\settle_merged_progress::queue($pairs);
 }

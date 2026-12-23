@@ -1,7 +1,7 @@
-# DA_upgrade_adds_no_index: The upgrade step forgets the index.
+# UP15_nightly_table_kept: the upgrade leaves the table of the nightly search.
 # Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
-    $from = q~            $dbman->add_index($table, $index);
+    $from = q~            $dbman->drop_table($table);
 ~;
     $to = q~~;
 }
