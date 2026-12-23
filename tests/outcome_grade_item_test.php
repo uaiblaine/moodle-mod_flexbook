@@ -415,8 +415,6 @@ final class outcome_grade_item_test extends \advanced_testcase {
             [
                 'classes/local/cover.php',
                 'classes/util.php',
-                'classes/util.php',
-                'classes/util.php',
                 'view.php',
             ],
             $sites,

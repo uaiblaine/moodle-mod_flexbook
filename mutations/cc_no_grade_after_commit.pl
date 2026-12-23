@@ -1,8 +1,8 @@
-# CC_no_grade_after_commit: Write no grade after a merge.
+# CC_no_grade_after_commit: Write nothing after a merge.
 # Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
-    $from = q~        util::push_grade_from_xp($cmid, $userid, $record->xp, array_sum($inputs['items']));
+    $from0 = q~        learner_results::derive($cm, $userid, $totalmax, COMPLETION_UNKNOWN);
 ~;
-    $to = q~~;
+    $to0 = q~~;
 }
-s/\Q$from\E/$to/;
+s/\Q$from0\E/$to0/;

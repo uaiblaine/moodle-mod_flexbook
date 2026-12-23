@@ -84,6 +84,7 @@ $string['displaydescriptiononactivityheader'] = 'Display description on activity
 $string['distractionfreemode'] = 'Distraction-free mode';
 $string['draftsaved'] = 'Changes saved successfully.';
 $string['duo'] = 'Owl';
+$string['duplicateprogress'] = 'The progress rows of user {$a->userid} in activity {$a->cmid} could not be merged into one, so the upgrade stopped. Nothing was lost: run the upgrade again, or run mod/flexbook/cli/reconcile_completion.php first to see why.';
 $string['editinteractiontitle'] = 'Edit {$a->name}';
 $string['embedinteraction'] = 'Embedded interaction';
 $string['endscreen'] = 'End screen';

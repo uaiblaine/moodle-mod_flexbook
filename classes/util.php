@@ -16,6 +16,8 @@
 
 namespace mod_flexbook;
 
+use mod_flexbook\local\learner_results;
+
 defined('MOODLE_INTERNAL') || die();
 require_once($CFG->dirroot . '/mod/interactivevideo/locallib.php');
 
@@ -772,10 +774,9 @@ class util extends \interactivevideo_util {
     /**
      * Get the completion record for a user, creating it if it does not exist yet.
      *
-     * The create path is serialised per (cmid, userid) so two concurrent first-time requests cannot
-     * insert duplicate rows. There is intentionally no UNIQUE index on (cmid, userid) — adding one
-     * would need a dedupe migration on existing sites — so the lock is what enforces it. The common
-     * path (the record already exists) takes no lock and adds no cost.
+     * The create path is serialised per (cmid, userid), and the unique index on the pair holds when the
+     * lock does not: see create_progress(). The common path (the record already exists) takes no lock
+     * and adds no cost.
      *
      * @param int $cmid The course module id.
      * @param int $userid The user id.
@@ -815,9 +816,8 @@ class util extends \interactivevideo_util {
     /**
      * The completion row of one learner in one activity, read from the primary database.
      *
-     * For every caller whose answer decides a write. Duplicate rows, which replica lag made before
-     * these reads were routed, are tolerated here and merged by \mod_flexbook\completion_reconciler:
-     * the oldest row is the one the reconciler keeps, so it is the one returned.
+     * For every caller whose answer decides a write. The unique index allows one row; the order and the
+     * limit cost nothing and answer the row a merge keeps on a site whose upgrade has not run yet.
      *
      * @param int $cmid The course module id.
      * @param int $userid The user id.
@@ -842,17 +842,29 @@ class util extends \interactivevideo_util {
     }
 
     /**
-     * Insert an empty completion record. Callers must already hold the completion lock.
+     * Insert an empty completion record, or read the one another request inserted first.
+     *
+     * Callers hold the completion lock, except one that waited for it in vain. The unique index on
+     * (cmid, userid) refuses the second row of a pair, whoever holds the lock, and the loser goes on
+     * with the winner's row. Both drivers leave an open transaction usable after a refused insert.
      *
      * @param int $cmid The course module id.
      * @param int $userid The user id.
      * @param int $courseid The course id.
-     * @return \stdClass The created completion record.
+     * @return \stdClass The completion record.
+     * @throws \dml_write_exception When the insert failed for another reason.
      */
     protected static function create_progress($cmid, $userid, $courseid = 0) {
         global $DB;
         $record = self::transient_progress($cmid, $userid, $courseid);
-        $record->id = $DB->insert_record('flexbook_completion', $record);
+        try {
+            $record->id = $DB->insert_record('flexbook_completion', $record);
+        } catch (\dml_write_exception $e) {
+            $record = self::read_progress_from_primary($cmid, $userid);
+            if (!$record) {
+                throw $e;
+            }
+        }
         return $record;
     }
 
@@ -3008,53 +3020,30 @@ class util extends \interactivevideo_util {
             $lock->release();
         }
 
-        /* The gradebook and activity completion updates are deliberately outside the lock. Both
-           derive from committed state and are idempotent, while both can take seconds on a large
-           course — holding the lock across them would push concurrent savers into a lock timeout. */
+        /* The grade, the outcomes and activity completion are deliberately outside the completion lock: they can take
+           seconds on a large course, and holding it across them would push concurrent savers into a lock timeout.
+           They follow from the row as it is stored by then, read again under the learner's results lock, never from
+           $record: a save, a teacher's override or a deletion can have committed since the release above.
 
-        /* Update grade. The client's grade, grade item and course are never trusted: the grade item
-           is resolved from the activity itself and the raw grade derived from the stored XP. */
-        require_once($CFG->libdir . '/gradelib.php');
-        // Item number 0 is the activity's own grade item. Without it an activity
-        // with outcomes attached matches their grade items too, and fetch()
-        // throws on more than one match.
-        $gradeitemrecord = \grade_item::fetch([
-            'iteminstance' => $cm->instance,
-            'itemtype' => 'mod',
-            'itemmodule' => 'flexbook',
-            'itemnumber' => 0,
-            'courseid' => $courseid,
-        ]);
-        if ($gradeitemrecord) {
-            $grade = \mod_interactivevideo\report_helper::calculate_grade(
-                $record->xp,
-                array_sum($completionitems),
-                (float) $gradeitemrecord->grademax
-            );
-            $gradeitem = new \stdClass();
-            $gradeitem->userid = $userid;
-            $gradeitem->rawgrade = ($grade === null || $grade <= 0) ? null : $grade;
-            grade_update('mod/flexbook', $courseid, 'mod', 'flexbook', $cm->instance, 0, $gradeitem);
-
-            $record->grade = $grade;
-            $record->gradeiteminstance = $cm->instance;
-            $record->gradeitem = $gradeitem;
-        }
-
-        /* Rate the activity's outcomes from the stored progress, never from the request. $record holds
-           exactly the completeditems and completiondetails just committed under the lock, which are the
-           only two columns decode_progress() reads. Outside the lock for the reason the grade is: two
-           overlapping saves can leave the older one's ratings written last, the race grade_update()
-           above already has. */
-        [$outcomedetails, $outcomecompleted] = \mod_interactivevideo\local\outcome_mapping::decode_progress($record);
-        \mod_interactivevideo\local\outcome_mapping::rate_user(
-            'flexbook',
-            (int) $cm->instance,
+           A markdone can only move a rule towards complete, so update_state may take its early exit. The percentage
+           counts stored items against a denominator the save does not touch, reachend reads a column this path never
+           clears, and the content types' presence rules (local_ivquiz's completeexitquiz among them) look for a
+           detail entry that the save replaces rather than removes. Un-marking can regress and says so. A grade drop
+           is re-derived by core from grade_update() itself. */
+        require_once($CFG->libdir . '/completionlib.php');
+        $cminfo = get_fast_modinfo($courseid)->get_cm($cmid);
+        $updatestate = $updatestate && (int) $cminfo->completion === COMPLETION_TRACKING_AUTOMATIC;
+        $graded = learner_results::derive(
+            $cminfo,
             (int) $userid,
-            \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cm->id),
-            $outcomedetails,
-            $outcomecompleted
-        );
+            (float) array_sum($completionitems),
+            $updatestate ? ($markdone ? COMPLETION_COMPLETE : COMPLETION_UNKNOWN) : null
+        )->graded;
+        if ($graded) {
+            $record->grade = $graded['grade'];
+            $record->gradeiteminstance = $cm->instance;
+            $record->gradeitem = $graded['gradeitem'];
+        }
 
         // The screens showing these outcomes were rendered before this attempt, so hand
         // back the fresh standing for them to redraw with.
@@ -3065,32 +3054,10 @@ class util extends \interactivevideo_util {
             \context_module::instance((int) $cm->id)
         );
 
-        // Update completion state.
         if ($updatestate) {
-            $modinfo = get_fast_modinfo($courseid);
-            $cminfo = $modinfo->get_cm($cmid);
-            if ($cminfo->completion > 1) {
-                require_once($CFG->libdir . '/completionlib.php');
-                /* A real course record, not an id in a bare object: completion_info reads cacherev,
-                   and without it get_data fetches the course itself on every save. The user id is
-                   passed because this can be a teacher saving on a learner's behalf, and the
-                   unqualified call updated whoever was logged in. */
-                $completioninfo = new \completion_info(get_course($courseid));
-                /* The plugin's rules route their own reads; this is for core's read of the stored
-                   state it compares against, which only 5.2 can pin from outside the statement.
-                   grade_update() above can outlast the write-stamp on a large course, hence here. */
-                if (self::uses_read_replica()) {
-                    self::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
-                }
-                /* A markdone can only move a rule towards complete, so update_state may take its early
-                   exit. The percentage counts stored items against a denominator the save does not touch,
-                   reachend reads a column this path never clears, and the content types' presence rules
-                   (local_ivquiz's completeexitquiz among them) look for a detail entry that the save
-                   replaces rather than removes. Un-marking can regress and says so. A grade drop is
-                   re-derived by core from grade_update() itself. */
-                $completioninfo->update_state($cminfo, $markdone ? COMPLETION_COMPLETE : COMPLETION_UNKNOWN, $userid);
-                $record->overallcomplete = $completioninfo->internal_get_state($cminfo, $userid, null);
-            }
+            // For the learner named, who is not whoever is logged in when a teacher saves on their behalf.
+            $completioninfo = new \completion_info(get_course($courseid));
+            $record->overallcomplete = $completioninfo->internal_get_state($cminfo, $userid, null);
         }
 
         // The stored row's type, not the posted one: a forged label must not resync another item's score.
@@ -3479,6 +3446,29 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Derive the grade, the outcomes and activity completion of learners whose progress was deleted.
+     *
+     * With no progress left there is no grade and no evidence for an outcome. From the row as stored, so a save that
+     * started it again since keeps what it earned.
+     *
+     * @param int $cmid The course module id.
+     * @param array $userids The learners.
+     * @return void
+     */
+    private static function derive_after_deletion(int $cmid, array $userids): void {
+        global $CFG;
+        require_once($CFG->libdir . '/completionlib.php');
+        $cm = get_coursemodule_from_id('flexbook', $cmid);
+        if (!$cm) {
+            return;
+        }
+        $totalmax = (float) array_sum(self::get_completion_inputs($cmid)['items']);
+        foreach ($userids as $userid) {
+            learner_results::derive($cm, (int) $userid, $totalmax, COMPLETION_UNKNOWN);
+        }
+    }
+
+    /**
      * Delete progress by ID.
      *
      * @param int $contextid
@@ -3488,8 +3478,8 @@ class util extends \interactivevideo_util {
      * @return string
      */
     public static function delete_progress_by_id($contextid, $recordid, $courseid, $cmid) {
-        global $CFG, $DB;
-        // Read before the row goes, and from the primary: afterwards nothing says whose outcome ratings to clear.
+        global $DB;
+        // Read before the row goes, and from the primary: afterwards nothing says whose grade and outcome ratings to clear.
         $owner = self::read_from_primary(
             function () use ($DB, $recordid) {
                 return $DB->get_field('flexbook_completion', 'userid', ['id' => $recordid], IGNORE_MISSING);
@@ -3497,39 +3487,11 @@ class util extends \interactivevideo_util {
             'flexbook_completion'
         );
         $userids = self::delete_completion_row($contextid, $recordid);
-        // The row's own learner, whether or not they had logs: their activity completion read this row.
+        // The row's own learner, whether or not they had logs: their grade and activity completion read this row.
         if ($owner) {
             $userids = array_values(array_unique(array_merge($userids, [(int) $owner])));
-            /* With no progress left there is no grade. Before the completion state below, which a grade
-               condition derives from the gradebook. No XP and no maximum write a null raw grade. */
-            self::push_grade_from_xp($cmid, (int) $owner, 0.0, 0.0);
         }
-
-        // Update completion state.
-        $cm = get_coursemodule_from_id('flexbook', $cmid);
-        require_once($CFG->libdir . '/completionlib.php');
-        if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
-            $course = new \stdClass();
-            $course->id = $courseid;
-            $completion = new \completion_info($course);
-            foreach ($userids as $userid) {
-                /* Re-armed per user: the plugin's rules route their own reads, this is for core's read
-                   of the stored state it compares against. */
-                if (self::uses_read_replica()) {
-                    self::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
-                }
-                $completion->update_state($cm, null, $userid);
-            }
-        }
-        // With no progress left there is no evidence for any outcome.
-        if ($owner) {
-            \mod_interactivevideo\local\outcome_mapping::clear_user(
-                'flexbook',
-                (int) $cm->instance,
-                (int) $owner,
-                \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cmid)
-            );
-        }
+        self::derive_after_deletion((int) $cmid, $userids);
         return 'deleted';
     }
 
@@ -3543,8 +3505,8 @@ class util extends \interactivevideo_util {
      * @return string
      */
     public static function delete_progress_by_ids($contextid, $recordids, $courseid, $cmid) {
-        global $CFG, $DB;
-        // Read before the rows go, and from the primary: afterwards nothing says whose outcome ratings to clear.
+        global $DB;
+        // Read before the rows go, and from the primary: afterwards nothing says whose grade and outcome ratings to clear.
         $owners = array_column(
             self::read_from_primary(
                 function () use ($DB, $recordids) {
@@ -3566,32 +3528,7 @@ class util extends \interactivevideo_util {
         // Every row's own learner too, whether or not they had logs.
         $userids = array_values(array_unique(array_map('intval', array_merge($userids, $owners))));
 
-        // As in delete_progress_by_id(): the owners' grades go before their completion state is derived.
-        foreach (array_values(array_unique(array_map('intval', $owners))) as $userid) {
-            self::push_grade_from_xp($cmid, $userid, 0.0, 0.0);
-        }
-
-        // Update completion state.
-        $cm = get_coursemodule_from_id('flexbook', $cmid);
-        require_once($CFG->libdir . '/completionlib.php');
-        if ($cm->completion == COMPLETION_TRACKING_AUTOMATIC) {
-            $course = new \stdClass();
-            $course->id = $courseid;
-            $completion = new \completion_info($course);
-            foreach ($userids as $userid) {
-                /* Re-armed per user: the plugin's rules route their own reads, this is for core's read
-                   of the stored state it compares against. */
-                if (self::uses_read_replica()) {
-                    self::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
-                }
-                $completion->update_state($cm, null, $userid);
-            }
-        }
-        // With no progress left there is no evidence for any outcome.
-        $items = \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cmid);
-        foreach (array_values(array_unique($owners)) as $userid) {
-            \mod_interactivevideo\local\outcome_mapping::clear_user('flexbook', (int) $cm->instance, (int) $userid, $items);
-        }
+        self::derive_after_deletion((int) $cmid, $userids);
         return 'deleted';
     }
 
@@ -3771,42 +3708,17 @@ class util extends \interactivevideo_util {
             }
 
             self::delete_interaction_logs($userid, $itemid, $contextid, (int) $owner->cmid);
-            $earned = (float) $completion->xp;
-            $totalmax = array_sum($inputs['items']);
+            $totalmax = (float) array_sum($inputs['items']);
         } finally {
             $lock->release();
         }
 
-        // Outside the lock, for the reason save_progress keeps it there: derived from committed
-        // state, idempotent, and slow on a large course.
-        self::push_grade_from_xp((int) $owner->cmid, $userid, $earned, $totalmax);
-
-        // The interaction no longer counts, so the outcomes it fed are recomputed from what was written.
+        /* Outside the lock, for the reason save_progress keeps it there. UNKNOWN, because a clear only moves a rule away
+           from complete, and a COMPLETE hint lets update_state() exit early on a completion the learner no longer has. */
         $cm = get_coursemodule_from_id('flexbook', (int) $owner->cmid, 0, false, IGNORE_MISSING);
         if ($cm) {
-            [$outcomedetails, $outcomecompleted] = \mod_interactivevideo\local\outcome_mapping::decode_progress($completion);
-            \mod_interactivevideo\local\outcome_mapping::rate_user(
-                'flexbook',
-                (int) $cm->instance,
-                $userid,
-                \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cm->id),
-                $outcomedetails,
-                $outcomecompleted
-            );
-
-            /* After the grade, which a grade condition reads: core re-derives the activity's completion from the row
-               written above. UNKNOWN, because a clear only moves a rule away from complete, and a COMPLETE hint lets
-               update_state() exit early on a completion the learner no longer has. */
             require_once($CFG->libdir . '/completionlib.php');
-            if ((int) $cm->completion === COMPLETION_TRACKING_AUTOMATIC) {
-                // A real course record: completion_info reads its cacherev.
-                $completioninfo = new \completion_info(get_course($cm->course));
-                // For core's read of the stored state it compares against; the plugin's rules route their own.
-                if (self::uses_read_replica()) {
-                    self::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
-                }
-                $completioninfo->update_state($cm, COMPLETION_UNKNOWN, $userid);
-            }
+            learner_results::derive($cm, $userid, $totalmax, COMPLETION_UNKNOWN);
         }
 
         return json_encode(['id' => $id, 'itemid' => $itemid]);
@@ -3818,11 +3730,15 @@ class util extends \interactivevideo_util {
      * The grade item is resolved from the activity rather than accepted from a caller, and nothing
      * happens when the activity is not graded.
      *
+     * Only {@see learner_results::derive()} calls it, with the XP it read under the learner's results lock: a grade
+     * written from an XP read earlier can replace a newer one.
+     *
      * @param int $cmid The course module id.
      * @param int $userid The learner.
      * @param float $earned The earned XP.
      * @param float $totalmax The XP the activity's gradable interactions are worth in total.
-     * @return void
+     * @return array|null ['grade' => the scaled grade or null, 'gradeitem' => the grade object written], or null
+     *      when the activity is gone or has no grade item.
      */
     public static function push_grade_from_xp($cmid, $userid, $earned, $totalmax) {
         global $CFG;
@@ -3830,7 +3746,7 @@ class util extends \interactivevideo_util {
 
         $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, IGNORE_MISSING);
         if (!$cm) {
-            return;
+            return null;
         }
         // Item number 0 is the activity's own grade item. Without it an activity
         // with outcomes attached matches their grade items too, and fetch()
@@ -3843,13 +3759,14 @@ class util extends \interactivevideo_util {
             'courseid' => $cm->course,
         ]);
         if (!$gradeitem) {
-            return;
+            return null;
         }
         $grade = \mod_interactivevideo\report_helper::calculate_grade($earned, $totalmax, (float) $gradeitem->grademax);
         $gradeobj = new \stdClass();
         $gradeobj->userid = $userid;
         $gradeobj->rawgrade = ($grade === null || $grade <= 0) ? null : $grade;
         grade_update('mod/flexbook', $cm->course, 'mod', 'flexbook', $cm->instance, 0, $gradeobj);
+        return ['grade' => $grade, 'gradeitem' => $gradeobj];
     }
 
     /**
@@ -3869,7 +3786,7 @@ class util extends \interactivevideo_util {
      * @return string JSON-encoded result.
      */
     public static function override_completion_xp($id, $itemid, $userid, $contextid, $newxp, $courseid = 0, $reportview = null) {
-        global $DB, $CFG;
+        global $DB;
 
         $record = $DB->get_record('flexbook_completion', ['id' => $id]);
         if (!$record) {
@@ -3884,7 +3801,6 @@ class util extends \interactivevideo_util {
         [$ownercm, $context] = self::resolve_cm_context($cmid);
         \mod_flexbook\local\coursestaff::require_staff($context, 'mod/flexbook:editreport');
         $contextid = $context->id;
-        $courseid = (int) $ownercm->course;
 
         // Gradable items for this activity (cmid here is the course module id).
         $items = (array) self::get_items($cmid, $contextid, true);
@@ -4009,38 +3925,10 @@ class util extends \interactivevideo_util {
             $lock->release();
         }
 
-        // Recalculate and update the gradebook grade, outside the lock: it derives from committed
-        // state, is idempotent, and can take seconds on a large course.
-        require_once($CFG->libdir . '/gradelib.php');
-        $instanceid = $ownercm->instance;
-        $grade = null;
-        // Item number 0 is the activity's own grade item. Without it an activity
-        // with outcomes attached matches their grade items too, and fetch()
-        // throws on more than one match.
-        $gradeitem = \grade_item::fetch([
-            'iteminstance' => $instanceid,
-            'itemtype' => 'mod',
-            'itemmodule' => 'flexbook',
-            'itemnumber' => 0,
-            'courseid' => $courseid,
-        ]);
-        if ($gradeitem) {
-            $grade = \mod_interactivevideo\report_helper::calculate_grade($earned, $totalmax, (float)$gradeitem->grademax);
-            $gradeobj = new \stdClass();
-            $gradeobj->userid = $userid;
-            $gradeobj->rawgrade = ($grade === null || $grade <= 0) ? null : $grade;
-            grade_update('mod/flexbook', $courseid, 'mod', 'flexbook', $instanceid, 0, $gradeobj);
-        }
-
-        // The override is the teacher's word on the score, so the outcomes follow it too.
-        \mod_interactivevideo\local\outcome_mapping::rate_user(
-            'flexbook',
-            (int) $instanceid,
-            (int) $userid,
-            $items,
-            $decodeddetails,
-            $completeditems
-        );
+        /* Outside the lock, for the reason save_progress keeps it there. The override is the teacher's word on the
+           score, so the grade and the outcomes follow it. */
+        $graded = learner_results::derive($ownercm, (int) $userid, (float) $totalmax)->graded;
+        $grade = $graded ? $graded['grade'] : null;
 
         return json_encode([
             'id' => $id,

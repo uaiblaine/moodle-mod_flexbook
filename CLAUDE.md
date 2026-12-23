@@ -197,6 +197,23 @@ load at all** — see the dependency gotcha below.
   accept one of those three. Handing `update_record()` a whole record read
   before a beacon landed puts the learner's reading position back.
 
+- **What follows the progress is written by `\mod_flexbook\local\learner_results::derive()`,
+  never by the writer.** The grade, the outcome ratings and core's completion come
+  after the completion lock, so two writers can reach them in the opposite order
+  of their commits; `derive()` reads the row again under the learner's results lock
+  (Interactive Video's `learner_results::serialise()`) and writes the three from it.
+  A new writer of a completion row calls it after its commit, with no completion lock
+  held; `learner_results_test::test_the_writers_of_a_grade_are_the_ones_known` fails on
+  a `grade_update()` elsewhere. `flexbook_update_grades()` is outside it: it writes
+  back the grades it read from the gradebook, so a save during a change of the
+  activity's settings can still be overwritten by the older one.
+
+- **One progress row per (cmid, userid), unique in the database since 2026122300**,
+  as in Interactive Video (its `CLAUDE.md` says how the upgrade step works and why).
+  `util::create_progress()` answers a refused insert with the row that won, so a new
+  insert into `flexbook_completion` goes through it. A test that needs two rows for a
+  learner uses `tests/fixtures/duplicate_progress.php`.
+
 - **Authorisation is evaluated against the record, never against the
   `contextid` in the request.** Every web service accepts one and it decides
   nothing: `classes/external/actions.php` resolves the course module from the
@@ -571,7 +588,7 @@ code loaded). Nothing in `db/`. Facts a future sync needs:
 
 Merged upstream `4fe6052` (their 1.6.2 security release "tie requests to the activity they were authorised for",
 renamed 1.7.1 with a Moodle 4.1 / PHP 7.4 pass). Version `2026121001`, release `1.7.1+`; `requires` and
-`supported` stay ours; the `mod_interactivevideo` floor is `2026121000`, upstream's (their IV 2.5.1, which the
+`supported` stay ours; the `mod_interactivevideo` floor was `2026121000`, upstream's (their IV 2.5.1, which the
 fork's IV has not merged yet: nothing here calls into it, so the number qualifies every fork release above it).
 Nothing in `db/` and no `amd/src`. Facts a future sync needs:
 

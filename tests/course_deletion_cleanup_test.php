@@ -167,7 +167,7 @@ final class course_deletion_cleanup_test extends \advanced_testcase {
         } finally {
             ob_end_clean();
         }
-        $this->assertEquals(2026112700, get_config('mod_flexbook', 'version'));
+        $this->assertEquals(2026122300, get_config('mod_flexbook', 'version'));
 
         $this->assertSame(0, $DB->count_records('flexbook_settings', ['courseid' => $gone]));
         $this->assertSame(0, $DB->count_records('flexbook_defaults', ['courseid' => $gone]));

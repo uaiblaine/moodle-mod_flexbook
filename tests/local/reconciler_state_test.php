@@ -21,6 +21,7 @@ use core_privacy\local\request\approved_userlist;
 use core_privacy\local\request\userlist;
 use mod_flexbook\completion_reconciler;
 use mod_flexbook\privacy\provider;
+use mod_flexbook\tests\fixtures\duplicate_progress;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use mod_flexbook\tests\fixtures\throwing_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -33,6 +34,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/recording_lock_factory.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/throwing_lock_factory.php');
+require_once(dirname(__DIR__) . '/fixtures/duplicate_progress.php');
 
 /**
  * The reconciler's working state in flexbook_reconcile, its move out of plugin config, the window cap, the
@@ -53,6 +55,7 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/throwing_lock_factory
 #[CoversFunction('flexbook_reset_userdata')]
 #[CoversClass(\mod_flexbook\hook_callbacks::class)]
 final class reconciler_state_test extends \advanced_testcase {
+    use duplicate_progress;
     use flexbook_fixture;
 
     /**
@@ -64,6 +67,7 @@ final class reconciler_state_test extends \advanced_testcase {
         global $CFG;
         unset($CFG->lock_factory);
         throwing_lock_factory::$failon = [];
+        $this->forbid_duplicate_progress();
         parent::tearDown();
     }
 
@@ -77,7 +81,7 @@ final class reconciler_state_test extends \advanced_testcase {
         global $DB;
         $userid = (int) $this->getDataGenerator()->create_user()->id;
         foreach ([1, 2] as $unused) {
-            $DB->insert_record('flexbook_completion', (object) [
+            $this->insert_progress_row((object) [
                 'cmid' => $flexbook->cmid,
                 'userid' => $userid,
                 'courseid' => $flexbook->courseid,
@@ -239,7 +243,7 @@ final class reconciler_state_test extends \advanced_testcase {
         }
 
         $this->assertTrue($dbman->table_exists($table));
-        $this->assertEquals(2026112700, get_config('mod_flexbook', 'version'));
+        $this->assertEquals(2026122300, get_config('mod_flexbook', 'version'));
         $xmldb = new \xmldb_file($CFG->dirroot . '/mod/flexbook/db/install.xml');
         $this->assertTrue($xmldb->loadXMLStructure());
         $declared = $xmldb->getStructure()->getTable(reconciler_state::TABLE);

@@ -136,7 +136,9 @@ below stays until one of the removals named for it happens.
   without `moodle/course:viewhiddenuserfields`; a custom profile field by its own visibility. The
   email address is shown only as such an identity field. It is open to `mod/flexbook:viewreport` only.
 - A scheduled task, `\mod_flexbook\task\reconcile_completion` (nightly), merges duplicate
-  `flexbook_completion` rows of one learner into one; it deletes nothing else. An interaction a teacher
+  `flexbook_completion` rows of one learner into one, which a site can hold only until the upgrade to
+  2026122300 makes them unique (an ad hoc task, `settle_merged_progress`, then writes their grades,
+  outcomes and completion); it deletes nothing else. An interaction a teacher
   or the learner cleared stays cleared through the merge unless the other row completed it again after
   the clear. A run reads at most `reconcilemaxwindows` windows of 1000 rows or 15 minutes, and keeps
   its place in `flexbook_reconcile` (`cli/reconcile_completion.php` runs it by hand, with

@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed (version `2026122300`)
+
+- **The grade follows the stored progress when two requests of one learner cross.** The grade was written after the
+  completion lock was released, from the XP the request had computed: two saves from two devices, or a save during a
+  teacher's XP override, clear or progress deletion, could leave the older grade, and with it the outcome ratings and the
+  activity completion. Every writer now goes through `\mod_flexbook\local\learner_results`, which reads the stored row
+  again under a lock of its own and writes the three from it. A grade that is already wrong is put right by the learner's
+  next save.
+- Rating a whole flexbook's outcomes after a mapping changes no longer puts back what a save made in the meantime had
+  written.
+- **One progress row per learner and activity, held by the database.** `(cmid, userid)` is unique on `flexbook_completion`.
+  The upgrade first merges the duplicate rows a site still has, as the nightly task does, and leaves their grades, outcomes
+  and activity completion to an ad hoc task (`settle_merged_progress`). A learner whose rows cannot be merged stops the
+  upgrade with nothing lost, and running it again continues. When two requests create the row at the same moment, even
+  without the lock, the second goes on with the first's row.
+- Restoring a backup that holds two progress rows for one learner keeps the one that shows more progress, with the logs of
+  both, and the progress of a user the restore cannot map is left out instead of being stored for nobody.
+- Requires the Interactive Video fork at `2026122300` or later.
+
 ### Fixed
 
 - **`util::quick_edit()` checks the interaction itself.** It trusted its only caller to have tied the item to the
