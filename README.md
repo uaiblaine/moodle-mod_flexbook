@@ -92,18 +92,15 @@ own configuration (`mod_flexbook/<name>`):
   learners may delete their own progress.
 - `reportfields` — the user fields the report and its export may show as columns. A cap, not a grant:
   a field reaches a viewer only when core would show it to them elsewhere. See "Data stored".
-- `reconcilemaxwindows` (_Progress merge: windows per run_, 500 by default, from 1 to 10000) — how
-  many windows of 1000 rows one nightly run of the progress merge task reads before it stops and
-  leaves the rest to the next night; it also stops after 15 minutes.
 
 The report's population limit and the outcome settings are read from mod_interactivevideo's own
 settings.
 
 ## Data stored ##
 
-Flexbook keeps its data in seven tables of its own, in Moodle's file storage, in the gradebook and
-in Moodle's caches. Apart from the progress merge's retry list, nothing expires on its own: everything
-below stays until one of the removals named for it happens.
+Flexbook keeps its data in six tables of its own, in Moodle's file storage, in the gradebook and
+in Moodle's caches. Nothing expires on its own: everything below stays until one of the removals
+named for it happens.
 
 | Table | What it keeps | Removed by |
 |---|---|---|
@@ -113,7 +110,6 @@ below stays until one of the removals named for it happens.
 | `flexbook_log` | One row per learner per interaction: what they answered or recorded (numbers, short texts and long texts the content type defines), with the files they attached | The same removals as `flexbook_completion`, row by row |
 | `flexbook_settings` | Per-course defaults for new activities (no user data) | Saving the defaults again replaces them; deleting the course; uninstalling the plugin |
 | `flexbook_defaults` | Per-course defaults for new interactions, by content type (no user data) | Resetting a content type's defaults; deleting the course; uninstalling the plugin |
-| `flexbook_reconcile` | The working state of the nightly _Merge duplicate Flexbook progress records_ task: where a run that stopped part-way resumes (`cursor`), when the last run and the last full weekly sweep began (`lastrun`, `lastfull`), and one row per learner whose merge failed (`retry:<course module>:<user>`: the activity, the user, the attempts so far and whether only the grade and completion update is left). At most 500 learners | A retry entry when the merge succeeds or after five nightly runs that failed; a privacy deletion for the learner or the activity. The rest stays while the plugin is installed |
 
 - **Files** (component `mod_flexbook`, in the activity's context): `intro`, `endscreentext` and
   `posterimage` of the activity; `content`, `itext1`-`itext3`, `asset` and `public` of each
@@ -135,23 +131,20 @@ below stays until one of the removals named for it happens.
   `moodle/site:viewuseridentity`; city and country unless `hiddenuserfields` hides them from a viewer
   without `moodle/course:viewhiddenuserfields`; a custom profile field by its own visibility. The
   email address is shown only as such an identity field. It is open to `mod/flexbook:viewreport` only.
-- A scheduled task, `\mod_flexbook\task\reconcile_completion` (nightly), merges duplicate
-  `flexbook_completion` rows of one learner into one, which a site can hold only until the upgrade to
-  2026122300 makes them unique (an ad hoc task, `settle_merged_progress`, then writes their grades,
-  outcomes and completion); it deletes nothing else. An interaction a teacher
-  or the learner cleared stays cleared through the merge unless the other row completed it again after
-  the clear. A run reads at most `reconcilemaxwindows` windows of 1000 rows or 15 minutes, and keeps
-  its place in `flexbook_reconcile` (`cli/reconcile_completion.php` runs it by hand, with
-  `--max-windows` for a cap of its own).
+- The plugin has no scheduled task. A learner has one `flexbook_completion` row per activity, which the
+  database enforces. A site that comes from a version before 2026122300 can hold more than one; the
+  upgrade merges them into the oldest, and an ad hoc task, `\mod_flexbook\task\settle_merged_progress`,
+  then writes the grades, outcomes and activity completion of the learners merged. An interaction a
+  teacher or the learner cleared stays cleared through the merge unless the other row completed it again
+  after the clear. If the rows of a learner cannot be merged, the upgrade stops, names the learner, the
+  activity and the cause, and continues from there when it is run again.
 
-**Privacy API.** The provider declares `flexbook_completion`, `flexbook_log`, `flexbook_reconcile`
-and the link to the gradebook. A data export carries, per activity, the learner's completion row, every
+**Privacy API.** The provider declares `flexbook_completion`, `flexbook_log` and the link to the
+gradebook. A data export carries, per activity, the learner's completion row, every
 log row with its files (each answer in its own folder, its links rewritten to the exported files) and the
-activity's own data. The progress merge's retry list is not exported: an entry says only that the
-learner's completion rows, exported with the rest, await a merge. A deletion request removes the
-learner's completion and log rows and their files, under the learner's own completion lock so a save in
-flight cannot write them back, and the learner's entries on the retry list. Deleting a whole activity
-context removes every learner's rows the same way.
+activity's own data. A deletion request removes the learner's completion and log rows and their files,
+under the learner's own completion lock so a save in flight cannot write them back. Deleting a whole
+activity context removes every learner's rows the same way.
 
 The files authors upload (an interaction's `content`, `itext1`-`itext3`, `asset` and `public`
 areas, and the activity's `intro`, `endscreentext` and `posterimage`, including the images content

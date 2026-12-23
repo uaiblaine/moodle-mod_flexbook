@@ -326,7 +326,7 @@ final class clear_and_unmark_test extends \advanced_testcase {
         }
         $this->setAdminUser();
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         foreach ($learners as $case => $userid) {
             $this->assertSame(1, $DB->count_records('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $userid]));
@@ -429,7 +429,7 @@ final class clear_and_unmark_test extends \advanced_testcase {
         }
         $this->setAdminUser();
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         $expected = [
             'clear below the threshold' => [25, 0],
@@ -594,7 +594,7 @@ final class clear_and_unmark_test extends \advanced_testcase {
             }
         }
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
         $this->assertDebuggingNotCalled();
 
         $merged = fn($learner) => $DB->get_record('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $learner]);

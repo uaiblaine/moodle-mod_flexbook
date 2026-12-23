@@ -365,10 +365,9 @@ final class learner_results_test extends \advanced_testcase {
         // The saves above were graded too, before the locks were tracked.
         self::$held = [];
 
-        $cmid = (int) $this->flexbook->cmid;
         match ($door) {
             'save' => $this->save($this->a),
-            'merge' => $this->assertSame(1, completion_reconciler::merge_pair($cmid, (int) $this->student->id)),
+            'merge' => completion_reconciler::settle($this->merge_duplicates()),
             'rate_all' => outcome_mapping::rate_all('flexbook', (int) $this->flexbook->id),
             default => $this->teacher($door),
         };

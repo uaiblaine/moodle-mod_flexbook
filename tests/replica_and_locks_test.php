@@ -20,7 +20,6 @@ use mod_flexbook\external\actions;
 use mod_flexbook\tests\fixtures\duplicate_progress;
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use mod_flexbook\tests\fixtures\recording_lock_factory;
-use mod_flexbook\tests\fixtures\throwing_lock_factory;
 use mod_flexbook\tests\fixtures\unavailable_lock_factory;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\CoversMethod;
@@ -32,7 +31,6 @@ require_once($CFG->libdir . '/completionlib.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/recording_lock_factory.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/unavailable_lock_factory.php');
-require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/throwing_lock_factory.php');
 require_once(__DIR__ . '/fixtures/duplicate_progress.php');
 
 /**
@@ -60,7 +58,6 @@ require_once(__DIR__ . '/fixtures/duplicate_progress.php');
 #[CoversMethod(\mod_flexbook\util::class, 'get_logs_by_userids')]
 #[CoversMethod(\mod_flexbook\util::class, 'save_progress')]
 #[CoversClass(\mod_flexbook\completion_reconciler::class)]
-#[CoversClass(\mod_flexbook\task\reconcile_completion::class)]
 final class replica_and_locks_test extends \advanced_testcase {
     use duplicate_progress;
     use flexbook_fixture;
@@ -177,8 +174,6 @@ final class replica_and_locks_test extends \advanced_testcase {
             'classes/form/settings_form.php' => ['util::read_from_primary(', 1],
             'classes/form/base_form.php' => ['util::read_from_primary(', 1],
             'classes/completion_reconciler.php' => ['util::read_from_primary(', 1],
-            // The reconciler's state decides where a run resumes and whom it retries.
-            'classes/local/reconciler_state.php' => ['util::read_from_primary(', 2],
         ];
         foreach ($files as $file => [$needle, $count]) {
             $source = file_get_contents(__DIR__ . '/../' . $file);
@@ -492,17 +487,7 @@ final class replica_and_locks_test extends \advanced_testcase {
     }
 
     /**
-     * The four counters of a reconciler summary these tests assert, in the order the summary holds them.
-     *
-     * @param array $summary What completion_reconciler::run() returned.
-     * @return array pairs, deduped, skipped and failed.
-     */
-    private function counts(array $summary): array {
-        return array_intersect_key($summary, array_flip(['pairs', 'deduped', 'skipped', 'failed']));
-    }
-
-    /**
-     * Two activities' worth of duplicated progress, for the reconciler.
+     * A learner's duplicated progress in an activity, beside another learner's single row.
      *
      * @return array [flexbook, items, learner, keep id, extra id, log id, bystander id]
      */
@@ -558,9 +543,8 @@ final class replica_and_locks_test extends \advanced_testcase {
         [$flexbook, [$one, $two], $user, $keep, $extra, $log, $bystander] = $this->duplicated_progress();
         $bystanderbefore = $DB->get_record('flexbook_completion', ['id' => $bystander]);
 
-        $summary = completion_reconciler::run();
+        $this->assertSame([[(int) $flexbook->cmid, (int) $user->id]], $this->merge_duplicates());
 
-        $this->assertSame(['pairs' => 1, 'deduped' => 1, 'skipped' => 0, 'failed' => 0], $this->counts($summary));
         $rows = $DB->get_records('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $user->id]);
         $this->assertSame([$keep], array_map('intval', array_keys($rows)));
         $merged = reset($rows);
@@ -577,104 +561,7 @@ final class replica_and_locks_test extends \advanced_testcase {
         $this->assertEquals($bystanderbefore, $DB->get_record('flexbook_completion', ['id' => $bystander]));
 
         // Idempotent: nothing left to merge.
-        $this->assertSame(
-            ['pairs' => 0, 'deduped' => 0, 'skipped' => 0, 'failed' => 0],
-            $this->counts(completion_reconciler::run())
-        );
-    }
-
-    /**
-     * A dry run reports the merge and writes nothing; a filter for another activity finds nothing.
-     *
-     * @return void
-     */
-    public function test_the_reconciler_dry_run_and_filter_write_nothing(): void {
-        global $DB;
-        $this->resetAfterTest();
-        [$flexbook, , $user, , $extra, $log] = $this->duplicated_progress();
-        $other = $this->create_flexbook();
-
-        $said = [];
-        $summary = completion_reconciler::run(0, true, function ($message) use (&$said) {
-            $said[] = $message;
-        });
-        $this->assertSame(1, $summary['deduped']);
-        $this->assertStringStartsWith('[DEDUPE]', $said[0]);
-        $this->assertSame(0, completion_reconciler::run($other->cmid)['pairs']);
-        $this->assertSame(2, $DB->count_records('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $user->id]));
-        $this->assertEquals($extra, $DB->get_field('flexbook_log', 'completionid', ['id' => $log]));
-
-        // The control: the same filter naming this activity merges.
-        $this->assertSame(1, completion_reconciler::run($flexbook->cmid)['deduped']);
-    }
-
-    /**
-     * A learner whose lock is busy is skipped and left for the next run.
-     *
-     * @return void
-     */
-    public function test_the_reconciler_skips_a_busy_learner(): void {
-        global $CFG, $DB;
-        $this->resetAfterTest();
-        [$flexbook, , $user] = $this->duplicated_progress();
-
-        $CFG->lock_factory = unavailable_lock_factory::class;
-        $this->assertSame(
-            ['pairs' => 1, 'deduped' => 0, 'skipped' => 1, 'failed' => 0],
-            $this->counts(completion_reconciler::run())
-        );
-        $this->assertSame(2, $DB->count_records('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $user->id]));
-
-        // The control: the lock free, the same run merges.
-        unset($CFG->lock_factory);
-        $this->assertSame(1, completion_reconciler::run()['deduped']);
-    }
-
-    /**
-     * The scheduled task runs the merge.
-     *
-     * @return void
-     */
-    public function test_the_task_merges_duplicates(): void {
-        global $DB;
-        $this->resetAfterTest();
-        [$flexbook, , $user] = $this->duplicated_progress();
-
-        $this->expectOutputRegex('/1 duplicated pair\(s\), 1 row\(s\) merged away/');
-        (new task\reconcile_completion())->execute();
-        $this->assertSame(1, $DB->count_records('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $user->id]));
-    }
-
-    /**
-     * A pair that throws is reported and counted, and the pairs after it are still merged.
-     *
-     * @return void
-     */
-    public function test_the_reconciler_carries_on_past_a_failing_pair(): void {
-        global $CFG, $DB;
-        $this->resetAfterTest();
-        [$flexbook, , $first] = $this->duplicated_progress();
-        $second = $this->getDataGenerator()->create_user();
-        $this->insert_completion($flexbook, (int) $second->id);
-        $this->insert_completion($flexbook, (int) $second->id);
-
-        $CFG->lock_factory = throwing_lock_factory::class;
-        throwing_lock_factory::$failon = ["completion_{$flexbook->cmid}_{$first->id}"];
-        $said = [];
-        try {
-            $summary = completion_reconciler::run(0, false, function ($message) use (&$said) {
-                $said[] = $message;
-            });
-        } finally {
-            throwing_lock_factory::$failon = [];
-        }
-
-        $this->assertSame(['pairs' => 2, 'deduped' => 1, 'skipped' => 0, 'failed' => 1], $this->counts($summary));
-        $this->assertSame(2, $DB->count_records('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $first->id]));
-        $this->assertSame(1, $DB->count_records('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $second->id]));
-        $failures = array_values(array_filter($said, fn($message) => strpos($message, '[FAIL]') === 0));
-        $this->assertCount(1, $failures);
-        $this->assertStringContainsString("userid={$first->id}", $failures[0]);
+        $this->assertSame([], $this->merge_duplicates());
     }
 
     /**
@@ -703,7 +590,7 @@ final class replica_and_locks_test extends \advanced_testcase {
         }
 
         $before = time();
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         $merged = $DB->get_record('flexbook_completion', ['cmid' => $flexbook->cmid, 'userid' => $reached->id], '*', MUST_EXIST);
         $this->assertEquals(100, $merged->completionpercentage);
@@ -731,7 +618,7 @@ final class replica_and_locks_test extends \advanced_testcase {
         $this->insert_completion($flexbook, (int) $earlier->id, ['timeended' => 500]);
         $this->insert_completion($flexbook, (int) $earlier->id, ['timeended' => 1000]);
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         $this->assertEquals(1000, $DB->get_field('flexbook_completion', 'timeended', [
             'cmid' => $flexbook->cmid, 'userid' => $later->id,
@@ -790,7 +677,7 @@ final class replica_and_locks_test extends \advanced_testcase {
             ['itemid' => $gradeitem->id, 'userid' => $user->id]
         ));
 
-        completion_reconciler::run();
+        completion_reconciler::settle($this->merge_duplicates());
 
         $this->assertEquals(3, $DB->get_field('grade_grades', 'finalgrade', [
             'itemid' => $gradeitem->id, 'userid' => $user->id,
@@ -845,7 +732,7 @@ final class replica_and_locks_test extends \advanced_testcase {
         $old = $this->insert_log($flexbook, (int) $user->id, (int) $item->id, $keep, 100, 'old');
         $new = $this->insert_log($flexbook, (int) $user->id, (int) $item->id, $extra, 200, 'new');
 
-        completion_reconciler::run();
+        $this->merge_duplicates();
 
         $logs = $DB->get_records('flexbook_log', ['annotationid' => $item->id], 'id ASC');
         $this->assertSame([$old, $new], array_map('intval', array_keys($logs)));

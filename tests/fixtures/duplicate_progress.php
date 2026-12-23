@@ -59,6 +59,23 @@ trait duplicate_progress {
     }
 
     /**
+     * Merge every learner's duplicate rows, as the upgrade to the unique index does.
+     *
+     * Only the rows: a test of the grade, the outcomes or the completion passes the answer to
+     * completion_reconciler::settle(), as the ad hoc task does.
+     *
+     * @return array [course module id, user id] of each learner merged.
+     */
+    protected function merge_duplicates(): array {
+        global $CFG;
+        require_once($CFG->libdir . '/upgradelib.php');
+        $pairs = \mod_flexbook\completion_reconciler::merge_every_duplicate();
+        // A merge extends the upgrade's time limit, which marks the site as upgrading until core ends the upgrade.
+        unset_config('upgraderunning');
+        return $pairs;
+    }
+
+    /**
      * Empty the table and make the pair unique again; for tearDown().
      *
      * @return void
