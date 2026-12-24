@@ -1001,18 +1001,21 @@ const init = async config => {
         try {
             // 1. Resolve special identifiers.
             let resolvedId = id;
+            // The sequence does not name the end screen, which comes after its last page.
+            const onendscreen = state.currentanno && state.currentanno.id == 'endscreen';
             if (id === 'endscreen') {
                 resolvedId = 'endscreen';
-            } else if (id === 'firstpage') {
+            } else if (id === 'firstpage' || id === 0) {
+                // The chapter plugin's heading over the pages before the first chapter carries the id 0.
                 resolvedId = state.sequence[0];
                 direction = 'next';
             } else if (id === 'previousinteraction') {
-                const index = state.currentanno ? state.sequence.indexOf(state.currentanno.id.toString()) : 0;
+                const index = onendscreen ? state.sequence.length : state.sequence.indexOf(String(state.currentanno?.id));
                 resolvedId = index > 0 ? state.sequence[index - 1] : state.sequence[0];
                 direction = 'prev';
             } else if (id === 'nextinteraction') {
                 const index = state.currentanno ? state.sequence.indexOf(state.currentanno.id.toString()) : -1;
-                resolvedId = (index < state.sequence.length - 1) ? state.sequence[index + 1] : 'endscreen';
+                resolvedId = (!onendscreen && index < state.sequence.length - 1) ? state.sequence[index + 1] : 'endscreen';
                 direction = 'next';
             }
 
@@ -1048,9 +1051,11 @@ const init = async config => {
                         }
                     } else {
                         // The target is gone (deleted, removed after completion or never copied): the ordinary neighbour
-                        // of the current page, or the first page when there is none.
+                        // of the current page, or the first page when there is none. On the end screen Back leads to the
+                        // last page, and Restart to the first one left.
                         const here = state.currentanno ? state.sequence.indexOf(String(state.currentanno.id)) : -1;
-                        const neighbour = direction === 'prev' ? Math.max(here - 1, 0) : here + 1;
+                        const before = onendscreen ? state.sequence.length : here;
+                        const neighbour = direction === 'prev' ? Math.max(before - 1, 0) : here + 1;
                         resolvedId = state.sequence[neighbour] || 'endscreen';
                     }
                 }
@@ -1354,7 +1359,7 @@ const init = async config => {
             // Mostly the Back button: a page that is gone leads to the one before, never forward.
             await navigateToInteraction(aid, false, 'prev');
         } else if (annotations.length > 0) {
-            await navigateToAnnotation(annotations[0].id);
+            await navigateToInteraction('firstpage');
         }
     });
 

@@ -107,12 +107,45 @@ final class player_controls_test extends \advanced_testcase {
     public function test_a_lost_target_leads_to_a_neighbour(): void {
         $search = $this->part('amd/src/view.js', '// 3. Handle non-existent', '// 4. Actual navigation');
         $this->assertStringNotContainsString('visibleAnnos[0]', $search);
-        $this->assertStringContainsString("direction === 'prev' ? Math.max(here - 1, 0) : here + 1", $search);
+        // Back from the end screen counts from the end of the book; Restart, which asks for "next", from its beginning.
+        $this->assertStringContainsString('const before = onendscreen ? state.sequence.length : here;', $search);
+        $this->assertStringContainsString("direction === 'prev' ? Math.max(before - 1, 0) : here + 1", $search);
         $this->assertStringContainsString("resolvedId = state.sequence[neighbour] || 'endscreen';", $search);
         $this->assertStringContainsString(
             "navigateToInteraction(aid, false, 'prev')",
             $this->part('amd/src/view.js', "addEventListener('popstate'", '});')
         );
+    }
+
+    /**
+     * A press that arrives while the end screen opens is answered from the end of the book, not from its first page.
+     *
+     * @return void
+     */
+    public function test_the_end_screen_comes_after_the_last_page(): void {
+        $special = $this->part('amd/src/view.js', '// 1. Resolve special identifiers.', '// 2. Normalize numeric ID.');
+        $this->assertStringContainsString("state.currentanno.id == 'endscreen';", $special);
+        $previous = $this->part('amd/src/view.js', "id === 'previousinteraction'", "id === 'nextinteraction'");
+        $this->assertStringContainsString('onendscreen ? state.sequence.length', $previous);
+        $next = $this->part('amd/src/view.js', "id === 'nextinteraction'", '// 2. Normalize numeric ID.');
+        $this->assertStringContainsString('!onendscreen && index < state.sequence.length - 1', $next);
+    }
+
+    /**
+     * The start of the book is asked for as the first page, never as a page that may be gone.
+     *
+     * @return void
+     */
+    public function test_the_start_of_the_book_is_its_first_page(): void {
+        // The heading the chapter plugin puts over the pages before the first chapter carries the id 0.
+        $this->assertStringContainsString(
+            "} else if (id === 'firstpage' || id === 0) {",
+            $this->part('amd/src/view.js', '// 1. Resolve special identifiers.', '// 2. Normalize numeric ID.')
+        );
+        // Back to the address the book was opened at, which names no page.
+        $back = $this->part('amd/src/view.js', "addEventListener('popstate'", "\n    });");
+        $this->assertStringContainsString("navigateToInteraction('firstpage')", $back);
+        $this->assertStringNotContainsString('annotations[0].id', $back);
     }
 
     /**
