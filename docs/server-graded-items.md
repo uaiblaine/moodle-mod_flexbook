@@ -44,8 +44,9 @@ default): **granting `:viewreport` without `:edit` to a learner-like role expose
   also refuse a type no enabled content type declares (`contenttypeunknown`). That matters more here
   than in the parent: Flexbook's completion items keep interactions of disabled types, so without it
   switching a grading type off would make its interactions writable from the browser.
-- A learner's `mod_flexbook_delete_own_completion_data`, where the activity offers it, still withdraws
-  a server-graded completion. It can only lose the learner their own grade.
+- A learner's `mod_flexbook_delete_own_completion_data` refuses a server-graded interaction with the same
+  `servergradeditem`. The activity's "Allow deleting own progress data" is wider on purpose, and its setting
+  says so: `mod_flexbook_delete_progress` then deletes the learner's whole row, server-graded results included.
 - The same clear refuses an interaction whose type keeps its own log rows (`is_log_owned_type()` on the
   stored type) with `moodle_exception('ownedlogitem', 'mod_flexbook')`: its records are withdrawn through
   the type's own services, or by a grader's `mod_flexbook_delete_completion_data`.

@@ -206,7 +206,7 @@ final class server_graded_items_test extends \advanced_testcase {
             $view,
             'view.php embeds the raw rows'
         );
-        $this->assertStringContainsString("['id' => 'annotations', 'content' => json_encode(\$items)]", $view);
+        $this->assertStringContainsString("['id' => 'annotations', 'content' => json_encode(\$items, \$jsonflags)]", $view);
 
         $embed = file_get_contents($CFG->dirroot . '/mod/flexbook/embed.php');
         $this->assertMatchesRegularExpression(
