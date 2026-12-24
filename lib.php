@@ -694,6 +694,9 @@ function flexbook_get_coursemodule_info($coursemodule) {
 
     $result = new cached_cm_info();
     $result->name = $interactive->name;
+    // Published to everybody who sees the activity on the course page, a learner it is still locked for included:
+    // core_course_get_contents returns all of it. The end screen therefore stays in the table, and the description
+    // is emptied for that learner in flexbook_cm_info_dynamic().
     $result->customdata['displayoptions'] = $interactive->displayoptions;
     $result->customdata['intro'] = $interactive->intro;
     $result->customdata['displayasstartscreen'] = $interactive->displayasstartscreen;
@@ -712,15 +715,6 @@ function flexbook_get_coursemodule_info($coursemodule) {
     }
     $result->customdata['type'] = $interactive->type;
     $context = context_module::instance($coursemodule->id);
-    $endcontent = file_rewrite_pluginfile_urls(
-        $interactive->endscreentext,
-        'pluginfile.php',
-        $context->id,
-        'mod_flexbook',
-        'endscreentext',
-        0
-    );
-    $result->customdata['endscreentext'] = $endcontent;
 
     // Poster image.
     $fs = get_file_storage();
@@ -741,7 +735,7 @@ function flexbook_get_coursemodule_info($coursemodule) {
 }
 
 /**
- * Implements the cm_info_dynamic hook to set a custom activity icon.
+ * Implements the cm_info_dynamic hook: what a locked activity publishes, and a custom activity icon.
  *
  * Called at render time (not cached) so it can use $OUTPUT. Sets the icon URL
  * based on the 'type' field stored in the Flexbook instance, allowing each
@@ -751,6 +745,12 @@ function flexbook_get_coursemodule_info($coursemodule) {
  * @return void
  */
 function flexbook_cm_info_dynamic(cm_info $cm) {
+    // Before the early returns: core_course_get_contents publishes the custom data of an activity whose restriction is
+    // only displayed. The key stays, because course formats read it. The method and not the property, which core
+    // refuses while dynamic data is being built.
+    if (!$cm->get_user_visible()) {
+        $cm->override_customdata('intro', '');
+    }
 
     $type = $cm->customdata['type'] ?? null;
     if (empty($type)) {
@@ -1058,7 +1058,8 @@ function flexbook_reset_userdata($data) {
         ];
     }
 
-    if ($data->reset_gradebook_grades) {
+    // An empty box is not submitted at all.
+    if (!empty($data->reset_gradebook_grades)) {
         $flexbooks = $DB->get_records('flexbook', ['course' => $courseid]);
         foreach ($flexbooks as $flexbook) {
             flexbook_grade_item_update($flexbook, 'reset');

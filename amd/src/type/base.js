@@ -35,6 +35,7 @@ import Templates from 'core/templates';
 import state from '../state';
 import {safeParse, getMoodleVersion, formatContent as formatFlexbookContent} from '../utils';
 import {patchReportViewXp} from 'mod_interactivevideo/report_view';
+import {createTooltips, hideTooltips, showTooltips} from 'mod_interactivevideo/bsplugin';
 import {isGlobalInteraction} from '../interaction-utils';
 import {shouldShowInstructions} from '../instructions';
 import {notifyFilterContentUpdated as notifyFilter} from 'core_filters/events';
@@ -738,6 +739,12 @@ export default class Base {
                         $title.addClass('bottom-header');
                     }
                     $title.html(await this.renderMessageTitle(annotation, playermode));
+                    // The title core's dialog was labelled by went with its header.
+                    if ($title.find(`#modal-title-${annotation.id}`).length > 0) {
+                        root.attr('aria-labelledby', `modal-title-${annotation.id}`);
+                    } else {
+                        root.removeAttr('aria-labelledby').attr('aria-label', safeParse(annotation.prop, {}).title || '');
+                    }
                 }
                 resolve(root);
             });
@@ -749,7 +756,7 @@ export default class Base {
 
         let root = await this.createModal(annotation);
         const $message = root.find(`#message[data-id="${annotation.id}"]`);
-        await self.applyContent(annotation, $message, log);
+        await self.presentContent(annotation, $message, log);
     }
 
     /**
@@ -876,14 +883,17 @@ export default class Base {
         const modal = root.data('modal');
         if (modal) {
             root.off(ModalEvents.hidden).on(ModalEvents.hidden, function() {
-                $('#annotation-modal').remove();
-                modal.destroy();
-
-                // 5. Dispatch closing events for target cleanup and canvas disposal
+                // 5. Dispatch closing events for target cleanup and canvas disposal. The listeners read the dialog, so they
+                // are told before it goes, unless it was completed with its answers: they would save over that work.
+                if (annotation?.completed && annotation.answerslogged !== false) {
+                    $('#annotation-modal').remove();
+                }
                 if (annotation && annotation.id) {
                     dispatchEvent('interactionclose', {annotation: annotation});
                     dispatchEvent('interactionrefresh', {annotation: annotation});
                 }
+                $('#annotation-modal').remove();
+                modal.destroy();
 
                 // 6. Restore background interaction context
                 if (previousAnno) {
@@ -899,7 +909,7 @@ export default class Base {
         }
 
         const $message = root.find(`#message[data-id="${annotation.id}"]`);
-        await self.applyContent(annotation, $message, log);
+        await self.presentContent(annotation, $message, log);
 
         // 7. Set up manual completion bindings for popup modal interaction if applicable
         if (annotation.hascompletion == 1 && annotation.completiontracking == 'manual') {
@@ -987,7 +997,7 @@ export default class Base {
 
         const $message = await self.handleInlineDisplay(annotation, messageTitle, $annotationcontent);
 
-        await self.applyContent(annotation, $message);
+        await self.presentContent(annotation, $message);
 
         // Set focus on the #message element
         $message[0].focus();
@@ -1022,16 +1032,15 @@ export default class Base {
                 $completiontoggle.before(infoIcon);
                 // Show and hide tooltip
                 const $tooltip = $message.find('#title .info');
-                $tooltip.tooltip('dispose');
                 setTimeout(() => {
-                    $tooltip.tooltip({
-                        container: $message,
+                    createTooltips($tooltip, {
+                        container: $message[0],
                         html: true,
                         trigger: 'hover',
                         placement: 'auto'
                     });
-                    $tooltip.tooltip('show');
-                    setTimeout(() => $tooltip.tooltip('hide'), 2000);
+                    showTooltips($tooltip);
+                    setTimeout(() => hideTooltips($tooltip), 2000);
                 }, 2000);
             }
         }
@@ -1147,6 +1156,53 @@ export default class Base {
     }
 
     /**
+     * Fill the page, or say in it that the content could not be fetched.
+     *
+     * Every applyContent() ends here, a content type's own included, as long as its promise rejects.
+     *
+     * @param {Object} annotation The annotation object
+     * @param {jQuery} $message The message element.
+     * @param {...*} args What else the type's applyContent() takes.
+     * @returns {Promise<void>}
+     */
+    async presentContent(annotation, $message, ...args) {
+        try {
+            await this.applyContent(annotation, $message, ...args);
+        } catch (error) {
+            window.console.error(error);
+            this.showContentError($message, () => {
+                $message.find('.modal-body').html('<div class="loader w-100 mt-5" aria-hidden="true"></div>');
+                $message.trigger('focus');
+                return this.presentContent(annotation, $message, ...args);
+            });
+        }
+    }
+
+    /**
+     * Say in an empty page that its content could not be fetched, and offer to try again.
+     *
+     * The strings come with the page (view.php): the connection may be what failed.
+     *
+     * @param {jQuery} $message The message element.
+     * @param {Function} retry What the button runs.
+     * @returns {void}
+     */
+    showContentError($message, retry) {
+        const $body = $message.find('.modal-body');
+        // An error after the content arrived leaves the content.
+        if ($body.text().trim() !== '' || $body.children().not('.loader').length > 0) {
+            return;
+        }
+        const $retry = $('<button type="button" class="btn btn-sm btn-danger"></button>')
+            .text(M.util.get_string('retry', 'core'));
+        $retry.on('click', retry);
+        $body.empty().append($('<div class="alert alert-danger m-3" role="alert"></div>').append(
+            $('<p class="mb-2"></p>').text(M.util.get_string('contentnotloaded', 'mod_interactivevideo')),
+            $retry
+        ));
+    }
+
+    /**
      * Method to handle automatic completion on view with required minimum time
      * @param {Object} annotation The annotation object
      * @returns {void}
@@ -1186,7 +1242,7 @@ export default class Base {
                     return;
                 }
                 attempts++;
-                await self.toggleCompletion(annotation.id, 'mark-done', 'automatic');
+                await self.toggleCompletion(annotation.id, 'mark-done', 'automatic', {quiet: true});
                 stop();
             } catch (error) {
                 if (left || attempts >= MAX_COMPLETION_ATTEMPTS) {
@@ -1313,9 +1369,10 @@ export default class Base {
      * @param {number} id The annotation id
      * @param {string} action The action to perform (mark-done, mark-undone)
      * @param {string} type The type of completion (manual, automatic)
-     * @param {{}} [details={}] Completion details
+     * @param {{}} [details={}] Completion details, and quiet, for a caller that says itself what a failed save means.
+     *     Among the details because the content types that override this method pass those on.
      * @param {boolean} [callback=true] Whether to trigger the completion callback
-     * @returns {Promise<string>}
+     * @returns {Promise<string>} Rejects when the server did not save it. The learner has been told, unless quiet.
      */
     // eslint-disable-next-line complexity
     async toggleCompletion(id, action, type = 'manual', details = {}, callback = true) {
@@ -1364,6 +1421,8 @@ export default class Base {
             completionDetails.reportView = details.reportView ||
                 `##${completiontime}|${duration}|${Number(completionDetails.xp)}`; // ## indicates new format.
         }
+        // A completion by view or by hand carries no answers: what is on the screen may still be saved as them.
+        thisItem.answerslogged = completionDetails.hasDetails === true;
         if (action == 'mark-done') {
             completedItems.push(id.toString());
             if (thisItem.earned > 0) { // In case of resubmission.
@@ -1383,7 +1442,8 @@ export default class Base {
         if (Number(this.completionpercentage) > 0) { // Completion percentage is set.
             completed = (completedItems.length / gradableitems.length) * 100 >= Number(this.completionpercentage) ? 1 : 0;
         } else {
-            completed = gradableitems.length == completedItems.length ? 1 : 0;
+            // A page left out because its content type did not load still has to be done.
+            completed = gradableitems.length == completedItems.length && !state.unloadedIncomplete ? 1 : 0;
         }
         let g = parseFloat((earnedXp / totalXp) * this.grademax).toFixed(2);
         if (isNaN(g) || !g || g < 0) {
@@ -1409,10 +1469,19 @@ export default class Base {
             courseid: this.course,
         };
 
-        const saveProgress = await Ajax.call([{
-            methodname: 'mod_flexbook_save_progress',
-            args: progressArgs,
-        }])[0];
+        let saveProgress;
+        try {
+            saveProgress = await Ajax.call([{
+                methodname: 'mod_flexbook_save_progress',
+                args: progressArgs,
+            }])[0];
+        } catch (error) {
+            // Told here, because a content type starts its save and goes on without waiting for it.
+            if (!details.quiet) {
+                this.notifyNotSaved(error);
+            }
+            throw error;
+        }
 
         /* Adopt the completion id the server just settled. The page reads it once at load, and a
            first read that could not take the learner's lock is answered with a record that has no
@@ -1508,7 +1577,7 @@ export default class Base {
             // Get the completed items
             const annoid = $toggle.data('id');
             try {
-                await self.toggleCompletion(annoid, action, 'manual');
+                await self.toggleCompletion(annoid, action, 'manual', {quiet: true});
                 if (self.isPreviewMode()) {
                     restore();
                 }
@@ -1836,6 +1905,8 @@ export default class Base {
     async getLogs(annotation, userids) {
         let self = this;
         userids = userids.join(',');
+        // Closed or refreshed a moment ago, the answers may still be on their way to the log read here.
+        await this.savingLog;
         let logs;
         try {
             logs = await Ajax.call([{
@@ -1899,7 +1970,7 @@ export default class Base {
     }
 
     async saveLog(annotation, data, userid, replaceexisting = 1) {
-        const log = await Ajax.call([{
+        const saving = Ajax.call([{
             methodname: 'mod_flexbook_save_log',
             args: {
                 contextid: M.cfg.contextid,
@@ -1910,7 +1981,9 @@ export default class Base {
                 cmid: this.cm,
             }
         }])[0];
-        return log;
+        // What getLogs() waits for: every save on its way, whatever comes of it.
+        this.savingLog = Promise.allSettled([this.savingLog, saving]);
+        return saving;
     }
 
     /**
@@ -1933,7 +2006,7 @@ export default class Base {
 
         try {
             if (!self.isEditMode() && !self.isPreviewMode()) {
-                await self.toggleCompletion(annotation.id, 'mark-undone', 'automatic', {}, false);
+                await self.toggleCompletion(annotation.id, 'mark-undone', 'automatic', {quiet: true}, false);
             }
 
             await Ajax.call([{
@@ -1951,6 +2024,9 @@ export default class Base {
             self.addNotification(await getString('progressdeleted', 'mod_flexbook'), 'success', '🗑️');
         } catch (error) {
             window.console.error(error);
+            // The server says why it refused; a lost connection says nothing.
+            self.addNotification(
+                escapeHtml(error?.message || M.util.get_string('completionreseterror', 'mod_interactivevideo')), 'danger');
         } finally {
             $message.find('[data-action="refresh"]').find('i').removeClass('fa-spin');
         }

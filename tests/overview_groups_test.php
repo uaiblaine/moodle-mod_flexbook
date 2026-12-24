@@ -26,7 +26,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
 
 /**
- * The counts on core's activity overview follow separate groups and the enrolments.
+ * The counts on core's activity overview follow separate groups and count the learners of the report.
  *
  * @package    mod_flexbook
  * @copyright  2026 Anderson Blaine
@@ -135,9 +135,9 @@ final class overview_groups_test extends \advanced_testcase {
      */
     public function test_separate_groups_narrow_the_counts(): void {
         $cm = $this->activity(SEPARATEGROUPS);
-        // Group A holds the tutor and two learners; the tutor is enrolled, so the denominator is three.
+        // Group A holds the tutor too, who is no learner.
         $this->assertSame(
-            ['started' => '2 / 3', 'completed' => '2 / 3', 'ended' => '2 / 3'],
+            ['started' => '2 / 2', 'completed' => '2 / 2', 'ended' => '2 / 2'],
             $this->counts($cm, $this->tutor)
         );
     }
@@ -149,8 +149,8 @@ final class overview_groups_test extends \advanced_testcase {
      */
     public function test_open_viewers_count_everyone(): void {
         $visible = $this->activity(VISIBLEGROUPS);
-        // Six enrolled: the tutor, the manager and four learners.
-        $everyone = ['started' => '4 / 6', 'completed' => '3 / 6', 'ended' => '3 / 6'];
+        // Six are enrolled: the tutor, the manager and four learners.
+        $everyone = ['started' => '4 / 4', 'completed' => '3 / 4', 'ended' => '3 / 4'];
         $this->assertSame($everyone, $this->counts($visible, $this->tutor));
 
         $separate = $this->activity(SEPARATEGROUPS);
@@ -171,11 +171,11 @@ final class overview_groups_test extends \advanced_testcase {
         $cm = $this->activity(SEPARATEGROUPS);
         $groupa = $DB->get_record('groups_members', ['userid' => $this->tutor->id], 'groupid', MUST_EXIST)->groupid;
 
-        // A member of the tutor's group whose enrolment is gone, and a never-enrolled user, both with rows.
+        // A member of the tutor's group whose enrolment is gone, and a learner of another course, both with rows.
         $leaver = $generator->create_user();
         $generator->enrol_user($leaver->id, $this->course->id);
         $generator->create_group_member(['groupid' => $groupa, 'userid' => $leaver->id]);
-        $stranger = $generator->create_user();
+        $stranger = $generator->create_and_enrol($generator->create_course(), 'student');
         foreach ([$leaver, $stranger] as $user) {
             $DB->insert_record('flexbook_completion', (object) [
                 'cmid' => $cm->id,
@@ -196,13 +196,60 @@ final class overview_groups_test extends \advanced_testcase {
         $generator->create_group_member(['groupid' => $groupa, 'userid' => $leaver->id]);
 
         $this->assertSame(
-            ['started' => '2 / 3', 'completed' => '2 / 3', 'ended' => '2 / 3'],
+            ['started' => '2 / 2', 'completed' => '2 / 2', 'ended' => '2 / 2'],
             $this->counts($cm, $this->tutor)
         );
         $this->assertSame(
-            ['started' => '4 / 6', 'completed' => '3 / 6', 'ended' => '3 / 6'],
+            ['started' => '4 / 4', 'completed' => '3 / 4', 'ended' => '3 / 4'],
             $this->counts($cm, $this->manager)
         );
+    }
+
+    /**
+     * The overview counts the people the report lists: staff who tried the activity are not among them, a learner of two
+     * groups is one, and a learner whose enrolment is suspended is still there.
+     *
+     * @return void
+     */
+    public function test_the_overview_counts_who_the_report_lists(): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $cm = $this->activity(SEPARATEGROUPS);
+        foreach ([$this->tutor, $this->manager] as $staff) {
+            $DB->insert_record('flexbook_completion', (object) [
+                'cmid' => $cm->id,
+                'userid' => $staff->id,
+                'timecreated' => time(),
+                'timecompleted' => time(),
+                'timeended' => time(),
+                'completeditems' => '[]',
+                'completiondetails' => '[]',
+                'completionpercentage' => 0,
+                'xp' => 0,
+            ]);
+        }
+        $groupb = groups_get_user_groups($this->course->id, $this->learners['b1']->id)[0][0];
+        $generator->create_group_member(['groupid' => $groupb, 'userid' => $this->tutor->id]);
+        $generator->create_group_member(['groupid' => $groupb, 'userid' => $this->learners['a1']->id]);
+        $generator->enrol_user($this->learners['none']->id, $this->course->id, 'student', 'manual', 0, 0, ENROL_USER_SUSPENDED);
+
+        $this->assertSame(
+            ['started' => '4 / 4', 'completed' => '3 / 4', 'ended' => '3 / 4'],
+            $this->counts($cm, $this->manager)
+        );
+        $this->assertCount(4, util::get_report_data_by_group($cm->id, 0, $cm->context->id, $this->course->id));
+        $this->assertSame(
+            ['started' => '3 / 3', 'completed' => '3 / 3', 'ended' => '3 / 3'],
+            $this->counts($cm, $this->tutor)
+        );
+
+        // Nobody is graded, so the report is empty.
+        set_config('gradebookroles', '');
+        $this->assertSame(
+            ['started' => '0 / 0', 'completed' => '0 / 0', 'ended' => '0 / 0'],
+            $this->counts($cm, $this->manager)
+        );
+        $this->assertCount(0, util::get_report_data_by_group($cm->id, 0, $cm->context->id, $this->course->id));
     }
 
     /**

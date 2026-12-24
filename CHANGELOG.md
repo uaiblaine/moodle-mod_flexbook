@@ -4,6 +4,66 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+Needs Interactive Video `2026122401`.
+
+### Fixed (version `2026122401`)
+
+- **Lowering the XP of a page no longer turns part of its answers into all of them.** Half the answers of a page counted in
+  full once the page was worth no more than the XP they had earned. They stay half, also after the learner's next save. The
+  XP a teacher set keeps its share too, whatever the numbers: 9 of 10 counts 4.5 of a lowered 5, and the report shows the same
+  4.5 once the learner saves the page again. Progress already stored follows at the learner's next save, and the grade can
+  then be lower. XP that a quiz rounded to a whole number, as quizzes did before version 2.0.0, keeps its rounding.
+- **An H5P completed by view or by hand saves the answers given on later visits too.** Only the visit that completed it did.
+- **The browser's Back button leaves a book that starts with a chapter not shown as a cover.** The chapter led forward again
+  each time. Back also passes such a chapter when the page after it is gone, or when it was pressed while a page was opening,
+  and it is free on a page that has to be completed before going on, as the book's own Back button is.
+- The course overview counts as students the learners the report lists. It counted teachers enrolled in the course as well.
+
+### Security and privacy (version `2026122400`)
+
+- **A locked activity no longer gives its end screen away.** Core's course contents service, which the Moodle App uses,
+  answers what the course cache holds of every activity a learner sees on the course page, one still closed by an access
+  restriction included. The end screen left the cache, and the description is empty for a learner the activity is closed for,
+  unless the restriction shows it on the course page. Code outside this plugin that read `customdata['endscreentext']` has to
+  read the activity's row.
+- **A teacher's XP stands.** After a teacher changed the XP of a page, the learner's next save of it put their own score back.
+  It is kept now, also when the learner takes the completion back or clears it and does the page again. A server-graded retake
+  that replaces the score still replaces it, a server-graded retake that fails ends it, and a teacher's own clear removes it.
+  The mark that shows an override in the report can no longer be sent by the browser. Update `local_ivquiz` with this version:
+  the release where a passing attempt always replaces the teacher's XP is the one that goes with it.
+
+### Fixed (version `2026122400`)
+
+- **The player and the report work on every page load.** They called Bootstrap's jQuery interface, which Moodle 5.3 does not
+  always register: on such a load a page with a minimum time stayed under the spinner, and Fullscreen, Share and the chapter
+  button did nothing. Every script now uses Bootstrap directly, through Interactive Video.
+- A page whose content cannot be fetched says so and offers to try again. It opened under an endless spinner, with no way on.
+- The pages of a content type that does not load are left out, with a notice, instead of stopping the book at the first of
+  them. The activity is not taken for complete while one of them is still to be done.
+- The report says so when its data does not come, and is shown without a content type that cannot start.
+- A completion that a content type sends by itself (H5P, a poll, a PDF) tells the learner when it was not saved, and so does a
+  deletion of the learner's own completion that failed. The message no longer needs the connection that was lost.
+- **Refresh keeps the unfinished answers of a page that saves them.** The page was taken away before the content type could
+  read them. The page comes back after the save it started, and a completed page that goes after completion is drawn again
+  instead of the next one opening. A page opened over another one saves its answers when it closes, too. So does a page
+  completed by view or by hand, whose completion carries no answers; answers a result brought with it are not written over.
+  An H5P page completed that way also needs the release of its content type that saves them: Interactive Video's content bank
+  from `2026122401`, `local_ivh5pupload` from `2026122400`.
+- Deleting the last page linked to an outcome removes the ratings that came from it. Ratings a teacher gave stay.
+- After a paste or the import of a pack, the editor opens a page with the targets it was stored with. Editing it before a
+  reload erased its "Jump to", or led it to the original page.
+- A course backup carries the images of the course's default end screen. They are restored with it, and left out of a course
+  that keeps its own defaults.
+- Links in a page's instructions, and in those of the course's defaults, lead to the copied course after a course copy.
+- A course reset without "Delete all grades" no longer raises a PHP warning.
+
+### Accessibility (version `2026122400`)
+
+- The list of content types in the editor and the titles of the report work from the keyboard.
+- The boxes of the report that select a learner, a page or a filter have names.
+- The full-screen book, a page opened over another, an interaction's report and the list of content types are dialogs with a
+  name. The end screen takes the focus when it opens, and so does a page the learner comes back to.
+
 ### Fixed (version `2026122302`)
 
 - **A page whose text holds an entity no longer empties the book.** The player, the editor and the report print their data

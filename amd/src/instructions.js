@@ -24,6 +24,7 @@
 import $ from 'jquery';
 import {get_string as getString} from 'core/str';
 import {notifyFilterContentUpdated} from 'core_filters/events';
+import {hideTooltips} from 'mod_interactivevideo/bsplugin';
 import {safeParse, formatContent, FORMAT_MOODLE, FORMAT_HTML} from './utils';
 import state from './state';
 
@@ -186,7 +187,7 @@ export const render = async(annotation) => {
     $(document).on('click.fb-instructions', '#instructions-toggle', function(e) {
         e.preventDefault();
         e.stopPropagation();
-        $(this).tooltip?.('hide');
+        hideTooltips($(this));
         togglePanel();
     });
 

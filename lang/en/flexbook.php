@@ -199,6 +199,7 @@ $string['pagecompleted'] = 'completed';
 $string['pagecounter'] = 'Page';
 $string['pagelocked'] = 'locked';
 $string['pagemoved'] = 'Moved to position {$a->position} of {$a->total}. Save to keep the new order.';
+$string['pagesnotloaded'] = 'Pages that could not be loaded: {$a}. They are missing from the book, so you are not asked to complete them now. Reload the page to get them.';
 $string['panda'] = 'Panda';
 $string['parrot'] = 'Parrot';
 $string['paste'] = 'Paste';

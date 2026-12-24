@@ -52,7 +52,7 @@ class backup_flexbook_activity_structure_step extends backup_activity_structure_
         // Get the columns from the flexbook_items table.
         $columns = $DB->get_columns('flexbook_items');
         $columns = array_keys($columns);
-        $columns = array_diff($columns, ['id']);
+        $columns = array_diff($columns, ['id', 'advanced']);
         $cbcolumns = [
             'cbname',
             'cbcontextid',
@@ -65,7 +65,7 @@ class backup_flexbook_activity_structure_step extends backup_activity_structure_
             'cbtimemodified',
             'cbfilecontenthash',
         ];
-        $columns = array_merge($columns, $cbcolumns);
+        $columns = array_merge($columns, $cbcolumns, [new backup_flexbook_json_element('advanced')]);
         $item = new backup_nested_element('item', ["id"], $columns);
 
         // Build the tree.

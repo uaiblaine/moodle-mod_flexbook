@@ -115,8 +115,47 @@ final class player_controls_test extends \advanced_testcase {
         $this->assertStringContainsString("direction === 'prev' ? Math.max(here - 1, 0) : here + 1", $search);
         $this->assertStringContainsString("resolvedId = state.sequence[neighbour] || 'endscreen';", $search);
         $this->assertStringContainsString(
-            "navigateToInteraction(aid, false, 'prev')",
+            "navigateToInteraction(aid, false, 'prev', true)",
             $this->part('amd/src/view.js', "addEventListener('popstate'", '});')
+        );
+    }
+
+    /**
+     * A navigation says which way it goes while it runs, however long it waited, and one the browser's history asked for
+     * adds nothing to that history. js/esm/tests/player.test.ts shows both.
+     *
+     * @return void
+     */
+    public function test_a_navigation_knows_its_way(): void {
+        $this->assert_before(
+            'state.direction = direction;',
+            '// 1. Resolve special identifiers.',
+            $this->part('amd/src/view.js', 'state.isTransitioning = true;', '// 2. Normalize numeric ID.')
+        );
+        $this->assertStringContainsString(
+            "window.history[replace ? 'replaceState' : 'pushState']({aid}, '', url);",
+            $this->part('amd/src/view.js', 'const setAddress = ', "\n    };")
+        );
+        $navigate = $this->part('amd/src/view.js', 'const navigateToInteraction = ', "\n    };");
+        $this->assertSame(2, substr_count($navigate, 'setAddress(resolvedId, replace);'));
+        $this->assertStringContainsString('pendingNavigation = {id, force, direction, replace};', $navigate);
+        $this->assertStringContainsString('queued.direction, queued.replace);', $navigate);
+        // A learner sent to the page to complete first goes the way they were going.
+        $this->assertStringContainsString(
+            'state.navigateToInteraction(incomplete.id, false, direction);',
+            $this->part('amd/src/view.js', 'const validateAnnotationAccess', "\n    };")
+        );
+    }
+
+    /**
+     * The player reads from the stored completion whether it brought the answers.
+     *
+     * @return void
+     */
+    public function test_a_stored_completion_says_whether_it_brought_the_answers(): void {
+        $this->assertStringContainsString(
+            'x.answerslogged = thisitem.hasDetails;',
+            $this->part('amd/src/view.js', 'if (completionitem) {', '} else {')
         );
     }
 
@@ -147,7 +186,7 @@ final class player_controls_test extends \advanced_testcase {
         );
         // Back to the address the book was opened at, which names no page.
         $back = $this->part('amd/src/view.js', "addEventListener('popstate'", "\n    });");
-        $this->assertStringContainsString("navigateToInteraction('firstpage')", $back);
+        $this->assertStringContainsString("navigateToInteraction('firstpage', false, 'prev', true)", $back);
         $this->assertStringNotContainsString('annotations[0].id', $back);
         // Restart is pressed on the end screen, from where a page that is gone leads nowhere.
         $restart = $this->part('amd/src/view.js', "'click', '#restart'", "\n    });");
@@ -184,7 +223,7 @@ final class player_controls_test extends \advanced_testcase {
      */
     public function test_a_completion_not_saved_is_told(): void {
         $manual = $this->part('amd/src/type/base.js', 'enableManualCompletion(annotation) {', '    /**');
-        $this->assertStringContainsString("await self.toggleCompletion(annoid, action, 'manual');", $manual);
+        $this->assertStringContainsString("await self.toggleCompletion(annoid, action, 'manual', {quiet: true});", $manual);
         $failed = strstr($manual, '} catch (error) {');
         $this->assertNotFalse($failed);
         $this->assertStringContainsString('restore();', $failed);
@@ -193,9 +232,136 @@ final class player_controls_test extends \advanced_testcase {
         $onview = $this->part('amd/src/type/base.js', 'async completiononview(annotation) {', '    /**');
         $this->assertSame(1, substr_count($onview, 'toggleCompletion('));
         $this->assert_before('if (saving) {', 'saving = true;', $onview);
-        $this->assert_before("await self.toggleCompletion(annotation.id, 'mark-done', 'automatic');", '} catch (error) {', $onview);
+        $this->assert_before(
+            "await self.toggleCompletion(annotation.id, 'mark-done', 'automatic', {quiet: true});",
+            '} catch (error) {',
+            $onview
+        );
         $this->assertStringContainsString('attempts >= MAX_COMPLETION_ATTEMPTS', $onview);
         $this->assertStringContainsString('self.notifyNotSaved(error);', $onview);
+    }
+
+    /**
+     * A content type that saves without waiting has the learner told, a page that cannot be drawn says so, and a content type
+     * that does not load takes its pages with it. How each behaves is in js/esm/tests/player.test.ts.
+     *
+     * @return void
+     */
+    public function test_what_fails_is_told(): void {
+        $save = $this->part('amd/src/type/base.js', 'let saveProgress;', '/* Adopt the completion id');
+        $this->assertMatchesRegularExpression(
+            '/catch \(error\) \{[^}]*if \(!details\.quiet\) \{\s+this\.notifyNotSaved\(error\);\s+\}\s+throw error;/',
+            $save
+        );
+        $this->assertStringContainsString(
+            'this.showContentError(',
+            strstr($this->part('amd/src/type/base.js', 'async presentContent(', '    /**'), '} catch (error) {')
+        );
+        $this->assertStringContainsString(
+            'await self.presentContent(annotation, $message);',
+            $this->part('amd/src/type/base.js', 'async runInteraction(', "\n    }\n")
+        );
+        $open = $this->part('amd/src/view.js', 'const animateInNew', "\n    };");
+        $this->assert_before('await renderer.runInteraction(annotation, $wrapper);', '} catch (error) {', $open);
+        $this->assert_before('renderer.showContentError(', 'hideBackgroundLoader();', strstr($open, '} catch (error) {'));
+        $this->assertMatchesRegularExpression(
+            '/^    dropUnloadedPages\(\);$/m',
+            $this->part('amd/src/view.js', '// Initialize the content type renderers', '// Run the init function')
+        );
+        $this->assertStringContainsString(
+            'x.order = isGlobalInteraction(x) ? 0 : ++order;',
+            $this->part('amd/src/view.js', 'const dropUnloadedPages', "\n    };")
+        );
+    }
+
+    /**
+     * A report whose data does not come, or whose content type cannot start, does not wait for ever.
+     *
+     * @return void
+     */
+    public function test_the_report_does_not_wait_for_what_failed(): void {
+        $load = $this->part('amd/src/report.js', 'data = await getReportData;', 'const globalContentTypes');
+        $this->assert_before('} catch (error) {', "\$('#background-loading').hide();", $load);
+        $this->assert_before("'reportnotloaded'", 'return;', $load);
+        $start = $this->part('amd/src/report.js', 'require([contentType.fbamdmodule], (Module) => {', 'resolve();');
+        $this->assert_before('new Module(itemsdata, contentType);', '} catch (error) {', $start);
+    }
+
+    /**
+     * Refreshing a page, or closing one opened over it, tells its listeners while what they read of it is still there, and
+     * after it went when a result completed it, whose log holds the answers. A completion by view or by hand holds none.
+     * The log is read after the saves they started. js/esm/tests shows all of it.
+     *
+     * @return void
+     */
+    public function test_the_answers_are_saved_before_their_page_goes(): void {
+        $refresh = $this->part('amd/src/view.js', "'#message [data-action=\"refresh\"]'", '}, 1000);');
+        $this->assertStringNotContainsString('state.currentanno = null', $refresh);
+        $this->assertMatchesRegularExpression(
+            '/if \(annotation\?\.completed && annotation\.answerslogged !== false\) \{\s+\$message\.remove\(\);\s+\}\s+'
+                . 'dispatchEvent\(\'interactionrefresh\', \{annotation: annotation\}\);\s+\$message\.remove\(\);/',
+            $refresh
+        );
+        $this->assert_before('if (state.currentanno?.id != id) {', "dispatchEvent('interactionrefresh'", $refresh);
+
+        $close = $this->part('amd/src/type/base.js', '// 5. Dispatch closing events', '// 6. Restore background');
+        $this->assert_before(
+            'if (annotation?.completed && annotation.answerslogged !== false) {',
+            "dispatchEvent('interactionclose'",
+            $close
+        );
+        $this->assert_before("dispatchEvent('interactionrefresh'", 'modal.destroy();', $close);
+        $this->assertStringContainsString(
+            'thisItem.answerslogged = completionDetails.hasDetails === true;',
+            $this->part('amd/src/type/base.js', 'async toggleCompletion(', "methodname: 'mod_flexbook_save_progress'")
+        );
+
+        $this->assertStringContainsString(
+            'this.savingLog = Promise.allSettled([this.savingLog, saving]);',
+            $this->part('amd/src/type/base.js', 'async saveLog(', 'return saving;')
+        );
+        $this->assert_before(
+            'await this.savingLog;',
+            'mod_flexbook_get_logs',
+            $this->part('amd/src/type/base.js', 'async getLogs(', "\n    }\n")
+        );
+    }
+
+    /**
+     * What is shown takes the focus: the end screen and a page come back to, as a page drawn for the first time does.
+     *
+     * @return void
+     */
+    public function test_what_is_shown_takes_the_focus(): void {
+        $show = $this->part('amd/src/view.js', 'const animateInNew', "\n    };");
+        $this->assertStringContainsString('$endscreen[0]?.focus({preventScroll: true});', $show);
+        $this->assertStringContainsString('$existingMessage[0].focus({preventScroll: true});', $show);
+        $this->assertStringContainsString(
+            '$message[0].focus();',
+            $this->part('amd/src/type/base.js', 'async runInteraction(', "\n    }\n")
+        );
+    }
+
+    /**
+     * What is said when the connection is gone comes with the page: nothing can be fetched by then.
+     *
+     * @return void
+     */
+    public function test_what_a_lost_connection_leaves_to_say_comes_with_the_page(): void {
+        $said = [
+            'view.php' => ['completionnotsaved', 'pagesnotloaded', 'completionreseterror', 'contentnotloaded', 'retry'],
+            'interactions.php' => ['contentnotloaded', 'retry'],
+        ];
+        foreach ($said as $page => $strings) {
+            preg_match_all('/strings_for_js\(\[(.*?)\], /', file_get_contents(dirname(__DIR__) . '/' . $page), $calls);
+            foreach ($strings as $string) {
+                $this->assertStringContainsString("'{$string}'", implode(',', $calls[1]), $page);
+            }
+        }
+        $this->assertStringContainsString(
+            "Prefetch.prefetchTemplate('mod_flexbook/toastmessage');",
+            $this->part('amd/src/view.js', 'initInstructions();', '// Initialize interaction tracking')
+        );
     }
 
     /**
@@ -235,8 +401,8 @@ final class player_controls_test extends \advanced_testcase {
             $this->assertStringContainsString($said, $button);
         }
         // They are read synchronously, so the page has to bring them.
-        $this->assertStringContainsString(
-            "strings_for_js(['pagecompleted', 'pagelocked'], 'mod_flexbook')",
+        $this->assertMatchesRegularExpression(
+            "/strings_for_js\(\[[^]]*'pagecompleted', 'pagelocked'[^]]*\], 'mod_flexbook'\)/",
             file_get_contents(dirname(__DIR__) . '/view.php')
         );
         $this->assertStringContainsString(

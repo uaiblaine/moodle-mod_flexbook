@@ -219,6 +219,18 @@ load at all** — see the dependency gotcha below.
   `require_own_item_deletion_allowed()`, which also accepts the clear that follows the
   learner's own un-mark. A top-level key in a test fixture is a state no form writes.
 
+- **`interactionclose` and `interactionrefresh` are told while the page is still in the document**, because the content types
+  read their answers from its frame. On Refresh and when a page opened over another closes, a page completed with its answers
+  goes first: a listener would save over the work the completion was given for. `toggleCompletion()` sets `answerslogged` on
+  the page, false for a completion by view or by hand, whose answers only that save keeps; `view.js` reads it from the stored
+  detail's `hasDetails` for a page completed on an earlier visit, and one whose detail does not say goes first. Turning
+  the page leaves it in the document, so there the listener decides.
+  Same rule and same name as in Interactive Video's base class, which this one does not extend. `getLogs()` waits for the
+  `saveLog()` calls on their way.
+
+- **The JSON in `advanced` goes into a backup through `backup_flexbook_json_element`**, which unescapes its slashes: the link
+  encoders do not find `https:\/\/`. A new JSON column that can hold a link needs it, and its place in the decoder.
+
 - **Every JSON block printed into `data_containers` is encoded with `$jsonflags`** (the HEX
   flags): the template prints it raw into a textarea, which decodes entities. Upstream has
   no flags in `view.php`, `interactions.php` and `report.php`;
@@ -255,9 +267,36 @@ load at all** — see the dependency gotcha below.
   apply at all on an un-mark, where the same under-count writes zero. Both directions must recompute
   under the same rule. `report_helper::sum_earned_xp()` is the shared helper that under-counts; do
   not call it from the save path. An interaction that is not in `items` any more (deleted, no longer
-  tracked) adds nothing and a detail adds at most today's worth, because the total it is divided by is
-  today's; a deactivated type stays in `items` and keeps its XP. Interactive Video keeps the stored XP
+  tracked) adds nothing and a detail adds at most its `percent` of today's worth, because the total it is divided by is
+  today's; the share and its rounding are Interactive Video's `report_helper::gradable_xp()`, asked for one detail at a time; a
+  deactivated type stays in `items` and keeps its XP. Interactive Video keeps the stored XP
   whole and takes the lost part out of the grade alone (`gradable_xp()`): do not mix the two rules.
+
+- **The XP a teacher sets stands until a grader's `$replace` or the teacher changes it.** A live detail marks it with
+  `xpOverridden`; the tombstone of the learner's own un-mark or clear keeps it as `overriddenXp`, and `commit_item_completion()`
+  gives it back at the next completion. The share it was of the worth then is kept beside it (`percent`, `overriddenPercent` in
+  a tombstone), and `teachers_xp_today()` alone says what the XP counts for once the worth changed: the save stores its answer
+  in the detail and `sum_completed_xp()` counts by it. Do not send that XP through `gradable_xp()`, whose allowance for the
+  rounding of old quizzes reads 1 of 2 as all of a lowered 1. The keys are the server's: `clean_posted_completion_detail()`
+  drops a posted one.
+
+- **`navigateToInteraction()` sets `state.direction` from its argument when its turn comes**, because the animation of the page
+  before resets it. The skip rules and Interactive Video's chapter type read it: a chapter that is no cover leads on that way.
+  The `popstate` handler passes `prev` and `replace`: a page the browser's history asked for gets no entry of its own, or
+  Back could never pass a book that starts with such a chapter. The address without a page id stays in the history, since
+  "Previously viewed" on the page a learner resumed at leads there.
+
+- **The overview counts the learners the report lists** (a gradebook role in the course), not everybody enrolled.
+
+- **What `flexbook_get_coursemodule_info()` puts in `customdata` is published** by core's course contents service to every
+  learner the activity is listed for, locked or not. The end screen stays out of it, and `flexbook_cm_info_dynamic()` empties
+  `intro` for a learner the activity is closed for (`locked_activity_data_test`).
+
+- **No module calls Bootstrap's jQuery interface** (`.tooltip(`, `.modal(`, ...): on 5.3 some page loads have none. Use
+  `mod_interactivevideo/bsplugin`. An upstream sync brings such calls back; `bootstrap_plugin_calls_test` fails on them.
+
+- **`toggleCompletion()` tells the learner about a failed save itself**, because content types call it without waiting. A caller
+  that says it its own way passes `{quiet: true}` in the details, which the overrides of the content types hand on.
 
 - **`util::quick_edit()` writes a column name into the statement.**
   `$DB->set_field()` interpolates the column rather than binding it, so the
@@ -421,6 +460,10 @@ load at all** — see the dependency gotcha below.
 
 ## Testing notes
 
+- **The AMD modules can be run in a test**: `js/esm/tests/amd_page.ts` (Interactive Video's, adapted) reads `amd/src` of both
+  modules and puts stand-ins in core's place, and the `jest` gate of `mdl ci` runs `player.test.ts` and `report.test.ts` on it.
+  GitHub's pipeline and a mutation sweep run PHPUnit alone, so a guard of a script also has its line in
+  `tests/player_controls_test.php`.
 - **`classes/external/actions.php` imports the namespaced `core_external\*`
   classes** (as of the 1.5 sync) and no longer includes `externallib.php`. The
   web-service test files keep `#[RunTestsInSeparateProcesses]` as a precaution;

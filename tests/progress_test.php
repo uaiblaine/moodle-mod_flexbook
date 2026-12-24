@@ -1075,6 +1075,71 @@ final class progress_test extends \advanced_testcase {
     }
 
     /**
+     * Half the answers of a page stay half of what it is worth after a teacher lowered its XP.
+     *
+     * @return void
+     */
+    public function test_a_partial_score_stays_partial_when_the_xp_is_lowered(): void {
+        global $DB;
+        $quiz = $this->create_item($this->flexbook, ['xp' => 10]);
+        $other = $this->create_item($this->flexbook, ['xp' => 10]);
+        $save = fn(\stdClass $item, float $earned): float => (float) util::save_progress(
+            $this->flexbook->cmid,
+            $this->learner->id,
+            '[]',
+            $this->completion_details($item->id, $earned),
+            true,
+            'richtext'
+        )->xp;
+        $worth = function (float $xp) use ($DB, $quiz): void {
+            $DB->set_field('flexbook_items', 'xp', $xp, ['id' => $quiz->id]);
+            util::invalidate_items_cache($this->flexbook->cmid);
+        };
+        $this->setUser($this->learner);
+        $this->assertSame(5.0, $save($quiz, 5), 'control: half of 10');
+        $worth(4);
+        $this->assertSame(12.0, $save($other, 10), 'half of 4, and 10');
+        $worth(5);
+        $this->assertSame(12.5, $save($other, 10), 'half of 5, and 10');
+        $worth(20);
+        $this->assertSame(15.0, $save($other, 10), 'raised, it counts what was earned');
+        $worth(5);
+        $this->assertSame(15.0, $save($quiz, 5), 'control: full marks are full');
+    }
+
+    /**
+     * What a stored detail counts for: its share of the present worth, except where its XP is that share rounded.
+     *
+     * @param float $xp The stored XP.
+     * @param mixed $percent The stored percent.
+     * @param float $worth What the page is worth now.
+     * @param float $counted The XP that counts.
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('stored_detail_provider')]
+    public function test_a_stored_detail_counts_for_its_share(float $xp, mixed $percent, float $worth, float $counted): void {
+        $detail = (object) ['id' => 1, 'xp' => $xp, 'percent' => $percent];
+        $this->assertEqualsWithDelta($counted, util::sum_completed_xp([$detail], ['1'], ['1' => $worth]), 0.0001);
+    }
+
+    /**
+     * Details as older versions and quizzes stored them.
+     *
+     * @return array
+     */
+    public static function stored_detail_provider(): array {
+        return [
+            'lowered since' => [7, 0.7, 5, 3.5],
+            'rounded up by an older quiz' => [7, 2 / 3, 10, 7],
+            'rounded down by an older quiz' => [3, 1 / 3, 10, 3],
+            'rounded, and lowered since' => [7, 2 / 3, 6, 4],
+            'no percent' => [7, null, 5, 5],
+            'a percent above all of it' => [7, 1.6, 5, 5],
+            'rounded above a worth that is no whole number' => [5, 1, 4.5, 4.5],
+        ];
+    }
+
+    /**
      * Clearing the only page of the map a learner opened leaves an empty map, not a list.
      *
      * @return void

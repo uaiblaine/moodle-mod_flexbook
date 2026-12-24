@@ -130,7 +130,9 @@ const openPopup = async($frame) => {
         const root = modal.getRoot();
         // Interactive Video's full-screen modal classes go on the .modal root, not the dialog.
         root.addClass('fb-launch-modal iv-modal modal-fullscreen');
+        // The header that named the dialog goes, so it is named after the activity.
         root.find('.modal-header').remove();
+        root.removeAttr('aria-labelledby').attr('aria-label', $frame.attr('data-name'));
         root.find('.modal-footer').remove();
 
         const iframe = root.find('#fbplayer').get(0);

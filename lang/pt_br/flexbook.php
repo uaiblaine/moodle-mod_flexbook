@@ -199,6 +199,7 @@ $string['pagecompleted'] = 'concluída';
 $string['pagecounter'] = 'Página';
 $string['pagelocked'] = 'bloqueada';
 $string['pagemoved'] = 'Movida para a posição {$a->position} de {$a->total}. Salve para manter a nova ordem.';
+$string['pagesnotloaded'] = 'Páginas que não puderam ser carregadas: {$a}. Elas não aparecem no livro, então você não precisa concluí-las agora. Recarregue a página para vê-las.';
 $string['panda'] = 'Panda';
 $string['parrot'] = 'Papagaio';
 $string['paste'] = 'Colar';

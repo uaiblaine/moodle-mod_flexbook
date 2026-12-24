@@ -52,8 +52,13 @@ default): **granting `:viewreport` without `:edit` to a learner-like role expose
   the type's own services, or by a grader's `mod_flexbook_delete_completion_data`.
 - `\mod_flexbook\util::record_graded_completion(int $cmid, int $userid, int $itemid, array $detail,
   string $logdetails, bool $markdone = true, bool $replace = false): \stdClass` overrides the parent's.
-  `$replace` is the parent's "last attempt counts" switch; Flexbook has no XP floor, so every write
-  already replaces the interaction's detail and recomputes, and the flag changes nothing here. **It takes the course
+  `$replace` is the parent's "last attempt counts" switch. Flexbook has no XP floor, so every write
+  already replaces the learner's own earlier result; what the flag decides here is the XP a teacher set in the report
+  (`xpOverridden`), which stands against every later write but one with `$replace = true`: a retake that is not "the last
+  attempt counts" keeps the teacher's XP, higher or lower, also after the learner withdrew the interaction. A withdrawal
+  (`$markdone = false`) of an interaction whose tracking is neither `manual` nor `view` is a failed retake and ends it. A type
+  whose last attempt counts passes `$replace = true` always, also when the interaction is not completed at that moment: the
+  learner may have cleared it, and the teacher's XP is kept then. **It takes the course
   module id**, as everything keyed on `flexbook_completion.cmid` does, where the parent takes an
   interactivevideo instance id. Call it positionally.
 - What it checks and trusts is the parent's list, with two Flexbook differences: the interaction must

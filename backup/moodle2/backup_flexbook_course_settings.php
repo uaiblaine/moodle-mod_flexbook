@@ -47,7 +47,8 @@ class backup_flexbook_course_settings extends backup_activity_structure_step {
         $defaultinfos = new backup_nested_element('defaultinfos');
 
         $columns = array_keys($DB->get_columns('flexbook_defaults'));
-        $columns = array_diff($columns, ['id']);
+        $columns = array_diff($columns, ['id', 'advanced']);
+        $columns[] = new backup_flexbook_json_element('advanced');
 
         $default = new backup_nested_element('defaultinfo', ['id'], $columns);
 
@@ -64,6 +65,10 @@ class backup_flexbook_course_settings extends backup_activity_structure_step {
         $default->set_source_table('flexbook_defaults', [
             'courseid' => backup::VAR_COURSEID,
         ]);
+
+        // The files of the default end screen are the course's, not this activity's.
+        $coursecontextid = \context_course::instance($this->task->get_courseid())->id;
+        $flexbooksetting->annotate_files('mod_flexbook', 'endscreentext', null, $coursecontextid);
 
         return $this->prepare_activity_structure($container);
     }

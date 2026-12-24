@@ -121,4 +121,30 @@ final class reset_test extends \advanced_testcase {
 
         $this->assertTrue($DB->record_exists('flexbook_completion', ['id' => $progress->id]));
     }
+
+    /**
+     * Core's boxes send nothing when they are empty: the grades stand, and nothing is said about them.
+     *
+     * @return void
+     */
+    public function test_a_reset_without_the_unticked_boxes_raises_no_warning(): void {
+        $this->resetAfterTest();
+        $flexbook = $this->create_flexbook(['grade' => 100]);
+
+        // Collected here: PHPUnit passes a test that raised a warning unless its command line says otherwise.
+        $warnings = [];
+        set_error_handler(static function (int $type, string $message) use (&$warnings): bool {
+            $warnings[] = $message;
+            return true;
+        });
+        try {
+            $this->assertSame([], flexbook_reset_userdata((object) ['courseid' => $flexbook->courseid]));
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertSame([], $warnings);
+
+        $done = flexbook_reset_userdata((object) ['courseid' => $flexbook->courseid, 'reset_gradebook_grades' => 1]);
+        $this->assertCount(1, $done, 'control: the ticked box resets the grades');
+    }
 }
