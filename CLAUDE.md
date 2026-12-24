@@ -223,7 +223,8 @@ load at all** — see the dependency gotcha below.
   read their answers from its frame. On Refresh and when a page opened over another closes, a page completed with its answers
   goes first: a listener would save over the work the completion was given for. `toggleCompletion()` sets `answerslogged` on
   the page, false for a completion by view or by hand, whose answers only that save keeps; `view.js` reads it from the stored
-  detail's `hasDetails` for a page completed on an earlier visit, and one whose detail does not say goes first. Turning the page leaves it in the document, so there the listener decides.
+  detail's `hasDetails` for a page completed on an earlier visit, and one whose detail does not say goes first. Turning
+  the page leaves it in the document, so there the listener decides.
   Same rule and same name as in Interactive Video's base class, which this one does not extend. `getLogs()` waits for the
   `saveLog()` calls on their way.
 
@@ -267,7 +268,8 @@ load at all** — see the dependency gotcha below.
   under the same rule. `report_helper::sum_earned_xp()` is the shared helper that under-counts; do
   not call it from the save path. An interaction that is not in `items` any more (deleted, no longer
   tracked) adds nothing and a detail adds at most its `percent` of today's worth, because the total it is divided by is
-  today's; the share and its rounding are Interactive Video's `report_helper::gradable_xp()`, asked for one detail at a time; a deactivated type stays in `items` and keeps its XP. Interactive Video keeps the stored XP
+  today's; the share and its rounding are Interactive Video's `report_helper::gradable_xp()`, asked for one detail at a time; a
+  deactivated type stays in `items` and keeps its XP. Interactive Video keeps the stored XP
   whole and takes the lost part out of the grade alone (`gradable_xp()`): do not mix the two rules.
 
 - **The XP a teacher sets stands until a grader's `$replace` or the teacher changes it.** A live detail marks it with
