@@ -131,7 +131,18 @@ final class reset_test extends \advanced_testcase {
         $this->resetAfterTest();
         $flexbook = $this->create_flexbook(['grade' => 100]);
 
-        $this->assertSame([], flexbook_reset_userdata((object) ['courseid' => $flexbook->courseid]));
+        // Collected here: PHPUnit passes a test that raised a warning unless its command line says otherwise.
+        $warnings = [];
+        set_error_handler(static function (int $type, string $message) use (&$warnings): bool {
+            $warnings[] = $message;
+            return true;
+        });
+        try {
+            $this->assertSame([], flexbook_reset_userdata((object) ['courseid' => $flexbook->courseid]));
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertSame([], $warnings);
 
         $done = flexbook_reset_userdata((object) ['courseid' => $flexbook->courseid, 'reset_gradebook_grades' => 1]);
         $this->assertCount(1, $done, 'control: the ticked box resets the grades');

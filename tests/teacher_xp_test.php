@@ -402,6 +402,46 @@ final class teacher_xp_test extends \advanced_testcase {
     }
 
     /**
+     * The teacher's XP keeps its share when the page's worth is lowered while the learner has it undone.
+     *
+     * The row then holds only what the un-mark or the clear left, whose share was of the worth before.
+     *
+     * @param bool $clear Whether the learner clears the page instead of taking the mark back.
+     * @return void
+     */
+    #[DataProvider('undone_provider')]
+    public function test_the_share_outlives_an_undone_page(bool $clear): void {
+        global $DB;
+        $item = $this->item(['completiontracking' => 'manual']);
+        $this->save($item, 10);
+        $this->override($item, 8);
+        $this->assertEqualsWithDelta(80.0, $this->grade(), 0.01, 'control: 8 of 10');
+
+        if ($clear) {
+            $this->setUser($this->student);
+            util::delete_completion_data($this->row()->id, $item->id, $this->student->id, $this->context->id);
+        } else {
+            $this->save($item, 10, false);
+        }
+        $this->assertEquals(0, (float) $this->row()->xp, 'control: undone');
+        $DB->set_field('flexbook_items', 'xp', 5, ['id' => $item->id]);
+        util::invalidate_items_cache($this->instance->cmid);
+
+        $this->save($item, 5);
+        $this->assertEquals(4, (float) $this->row()->xp);
+        $this->assertEqualsWithDelta(80.0, $this->grade(), 0.01);
+    }
+
+    /**
+     * How a learner undoes a page.
+     *
+     * @return array
+     */
+    public static function undone_provider(): array {
+        return ['The mark taken back' => [false], 'Cleared' => [true]];
+    }
+
+    /**
      * A teacher's partial XP stays the same share of a page worth less by then, whatever the learner does.
      */
     public function test_the_kept_xp_keeps_its_share_of_a_lowered_worth(): void {
