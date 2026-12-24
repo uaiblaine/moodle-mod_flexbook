@@ -1051,11 +1051,10 @@ const init = async config => {
                         }
                     } else {
                         // The target is gone (deleted, removed after completion or never copied): the ordinary neighbour
-                        // of the current page, or the first page when there is none. On the end screen Back leads to the
-                        // last page, and Restart to the first one left.
-                        const here = state.currentanno ? state.sequence.indexOf(String(state.currentanno.id)) : -1;
-                        const before = onendscreen ? state.sequence.length : here;
-                        const neighbour = direction === 'prev' ? Math.max(before - 1, 0) : here + 1;
+                        // of the current page, or the first page when there is none. From the end screen Back leads to
+                        // the last page, and a jump stays there: it may have been pressed on the page before.
+                        const here = onendscreen ? state.sequence.length : state.sequence.indexOf(String(state.currentanno?.id));
+                        const neighbour = direction === 'prev' ? Math.max(here - 1, 0) : here + 1;
                         resolvedId = state.sequence[neighbour] || 'endscreen';
                     }
                 }
@@ -1327,7 +1326,8 @@ const init = async config => {
         dispatchEvent('fb:restarted');
         const first = annotations.find(x => x.order == 1)
             || annotations.find(x => !isGlobalInteraction(x)) || annotations[0];
-        await navigateToAnnotation(first.id);
+        // Asked for as the first page, since the page itself may be gone. Global interactions alone make no sequence.
+        await navigateToInteraction(isGlobalInteraction(first) ? first.id : 'firstpage');
     });
 
     // Share button.

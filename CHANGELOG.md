@@ -43,8 +43,8 @@ All notable changes to this project will be documented in this file.
 - **A page that is gone no longer sends the learner to the first page.** When the page named by "Jump to", "Back to",
   "Jump to on passing grade" or "Jump to on failing grade" was deleted, or is hidden after completion, the learner goes to
   the page next to the current one. Back from the end screen leads to the last page left, and pressing Next twice on the
-  last page stays on the end screen: both opened the first page. A pasted or imported page whose target was not brought
-  along loses that setting.
+  last page stays on the end screen, with or without a "Jump to": both opened the first page. A pasted or imported page
+  whose target was not brought along loses that setting.
 - **Escaped text survives an export and an import.** Importing a pack turned a written `&lt;h1&gt;` into a heading. Exports
   are now marked as version 2 and read as they are. A pack exported before is read as it is too when it holds any markup;
   one with none is still read as the first version wrote it.

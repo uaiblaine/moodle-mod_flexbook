@@ -107,9 +107,12 @@ final class player_controls_test extends \advanced_testcase {
     public function test_a_lost_target_leads_to_a_neighbour(): void {
         $search = $this->part('amd/src/view.js', '// 3. Handle non-existent', '// 4. Actual navigation');
         $this->assertStringNotContainsString('visibleAnnos[0]', $search);
-        // Back from the end screen counts from the end of the book; Restart, which asks for "next", from its beginning.
-        $this->assertStringContainsString('const before = onendscreen ? state.sequence.length : here;', $search);
-        $this->assertStringContainsString("direction === 'prev' ? Math.max(before - 1, 0) : here + 1", $search);
+        // The end screen counts as the place after the last page both ways: a jump that arrives on it stays there.
+        $this->assertStringContainsString(
+            'const here = onendscreen ? state.sequence.length : state.sequence.indexOf(String(state.currentanno?.id));',
+            $search
+        );
+        $this->assertStringContainsString("direction === 'prev' ? Math.max(here - 1, 0) : here + 1", $search);
         $this->assertStringContainsString("resolvedId = state.sequence[neighbour] || 'endscreen';", $search);
         $this->assertStringContainsString(
             "navigateToInteraction(aid, false, 'prev')",
@@ -146,6 +149,9 @@ final class player_controls_test extends \advanced_testcase {
         $back = $this->part('amd/src/view.js', "addEventListener('popstate'", "\n    });");
         $this->assertStringContainsString("navigateToInteraction('firstpage')", $back);
         $this->assertStringNotContainsString('annotations[0].id', $back);
+        // Restart is pressed on the end screen, from where a page that is gone leads nowhere.
+        $restart = $this->part('amd/src/view.js', "'click', '#restart'", "\n    });");
+        $this->assertStringContainsString("isGlobalInteraction(first) ? first.id : 'firstpage'", $restart);
     }
 
     /**
