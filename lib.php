@@ -1058,7 +1058,8 @@ function flexbook_reset_userdata($data) {
         ];
     }
 
-    if ($data->reset_gradebook_grades) {
+    // An empty box is not submitted at all.
+    if (!empty($data->reset_gradebook_grades)) {
         $flexbooks = $DB->get_records('flexbook', ['course' => $courseid]);
         foreach ($flexbooks as $flexbook) {
             flexbook_grade_item_update($flexbook, 'reset');

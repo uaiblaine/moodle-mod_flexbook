@@ -661,6 +661,9 @@ const init = async(
         let $body = $('#contentmodal-original .modal-content').html();
         root.attr('id', 'contentmodal');
         root.find('.modal-dialog .modal-content').html($body);
+        // The copied header holds the title; core's own went with the content.
+        root.find('.modal-title').attr('id', 'contentmodal-heading');
+        root.attr('aria-labelledby', 'contentmodal-heading');
         contentTypeModal.show();
 
         root.on(ModalEvents.outsideClick, function(e) {

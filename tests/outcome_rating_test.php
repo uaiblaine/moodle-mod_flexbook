@@ -232,6 +232,25 @@ final class outcome_rating_test extends \advanced_testcase {
     }
 
     /**
+     * Deleting the last page linked to an outcome takes the ratings it left; an outcome still fed keeps them.
+     */
+    public function test_deleting_the_last_linked_page_clears_its_ratings(): void {
+        $first = $this->create_item(self::SCORE);
+        $second = $this->create_item(self::SCORE);
+        $this->complete($first);
+        $this->complete($second, [], [$first->id]);
+        $this->assertSame(3, $this->rating());
+
+        \mod_flexbook\util::delete_item($first->id, $this->cm->id, $this->context->id);
+        $this->runAdhocTasks('\mod_interactivevideo\task\rate_outcomes');
+        $this->assertSame(3, $this->rating(), 'control: the other page still feeds the outcome');
+
+        \mod_flexbook\util::delete_item($second->id, $this->cm->id, $this->context->id);
+        $this->runAdhocTasks('\mod_interactivevideo\task\rate_outcomes');
+        $this->assertNull($this->rating());
+    }
+
+    /**
      * The backfill pass finds a flexbook's items and records through the course module id.
      */
     public function test_rate_all(): void {

@@ -249,6 +249,52 @@ final class player_controls_test extends \advanced_testcase {
     }
 
     /**
+     * Refreshing a page, or closing one opened over it, tells its listeners while what they read of it is still there, and
+     * after it went when it is completed. The log is read after the saves they started. js/esm/tests shows both.
+     *
+     * @return void
+     */
+    public function test_the_answers_are_saved_before_their_page_goes(): void {
+        $refresh = $this->part('amd/src/view.js', "'#message [data-action=\"refresh\"]'", '}, 1000);');
+        $this->assertStringNotContainsString('state.currentanno = null', $refresh);
+        $this->assertMatchesRegularExpression(
+            '/if \(annotation\?\.completed\) \{\s+\$message\.remove\(\);\s+\}\s+'
+                . 'dispatchEvent\(\'interactionrefresh\', \{annotation: annotation\}\);\s+\$message\.remove\(\);/',
+            $refresh
+        );
+        $this->assert_before('if (state.currentanno?.id != id) {', "dispatchEvent('interactionrefresh'", $refresh);
+
+        $close = $this->part('amd/src/type/base.js', '// 5. Dispatch closing events', '// 6. Restore background');
+        $this->assert_before('if (annotation && annotation.completed) {', "dispatchEvent('interactionclose'", $close);
+        $this->assert_before("dispatchEvent('interactionrefresh'", 'modal.destroy();', $close);
+
+        $this->assertStringContainsString(
+            'this.savingLog = Promise.allSettled([this.savingLog, saving]);',
+            $this->part('amd/src/type/base.js', 'async saveLog(', 'return saving;')
+        );
+        $this->assert_before(
+            'await this.savingLog;',
+            'mod_flexbook_get_logs',
+            $this->part('amd/src/type/base.js', 'async getLogs(', "\n    }\n")
+        );
+    }
+
+    /**
+     * What is shown takes the focus: the end screen and a page come back to, as a page drawn for the first time does.
+     *
+     * @return void
+     */
+    public function test_what_is_shown_takes_the_focus(): void {
+        $show = $this->part('amd/src/view.js', 'const animateInNew', "\n    };");
+        $this->assertStringContainsString('$endscreen[0]?.focus({preventScroll: true});', $show);
+        $this->assertStringContainsString('$existingMessage[0].focus({preventScroll: true});', $show);
+        $this->assertStringContainsString(
+            '$message[0].focus();',
+            $this->part('amd/src/type/base.js', 'async runInteraction(', "\n    }\n")
+        );
+    }
+
+    /**
      * What is said when the connection is gone comes with the page: nothing can be fetched by then.
      *
      * @return void

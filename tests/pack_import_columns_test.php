@@ -443,6 +443,25 @@ final class pack_import_columns_test extends \advanced_testcase {
     }
 
     /**
+     * The editor goes on with the rows an import answers with, so their targets are the stored ones.
+     *
+     * @return void
+     */
+    public function test_an_import_answers_with_the_targets_it_stored(): void {
+        global $DB;
+        $rows = [
+            $this->row(['id' => 5, 'advanced' => json_encode(['jumpto' => '@@ANNOID#6', 'backto' => '@@ANNOID#4'])]),
+            $this->row(['id' => 6]),
+        ];
+
+        [$jumping, $target] = $this->import_rows($this->create_flexbook(), $rows)['items'];
+
+        $answered = json_decode($jumping->advanced);
+        $this->assertSame(['@@ANNOID#' . $target->id, ''], [$answered->jumpto, $answered->backto]);
+        $this->assertSame($DB->get_field('flexbook_items', 'advanced', ['id' => $jumping->id]), $jumping->advanced);
+    }
+
+    /**
      * An import reads its own pack while another one into the same activity is unpacked and cleaned up.
      *
      * @return void

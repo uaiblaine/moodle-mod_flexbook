@@ -39,7 +39,7 @@ const BODY = `
         </div></div></div>`;
 
 const TYPES = [
-    {name: 'fixture', fbamdmodule: 'local_fixture/fbmain', icon: 'bi bi-star'},
+    {name: 'fixture', title: 'Fixture', fbamdmodule: 'local_fixture/fbmain', icon: 'bi bi-star'},
     {name: 'other', fbamdmodule: 'local_other/fbmain', icon: 'bi bi-star'},
     {name: 'chapter', fbamdmodule: 'ivplugin_chapter/fbmain', icon: 'bi bi-collection'},
 ];
@@ -80,7 +80,8 @@ const start = async(items: any[], {missing = [] as string[], before = (_: Page) 
         page.modules[id] = {default: class extends Base {}};
     });
     const data = {
-        doptions: {}, annotations: items, contenttypes: TYPES, progress: {id: 7, completeditems: '[]', completiondetails: '[]'},
+        doptions: {}, annotations: items, contenttypes: TYPES,
+        progress: {id: 7, completeditems: '[]', completiondetails: '[]'},
         sequence: items.map(({id}) => id).join(','),
     };
     Object.entries(data).forEach(([id, value]) => {
@@ -254,4 +255,132 @@ describe('a completion the server did not save', () => {
         expect(page.toasts).toEqual([{message: 'Not &lt;b&gt;yours&lt;/b&gt;', config: {type: 'danger'}}]);
         expect(page.calls.some(({methodname}) => methodname === 'mod_flexbook_delete_own_completion_data')).toBe(false);
     });
+});
+
+describe('the refresh button', () => {
+    /** Press it, and wait for the page to be drawn again; what a listener found of the page when it was told. */
+    const refresh = async(id: number, meanwhile = async() => {
+        // The learner stays.
+    }) => {
+        const found: boolean[] = [];
+        document.addEventListener('interactionrefresh', () => {
+            found.push(shown(id)?.querySelector('.modal-body p') instanceof Element);
+        });
+        shown(id).insertAdjacentHTML('beforeend', `<button data-action="refresh" data-id="${id}"><i></i></button>`);
+        const old = shown(id);
+        old.querySelector<HTMLElement>('[data-action="refresh"]')?.click();
+        await meanwhile();
+        await settle(1100);
+        expect(old.isConnected).toBe(false);
+        return found;
+    };
+
+    test('tells the listeners while the answers can still be read', async() => {
+        await start([item(11), item(12)]);
+        expect(await refresh(11)).toEqual([true]);
+        expect(shown(11).classList.contains('active')).toBe(true);
+    });
+
+    test('leads back to a page that goes after completion, whose work no listener saves over', async() => {
+        const page = await start([item(11, {advanced: {removeaftercompletion: 1}}), item(12)]);
+        await page.load('mod_flexbook/state').default.ctRenderer.fixture.toggleCompletion('11', 'mark-done', 'automatic');
+        expect(await refresh(11)).toEqual([false]);
+        expect(shown(11)?.classList.contains('active')).toBe(true);
+        expect(shown(12)).toBeNull();
+    });
+
+    test('does not call back a learner who went on', async() => {
+        await start([item(11), item(12)]);
+        expect(await refresh(11, next)).toEqual([]);
+        expect(shown(11)).toBeNull();
+        expect(shown(12).classList.contains('active')).toBe(true);
+    });
+});
+
+test('a log is read after the saves on their way, whatever comes of them', async() => {
+    const page = await start([item(11)]);
+    const renderer = page.load('mod_flexbook/state').default.ctRenderer.fixture;
+    const saves: {done: (value: unknown) => void; fail: (error: Error) => void}[] = [];
+    page.answer(({methodname}) => methodname === 'mod_flexbook_save_log'
+        ? new Promise((done, fail) => {
+            saves.push({done, fail});
+        }) : Promise.resolve({status: 'success', data: '[]'}));
+    const asked = () => page.calls.filter(({methodname}) => methodname === 'mod_flexbook_get_logs').length;
+    renderer.saveLog(item(11), {text1: 'a'}, 4).catch(() => null);
+    renderer.saveLog(item(11), {text1: 'b'}, 4);
+    const logs = renderer.getLogs(item(11), [4]);
+    saves[1].done({status: 'success', data: '{}'});
+    await settle();
+    expect(asked()).toBe(0);
+    saves[0].fail(new Error('lost'));
+    expect(await logs).toEqual([]);
+    expect(asked()).toBe(1);
+});
+
+describe('a page opened over another', () => {
+    const popup = () => document.getElementById('annotation-modal') as HTMLElement;
+    const openPopup = async(page: Page, id: number) => {
+        const renderer = page.load('mod_flexbook/state').default.ctRenderer.fixture;
+        renderer.launchModalInteraction(renderer.annotations.find((x: any) => x.id == id));
+        await settle(20);
+    };
+
+    test('is named after its title', async() => {
+        await openPopup(await start([item(11), item(12)]), 12);
+        const title = document.getElementById(popup().getAttribute('aria-labelledby') as string);
+        expect(title?.textContent).toBe('Page 12');
+        expect(popup().contains(title)).toBe(true);
+    });
+
+    test('is named after its type when it has no title', async() => {
+        await openPopup(await start([item(11), item(12, {formattedtitle: ''})]), 12);
+        expect(popup().hasAttribute('aria-labelledby')).toBe(false);
+        expect(popup().getAttribute('aria-label')).toBe('Fixture');
+    });
+
+    test('tells the listeners that it closes while its answers can still be read, unless it is completed', async() => {
+        const page = await start([item(11), item(12)]);
+        const found: boolean[] = [];
+        document.addEventListener('interactionclose', () => found.push(popup()?.querySelector('.modal-body p') instanceof Element));
+        await openPopup(page, 12);
+        page.$(popup()).trigger('modal:hidden');
+        expect(popup()).toBeNull();
+        expect(found).toEqual([true]);
+
+        await page.load('mod_flexbook/state').default.ctRenderer.fixture.toggleCompletion('12', 'mark-done', 'automatic');
+        await openPopup(page, 12);
+        page.$(popup()).trigger('modal:hidden');
+        expect(popup()).toBeNull();
+        expect(found).toEqual([true, false]);
+    });
+});
+
+test('what is shown takes the focus: a page, the end screen, and a page come back to', async() => {
+    await start([item(11)]);
+    expect(document.activeElement).toBe(shown(11));
+    document.getElementById('nextanno')?.focus();
+    await next();
+    expect(document.activeElement).toBe(document.getElementById('end-screen'));
+    document.getElementById('prevanno')?.focus();
+    window.history.replaceState({}, '', '/mod/flexbook/view.php?id=3&aid=11');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await wait();
+    expect(document.activeElement).toBe(shown(11));
+});
+
+test('the full-screen book and an embedded page are named dialogs', async() => {
+    const page = openPage('<div id="flexbook-cover" data-id="3" data-contextid="5" data-name="12">'
+        + '<button data-action="fbopen"></button></div>');
+    page.load('core/templates').render = (name: string) =>
+        Promise.resolve(name.endsWith('launchmodal') ? '<iframe id="fbplayer"></iframe>' : '');
+    page.load('mod_flexbook/launch').init();
+    document.querySelector<HTMLElement>('[data-action="fbopen"]')?.click();
+    await settle(20);
+    const book = document.querySelector('.fb-launch-modal') as HTMLElement;
+    expect([book.getAttribute('aria-label'), book.hasAttribute('aria-labelledby')]).toEqual(['12', false]);
+
+    page.load('mod_flexbook/embed_preview').openEmbedPreview({itemId: 11, title: 'Quiz & "more"'});
+    await settle(20);
+    const embedded = document.querySelector('.fb-embed-preview-modal') as HTMLElement;
+    expect([embedded.getAttribute('aria-label'), embedded.hasAttribute('aria-labelledby')]).toEqual(['Quiz & "more"', false]);
 });

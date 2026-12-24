@@ -121,4 +121,19 @@ final class reset_test extends \advanced_testcase {
 
         $this->assertTrue($DB->record_exists('flexbook_completion', ['id' => $progress->id]));
     }
+
+    /**
+     * Core's boxes send nothing when they are empty: the grades stand, and nothing is said about them.
+     *
+     * @return void
+     */
+    public function test_a_reset_without_the_unticked_boxes_raises_no_warning(): void {
+        $this->resetAfterTest();
+        $flexbook = $this->create_flexbook(['grade' => 100]);
+
+        $this->assertSame([], flexbook_reset_userdata((object) ['courseid' => $flexbook->courseid]));
+
+        $done = flexbook_reset_userdata((object) ['courseid' => $flexbook->courseid, 'reset_gradebook_grades' => 1]);
+        $this->assertCount(1, $done, 'control: the ticked box resets the grades');
+    }
 }

@@ -1406,10 +1406,10 @@ class util extends \interactivevideo_util {
                 }
 
                 $item->formattedtitle = format_string($item->title);
-                $copied[] = $item;
+                $copied[$item->id] = $item;
             }
 
-            self::relink_imported_items($idmap, $skipped, (int) $module);
+            self::relink_imported_items($idmap, $skipped, (int) $module, $copied);
             $transaction->allow_commit();
             self::append_to_sequence($tocm, $newids, $afterid);
         } catch (\Throwable $e) {
@@ -1432,12 +1432,16 @@ class util extends \interactivevideo_util {
      * among the imported ones) is emptied, which is the ordinary next or previous page; one that is, because the
      * import goes back into the same book, is kept.
      *
+     * The editor goes on with the rows the import answers with, and hands them back to the page's form: they are given
+     * the same references, or its next save would put the old ones back.
+     *
      * @param array $idmap The id each interaction had => the id of its copy.
      * @param array $skipped The ids of the interactions the import dropped.
      * @param int $module The destination course module id.
+     * @param \stdClass[] $copied The copies the import answers with, by id.
      * @return void
      */
-    protected static function relink_imported_items(array $idmap, array $skipped, int $module): void {
+    protected static function relink_imported_items(array $idmap, array $skipped, int $module, array $copied): void {
         global $DB;
         $remap = $idmap + array_fill_keys(array_filter($skipped), 0);
         $ownids = array_flip($DB->get_fieldset_select('flexbook_items', 'id', 'cmid = ?', [$module]));
@@ -1458,6 +1462,9 @@ class util extends \interactivevideo_util {
                 $record->advanced = json_encode($advanced);
             }
             $DB->update_record('flexbook_items', $record);
+            foreach (['content', 'advanced', 'text1', 'text2', 'text3', 'char1', 'char2', 'char3'] as $field) {
+                $copied[$newid]->$field = $record->$field;
+            }
         }
     }
 
@@ -1672,10 +1679,10 @@ class util extends \interactivevideo_util {
                 }
 
                 $item->formattedtitle = format_string($item->title ?? '');
-                $copied[] = $item;
+                $copied[$item->id] = $item;
             }
 
-            self::relink_imported_items($idmap, $skipped, (int) $module);
+            self::relink_imported_items($idmap, $skipped, (int) $module, $copied);
             $transaction->allow_commit();
             $sequence = self::append_to_sequence($instanceid, $newids, $afterid);
         } catch (\Throwable $e) {
@@ -2527,8 +2534,13 @@ class util extends \interactivevideo_util {
         self::invalidate_items_cache($cmid);
 
         // An interaction that fed outcomes leaves ratings behind that no longer add up.
-        if (\mod_interactivevideo\local\outcome_mapping::parse_mapping($deleteditem)) {
-            \mod_interactivevideo\local\outcome_mapping::queue_backfill('flexbook', (int) $deleteditem->annotationid);
+        $unlinked = array_keys(\mod_interactivevideo\local\outcome_mapping::parse_mapping($deleteditem));
+        if ($unlinked) {
+            \mod_interactivevideo\local\outcome_mapping::queue_backfill(
+                'flexbook',
+                (int) $deleteditem->annotationid,
+                $unlinked
+            );
         }
 
         return $id;

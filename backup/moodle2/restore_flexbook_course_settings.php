@@ -25,6 +25,9 @@ class restore_flexbook_course_settings extends restore_activity_structure_step {
     /** @var bool Whether the one course-settings row of this restore has been processed. */
     private $settingdone = false;
 
+    /** @var bool Whether this restore wrote the settings row of the course. */
+    private $settingswritten = false;
+
     /** @var array The content types whose defaults this restore has already processed. */
     private $defaultsdone = [];
 
@@ -116,6 +119,7 @@ class restore_flexbook_course_settings extends restore_activity_structure_step {
         // The row's own mapping, which the link decoder joins on; the one below is keyed by course and only a guard.
         $this->set_mapping('flexbooksettingrow', $oldrowid, $DB->insert_record('flexbook_settings', $data));
         $this->set_mapping('flexbooksetting', $oldid, $data->courseid);
+        $this->settingswritten = true;
     }
 
     /**
@@ -154,6 +158,18 @@ class restore_flexbook_course_settings extends restore_activity_structure_step {
         $data->timecreated = time();
         $data->timemodified = time();
         $this->set_mapping('flexbookdefaultrow', $oldrowid, $DB->insert_record('flexbook_defaults', $data));
+    }
+
+    /**
+     * Bring the files of the settings along, only when this restore wrote the settings they belong to.
+     *
+     * @return void
+     */
+    protected function after_execute() {
+        if ($this->settingswritten) {
+            $oldcontextid = $this->task->get_info()->original_course_contextid;
+            $this->add_related_files('mod_flexbook', 'endscreentext', null, $oldcontextid);
+        }
     }
 
     /**

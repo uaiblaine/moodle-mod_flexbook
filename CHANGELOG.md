@@ -30,11 +30,23 @@ Needs Interactive Video `2026122400`.
 - The report says so when its data does not come, and is shown without a content type that cannot start.
 - A completion that a content type sends by itself (H5P, a poll, a PDF) tells the learner when it was not saved, and so does a
   deletion of the learner's own completion that failed. The message no longer needs the connection that was lost.
+- **Refresh keeps the unfinished answers of a page that saves them.** The page was taken away before the content type could
+  read them. The page comes back after the save it started, and a completed page that goes after completion is drawn again
+  instead of the next one opening. A page opened over another one saves its answers when it closes, too.
+- Deleting the last page linked to an outcome removes the ratings that came from it. Ratings a teacher gave stay.
+- After a paste or the import of a pack, the editor opens a page with the targets it was stored with. Editing it before a
+  reload erased its "Jump to", or led it to the original page.
+- A course backup carries the images of the course's default end screen. They are restored with it, and left out of a course
+  that keeps its own defaults.
+- Links in a page's instructions, and in those of the course's defaults, lead to the copied course after a course copy.
+- A course reset without "Delete all grades" no longer raises a PHP warning.
 
 ### Accessibility (version `2026122400`)
 
 - The list of content types in the editor and the titles of the report work from the keyboard.
 - The boxes of the report that select a learner, a page or a filter have names.
+- The full-screen book, a page opened over another, an interaction's report and the list of content types are dialogs with a
+  name. The end screen takes the focus when it opens, and so does a page the learner comes back to.
 
 ### Fixed (version `2026122302`)
 

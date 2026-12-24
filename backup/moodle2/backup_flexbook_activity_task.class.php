@@ -16,6 +16,7 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+require_once($CFG->dirroot . '/mod/flexbook/backup/moodle2/backup_flexbook_json_element.class.php');
 require_once($CFG->dirroot . '/mod/flexbook/backup/moodle2/backup_flexbook_stepslib.php');
 require_once($CFG->dirroot . '/mod/flexbook/backup/moodle2/backup_flexbook_course_settings.php');
 

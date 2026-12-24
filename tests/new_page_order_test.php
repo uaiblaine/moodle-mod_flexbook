@@ -261,4 +261,39 @@ final class new_page_order_test extends \advanced_testcase {
         [$again] = $this->paste([$jumping]);
         $this->assertSame('@@ANNOID#' . $left->id, $targets($again)[0]);
     }
+
+    /**
+     * The editor goes on with the rows a paste answers with, so they are the stored ones, their targets included.
+     *
+     * @return void
+     */
+    public function test_a_paste_answers_with_the_targets_it_stored(): void {
+        global $DB;
+        $source = $this->create_flexbook();
+        $target = $this->create_item($source);
+        $placeholder = '@@ANNOID#' . $target->id;
+        $jumping = $this->create_item($source, [
+            'content' => $placeholder,
+            'text1' => $placeholder,
+            'char1' => $placeholder,
+            'advanced' => json_encode(['jumpto' => $placeholder]),
+        ]);
+
+        $copied = util::import_items(
+            $source->courseid,
+            $this->flexbook->courseid,
+            $this->flexbook->cmid,
+            $source->cmid,
+            $this->flexbook->id,
+            [clone $jumping, clone $target],
+            $this->flexbook->contextid
+        );
+
+        [$newjumping, $newtarget] = $copied;
+        $this->assertSame('@@ANNOID#' . $newtarget->id, json_decode($newjumping->advanced)->jumpto);
+        $stored = $DB->get_record('flexbook_items', ['id' => $newjumping->id], '*', MUST_EXIST);
+        foreach (['content', 'advanced', 'text1', 'char1'] as $field) {
+            $this->assertSame($stored->$field, $newjumping->$field, $field);
+        }
+    }
 }

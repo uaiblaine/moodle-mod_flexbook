@@ -79,16 +79,18 @@ export const settle = async(ms = 0): Promise<void> => {
 };
 
 /**
- * Take away after each test what it bound to the document, which outlives the page it was on.
+ * Take away after each test what it bound to the document and the window, which outlive the page it was on.
  */
 export const isolatePages = (): void => {
     let removers: (() => void)[] = [];
     beforeEach(() => {
-        const add = document.addEventListener as (...args: unknown[]) => void;
-        const remove = document.removeEventListener as (...args: unknown[]) => void;
-        jest.spyOn(document, 'addEventListener').mockImplementation((...args: unknown[]) => {
-            add.apply(document, args);
-            removers.push(() => remove.apply(document, args));
+        [document, window].forEach((target: EventTarget) => {
+            const add = target.addEventListener as (...args: unknown[]) => void;
+            const remove = target.removeEventListener as (...args: unknown[]) => void;
+            jest.spyOn(target, 'addEventListener').mockImplementation((...args: unknown[]) => {
+                add.apply(target, args);
+                removers.push(() => remove.apply(target, args));
+            });
         });
         jest.spyOn(document, 'hasFocus').mockReturnValue(true);
         jest.spyOn(window.console, 'error').mockImplementation(() => undefined);
@@ -162,7 +164,9 @@ export const openPage = (html: string, withInterface = false): Page => {
         }
         show() {
             $('body').append(this.root);
-            this.root.addClass('show').trigger('modal:shown');
+            this.root.addClass('show');
+            // Core says so once its backdrop is there, so a listener bound after show() hears it.
+            Promise.resolve().then(() => this.root.trigger('modal:shown'));
         }
         hide() {
             this.root.trigger(hidden);
@@ -210,7 +214,7 @@ export const openPage = (html: string, withInterface = false): Page => {
         },
         'core/templates': {
             render: (name: string, context: any) => Promise.resolve(name.endsWith('messagetitle')
-                ? `<h5>${context.title}</h5>${context.completionbutton}`
+                ? `${context.title ? `<h5 id="modal-title-${context.id}">${context.title}</h5>` : ''}${context.completionbutton}`
                 : (name.endsWith('completionbutton')
                     ? `<button id="completiontoggle" class="mark-${context.iscompleted ? 'undone' : 'done'}"
                         data-id="${context.id}"><i></i><span></span></button>` : '')),

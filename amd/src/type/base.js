@@ -739,6 +739,12 @@ export default class Base {
                         $title.addClass('bottom-header');
                     }
                     $title.html(await this.renderMessageTitle(annotation, playermode));
+                    // The title core's dialog was labelled by went with its header.
+                    if ($title.find(`#modal-title-${annotation.id}`).length > 0) {
+                        root.attr('aria-labelledby', `modal-title-${annotation.id}`);
+                    } else {
+                        root.removeAttr('aria-labelledby').attr('aria-label', safeParse(annotation.prop, {}).title || '');
+                    }
                 }
                 resolve(root);
             });
@@ -877,14 +883,17 @@ export default class Base {
         const modal = root.data('modal');
         if (modal) {
             root.off(ModalEvents.hidden).on(ModalEvents.hidden, function() {
-                $('#annotation-modal').remove();
-                modal.destroy();
-
-                // 5. Dispatch closing events for target cleanup and canvas disposal
+                // 5. Dispatch closing events for target cleanup and canvas disposal. The listeners read the dialog, so they
+                // are told before it goes, unless it is completed: they would save over that work.
+                if (annotation && annotation.completed) {
+                    $('#annotation-modal').remove();
+                }
                 if (annotation && annotation.id) {
                     dispatchEvent('interactionclose', {annotation: annotation});
                     dispatchEvent('interactionrefresh', {annotation: annotation});
                 }
+                $('#annotation-modal').remove();
+                modal.destroy();
 
                 // 6. Restore background interaction context
                 if (previousAnno) {
@@ -1894,6 +1903,8 @@ export default class Base {
     async getLogs(annotation, userids) {
         let self = this;
         userids = userids.join(',');
+        // Closed or refreshed a moment ago, the answers may still be on their way to the log read here.
+        await this.savingLog;
         let logs;
         try {
             logs = await Ajax.call([{
@@ -1957,7 +1968,7 @@ export default class Base {
     }
 
     async saveLog(annotation, data, userid, replaceexisting = 1) {
-        const log = await Ajax.call([{
+        const saving = Ajax.call([{
             methodname: 'mod_flexbook_save_log',
             args: {
                 contextid: M.cfg.contextid,
@@ -1968,7 +1979,9 @@ export default class Base {
                 cmid: this.cm,
             }
         }])[0];
-        return log;
+        // What getLogs() waits for: every save on its way, whatever comes of it.
+        this.savingLog = Promise.allSettled([this.savingLog, saving]);
+        return saving;
     }
 
     /**

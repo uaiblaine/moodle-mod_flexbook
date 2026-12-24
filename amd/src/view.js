@@ -988,7 +988,9 @@ const init = async config => {
     const animateInNew = async(annotation, force = false) => {
         const id = annotation.id;
         if (id == 'endscreen') {
-            $('#end-screen').removeClass('d-none').addClass('active show');
+            const $endscreen = $('#end-screen').removeClass('d-none').addClass('active show');
+            // As a page takes it: the focus says what is shown now.
+            $endscreen[0]?.focus({preventScroll: true});
             hideBackgroundLoader();
             setTimeout(() => {
                 $videowrapper.removeClass('bg-white');
@@ -1002,6 +1004,7 @@ const init = async config => {
             } else {
                 // Show it.
                 $existingMessage.addClass('active show');
+                $existingMessage[0].focus({preventScroll: true});
                 hideBackgroundLoader();
                 setTimeout(() => {
                     $videowrapper.removeClass('bg-white');
@@ -1286,17 +1289,27 @@ const init = async config => {
         e.stopImmediatePropagation();
         hideTooltips($(this));
         const id = $(this).data('id');
-        const annotation = annotations.find(x => x.id == id);
         $(this).find('i').addClass('fa-spin');
-        const thisbutton = $(this);
+        const $message = $(this).closest('#message');
         setTimeout(function() {
-            state.currentanno = null;
-            thisbutton.closest('#message').remove();
+            const annotation = annotations.find(x => x.id == id);
             const renderer = state.ctRenderer[annotation?.type];
             if (renderer?.cache) {
                 delete renderer.cache[annotation.id];
             }
+            if (state.currentanno?.id != id) {
+                // Left meanwhile, which its listeners were told: it is drawn anew when the learner comes back.
+                $message.remove();
+                return;
+            }
+            // The listeners read the message (an H5P frame's answers), so they are told before it goes. A completed one goes
+            // first: a listener would save over the work the completion was given for.
+            if (annotation?.completed) {
+                $message.remove();
+            }
             dispatchEvent('interactionrefresh', {annotation: annotation});
+            $message.remove();
+            // Still the current page, or one removed after completion would lead to the next instead.
             navigateToAnnotation(id, true);
         }, 1000);
     });

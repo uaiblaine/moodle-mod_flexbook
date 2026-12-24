@@ -885,7 +885,8 @@ const init = async(config) => {
         }).addClass('active ' + theAnnotation.type);
         root.find('#message').html(`<div class="modal-content iv-rounded-lg">
                 <div class="modal-header d-flex align-items-center shadow-sm" id="title">
-                    <h5 class="modal-title text-truncate mb-0 d-flex align-items-center">
+                    <h5 class="modal-title text-truncate mb-0 d-flex align-items-center"
+                        id="modal-title-${theAnnotation.id}">
                         <i class="${typeIcon} iv-mr-2 d-none d-md-inline fs-25px" aria-hidden="true"></i>
                         <span class="text-truncate">${title}</span>
                     </h5>
@@ -911,6 +912,9 @@ const init = async(config) => {
                 </div>
                 </div>
             </div>`);
+
+        // The title core's dialog was labelled by went with its content.
+        root.attr('aria-labelledby', `modal-title-${theAnnotation.id}`);
 
         root.find('#message').on('click', '#close-' + theAnnotation.id, function() {
             root.fadeOut(300, function() {

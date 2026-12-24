@@ -219,6 +219,13 @@ load at all** — see the dependency gotcha below.
   `require_own_item_deletion_allowed()`, which also accepts the clear that follows the
   learner's own un-mark. A top-level key in a test fixture is a state no form writes.
 
+- **`interactionclose` and `interactionrefresh` are told while the page is still in the document**, because the content types
+  read their answers from its frame, except for a completed page, which goes first: a listener would save over the work the
+  completion was given for. `getLogs()` waits for the `saveLog()` calls on their way.
+
+- **The JSON in `advanced` goes into a backup through `backup_flexbook_json_element`**, which unescapes its slashes: the link
+  encoders do not find `https:\/\/`. A new JSON column that can hold a link needs it, and its place in the decoder.
+
 - **Every JSON block printed into `data_containers` is encoded with `$jsonflags`** (the HEX
   flags): the template prints it raw into a textarea, which decodes entities. Upstream has
   no flags in `view.php`, `interactions.php` and `report.php`;

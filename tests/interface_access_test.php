@@ -134,4 +134,39 @@ final class interface_access_test extends \advanced_testcase {
         $this->assertSame('button', $title->getAttribute('role'));
         $this->assertSame('0', $title->getAttribute('tabindex'));
     }
+
+    /**
+     * Whoever opens a dialog names it: each of them replaces the header core's dialog is named by.
+     *
+     * @return void
+     */
+    public function test_every_dialog_is_named(): void {
+        $naming = [
+            'embed_preview.js' => "root.removeAttr('aria-labelledby').attr('aria-label', name);",
+            'interactions.js' => "root.attr('aria-labelledby', 'contentmodal-heading');",
+            'launch.js' => "root.removeAttr('aria-labelledby').attr('aria-label', \$frame.attr('data-name'));",
+            'report.js' => "root.attr('aria-labelledby', \x60modal-title-\${theAnnotation.id}\x60);",
+            'type/base.js' => "root.attr('aria-labelledby', \x60modal-title-\${annotation.id}\x60);",
+        ];
+        $root = dirname(__DIR__) . '/amd/src/';
+        $opening = [];
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root)) as $file) {
+            if ($file->getExtension() !== 'js') {
+                continue;
+            }
+            $source = file_get_contents($file->getPathname());
+            if (preg_match('/Factory\.create\(/', $source)) {
+                $path = substr($file->getPathname(), strlen($root));
+                $opening[] = $path;
+                $this->assertStringContainsString($naming[$path] ?? 'a name for the dialog', $source, $path);
+            }
+        }
+        sort($opening);
+        $this->assertSame(array_keys($naming), $opening);
+
+        $page = $this->render('editor/addcontenttype');
+        $dialog = $page->query('//*[@role="dialog"]')[0];
+        $title = $page->query('//*[@id="' . $dialog->getAttribute('aria-labelledby') . '"][contains(@class, "modal-title")]');
+        $this->assertSame(1, $title->length);
+    }
 }

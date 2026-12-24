@@ -145,6 +145,7 @@ export const openEmbedPreview = async({itemId, title = '', darkmode = false}) =>
     const closeId = `fb-embed-preview-close-${Date.now()}`;
     const modalDomId = `fb-embed-preview-modal-${Date.now()}`;
     const closeLabel = await getString('close', 'mod_interactivevideo');
+    const name = title || await getString('embedinteraction', 'mod_flexbook');
     const minHeight = 480;
 
     const modal = await ModalFactory.create({
@@ -158,6 +159,8 @@ export const openEmbedPreview = async({itemId, title = '', darkmode = false}) =>
     return new Promise((resolve) => {
         const root = modal.getRoot();
         root.attr('id', modalDomId).addClass('fb-embed-preview-modal modal');
+        // The header that names a dialog is emptied below.
+        root.removeAttr('aria-labelledby').attr('aria-label', name);
 
         root.on('click', `#${closeId}`, (e) => {
             e.preventDefault();

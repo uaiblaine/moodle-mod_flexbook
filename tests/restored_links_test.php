@@ -18,6 +18,7 @@ namespace mod_flexbook;
 
 use mod_flexbook\tests\fixtures\flexbook_fixture;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -26,6 +27,7 @@ require_once($CFG->dirroot . '/backup/util/includes/backup_includes.php');
 require_once($CFG->dirroot . '/backup/util/includes/restore_includes.php');
 require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php');
 require_once($CFG->dirroot . '/mod/flexbook/backup/moodle2/restore_flexbook_activity_task.class.php');
+require_once($CFG->dirroot . '/backup/moodle2/backup_plan_builder.class.php');
 
 /**
  * A copy of a book keeps working: its links lead to the copied course, and an empty map stays a map.
@@ -34,6 +36,8 @@ require_once($CFG->dirroot . '/mod/flexbook/backup/moodle2/restore_flexbook_acti
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
+#[CoversClass(\backup_flexbook_json_element::class)]
+#[CoversClass(\backup_flexbook_course_settings::class)]
 #[CoversClass(\restore_flexbook_activity_task::class)]
 #[CoversClass(\restore_flexbook_decode_content::class)]
 #[CoversClass(\restore_flexbook_course_settings::class)]
@@ -42,12 +46,13 @@ final class restored_links_test extends \advanced_testcase {
     use flexbook_fixture;
 
     /**
-     * Copy a course with its users into a new one.
+     * Copy a course with its users into a new one, or into one that is there.
      *
      * @param int $courseid The course.
-     * @return int The new course's id.
+     * @param int $newcourseid The course to copy into, 0 for a new one.
+     * @return int The id of the course copied into.
      */
-    private function copy_course(int $courseid): int {
+    private function copy_course(int $courseid, int $newcourseid = 0): int {
         global $CFG, $USER;
         $CFG->backup_file_logger_level = \backup::LOG_NONE;
         $bc = new \backup_controller(
@@ -68,14 +73,15 @@ final class restored_links_test extends \advanced_testcase {
             $results['backup_destination']->extract_to_pathname(get_file_packer('application/vnd.moodle.backup'), $basepath);
         }
 
-        $newcourseid = \restore_dbops::create_new_course('Copy', 'copy_' . $backupid, 1);
+        $target = $newcourseid ? \backup::TARGET_EXISTING_ADDING : \backup::TARGET_NEW_COURSE;
+        $newcourseid = $newcourseid ?: \restore_dbops::create_new_course('Copy', 'copy_' . $backupid, 1);
         $rc = new \restore_controller(
             $backupid,
             $newcourseid,
             \backup::INTERACTIVE_NO,
             \backup::MODE_SAMESITE,
             $USER->id,
-            \backup::TARGET_NEW_COURSE
+            $target
         );
         $rc->get_plan()->get_setting('users')->set_value(true);
         $this->assertTrue($rc->execute_precheck());
@@ -108,7 +114,10 @@ final class restored_links_test extends \advanced_testcase {
             'char2' => $link . $page->cmid,
             'char3' => $link . $page->cmid,
         ];
-        $item = $this->create_item($flexbook, $itemtexts);
+        // As the form writes it: json_encode() escapes the slashes of the address.
+        $instructions = json_encode(['instructions' => $html, 'note' => 'a \\/ b']);
+        $this->assertStringNotContainsString($link, $instructions, 'the precondition: no encoder finds it as it is');
+        $item = $this->create_item($flexbook, $itemtexts + ['advanced' => $instructions]);
         $learner = $this->getDataGenerator()->create_and_enrol($course, 'student');
         $progress = util::get_or_create_progress($flexbook->cmid, $learner->id, $course->id);
         $DB->insert_record('flexbook_log', (object) [
@@ -136,6 +145,7 @@ final class restored_links_test extends \advanced_testcase {
             'courseid' => $course->id,
             'type' => 'richtext',
             'content' => $html,
+            'advanced' => $instructions,
             'char1' => $link . $page->cmid,
             'timecreated' => time(),
             'timemodified' => time(),
@@ -159,7 +169,87 @@ final class restored_links_test extends \advanced_testcase {
         $this->assertSame($expected, util::get_course_settings($newcourseid)->endscreentext);
         $default = $DB->get_record('flexbook_defaults', ['courseid' => $newcourseid], '*', MUST_EXIST);
         $this->assertSame($expected, $default->content);
+        foreach ([$row, $default] as $copied) {
+            $advanced = json_decode($copied->advanced);
+            $this->assertSame($expected, $advanced->instructions);
+            $this->assertSame('a \\/ b', $advanced->note, 'a backslash of the author is not an escaped slash');
+        }
         $this->assertSame($link . $newcmid, $default->char1);
+    }
+
+    /**
+     * What a JSON column goes into the backup as: the same value, with every slash as it reads.
+     *
+     * @return array
+     */
+    public static function json_values(): array {
+        return [
+            'an escaped address' => ['{"a":"https:\/\/example.com\/x"}', '{"a":"https://example.com/x"}'],
+            'one that is not escaped' => ['{"a":"https://example.com/x"}', '{"a":"https://example.com/x"}'],
+            'a backslash before a slash' => ['{"a":"\\\\/"}', '{"a":"\\\\/"}'],
+            'a backslash before an escaped slash' => ['{"a":"\\\\\\/"}', '{"a":"\\\\/"}'],
+            'nothing' => [null, null],
+        ];
+    }
+
+    /**
+     * The slashes of a JSON column are unescaped, and only they.
+     *
+     * @param string|null $stored What the column holds.
+     * @param string|null $expected What the backup holds.
+     * @return void
+     */
+    #[DataProvider('json_values')]
+    public function test_a_json_column_is_backed_up_with_readable_addresses(?string $stored, ?string $expected): void {
+        $element = new \backup_flexbook_json_element('advanced');
+        $element->set_value($stored);
+        $this->assertSame($expected, $element->get_value());
+        $this->assertEquals(json_decode((string) $stored), json_decode((string) $expected), 'the data says the same');
+    }
+
+    /**
+     * The files of the course's default end screen travel with it, and not into a course that keeps its own.
+     *
+     * @return void
+     */
+    public function test_the_files_of_the_course_defaults_travel_with_them(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $settings = fn(int $courseid, string $text) => $DB->insert_record('flexbook_settings', (object) [
+            'courseid' => $courseid,
+            'displayoptions' => '{}',
+            'displayasstartscreen' => 0,
+            'completionpercentage' => 0,
+            'extendedcompletion' => '{}',
+            'endscreentext' => $text,
+            'timecreated' => time(),
+            'timemodified' => time(),
+        ]);
+        $course = $this->getDataGenerator()->create_course();
+        $this->create_flexbook([], $course);
+        $settings((int) $course->id, '<img src="@@PLUGINFILE@@/cup.png">');
+        $fs = get_file_storage();
+        $fs->create_file_from_string([
+            'contextid' => \context_course::instance($course->id)->id,
+            'component' => 'mod_flexbook',
+            'filearea' => 'endscreentext',
+            'itemid' => 0,
+            'filepath' => '/',
+            'filename' => 'cup.png',
+        ], 'an image');
+        $settled = $this->getDataGenerator()->create_course();
+        $settings((int) $settled->id, 'its own');
+
+        $copy = \context_course::instance($this->copy_course((int) $course->id))->id;
+        $this->copy_course((int) $course->id, (int) $settled->id);
+
+        $file = $fs->get_file($copy, 'mod_flexbook', 'endscreentext', 0, '/', 'cup.png');
+        $this->assertNotFalse($file);
+        $this->assertSame('an image', $file->get_content());
+        $this->assertTrue($fs->is_area_empty(\context_course::instance($settled->id)->id, 'mod_flexbook', 'endscreentext'));
+        $this->assertTrue($DB->record_exists('flexbook', ['course' => $settled->id]), 'control: the book was copied there');
+        $this->assertSame('its own', $DB->get_field('flexbook_settings', 'endscreentext', ['courseid' => $settled->id]));
     }
 
     /**

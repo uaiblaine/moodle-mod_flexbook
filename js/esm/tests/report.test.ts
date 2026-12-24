@@ -147,7 +147,10 @@ test('Enter on an interaction\'s title opens its report once and does not sort',
     await settle(20);
     expect(sorted).toHaveBeenCalledTimes(1);
     expect(opened).toHaveBeenCalledTimes(1);
-    expect(document.getElementById('annotation-modal')).not.toBeNull();
+    const dialog = document.getElementById('annotation-modal') as HTMLElement;
+    const name = document.getElementById(dialog.getAttribute('aria-labelledby') as string);
+    expect(name?.textContent?.trim()).toBe('Quiz');
+    expect(dialog.contains(name)).toBe(true);
 });
 
 test('closing an interaction\'s report leaves nothing of it', async() => {
