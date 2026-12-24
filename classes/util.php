@@ -701,14 +701,15 @@ class util extends \interactivevideo_util {
      *
      * @param int $cmid The course module id.
      * @return array Keys: items (map of item id => configured xp), reachable (ids of those whose
-     *               content type this site may use), threshold (required percent) and types (map of
-     *               item id => the interaction's type).
+     *               content type this site may use), threshold (required percent), types (map of
+     *               item id => the interaction's type) and tracking (map of item id => what completes it).
      */
     public static function get_completion_inputs($cmid) {
         global $DB;
         $map = [];
         $reachable = [];
         $types = [];
+        $tracking = [];
         $usablebytype = [];
         foreach (self::get_cached_items($cmid) as $item) {
             $item = (array) $item;
@@ -721,6 +722,7 @@ class util extends \interactivevideo_util {
             // Memoised per type: this runs on the save path, once per trackable interaction.
             $type = (string) ($item['type'] ?? '');
             $types[$id] = $type;
+            $tracking[$id] = (string) ($item['completiontracking'] ?? '');
             if (!array_key_exists($type, $usablebytype)) {
                 $usablebytype[$type] = self::type_is_usable($type);
             }
@@ -735,7 +737,13 @@ class util extends \interactivevideo_util {
                 $DB->get_field('flexbook', 'completionpercentage', ['id' => $cm->instance])
             );
         }
-        return ['items' => $map, 'reachable' => $reachable, 'threshold' => $threshold, 'types' => $types];
+        return [
+            'items' => $map,
+            'reachable' => $reachable,
+            'threshold' => $threshold,
+            'types' => $types,
+            'tracking' => $tracking,
+        ];
     }
 
     /**
@@ -2923,8 +2931,9 @@ class util extends \interactivevideo_util {
      * timecompleted (milliseconds) is kept but never later than now, and any other one is dropped, never replaced:
      * the merge of a learner's duplicate rows lets a live detail beat a clear only on a timecompleted later than
      * the clear's ({@see completion_reconciler::merge_rows()}), so a time in the future would outlive every clear.
-     * deleted and timedeleted go: the tombstone of an un-mark is the server's to write. A reportView that is not text
-     * goes too: every reader of the report treats it as a string.
+     * deleted and timedeleted go: the tombstone of an un-mark is the server's to write. So do the marks of a teacher's
+     * XP, which only override_completion_xp() gives. A reportView that is not text goes too: every reader of the
+     * report treats it as a string.
      *
      * @param mixed $detail The decoded posted detail.
      * @param int $nowms The current time in milliseconds.
@@ -2950,7 +2959,7 @@ class util extends \interactivevideo_util {
                 $detail->timecompleted = $nowms;
             }
         }
-        unset($detail->deleted, $detail->timedeleted);
+        unset($detail->deleted, $detail->timedeleted, $detail->xpOverridden, $detail->overriddenXp);
         if (isset($detail->reportView) && !is_string($detail->reportView)) {
             unset($detail->reportView);
         }
@@ -3022,11 +3031,12 @@ class util extends \interactivevideo_util {
      *
      * @param \stdClass $detail The completion detail.
      * @param float $max The XP the interaction is configured to be worth.
+     * @param float|null $xp The XP the detail gets, bounded as well; null keeps the one it carries.
      * @return \stdClass The constrained detail.
      */
-    private static function clamp_completion_detail(\stdClass $detail, float $max): \stdClass {
+    private static function clamp_completion_detail(\stdClass $detail, float $max, ?float $xp = null): \stdClass {
         $originalxp = isset($detail->xp) ? (float) $detail->xp : 0.0;
-        $detail->xp = min(max($originalxp, 0.0), $max);
+        $detail->xp = min(max($xp ?? $originalxp, 0.0), $max);
         $detail->percent = $max > 0 ? ($detail->xp / $max) : 0;
         if ($detail->xp !== $originalxp && isset($detail->reportView)) {
             $detail->reportView = \mod_interactivevideo\report_helper::patch_report_view_xp($detail->reportView, $detail->xp);
@@ -3058,6 +3068,8 @@ class util extends \interactivevideo_util {
      * @param bool $deletelog Whether an un-mark that carries details deletes the learner's log rows for the
      *      interaction; false for the learner's own un-mark from the browser, which only withdraws the
      *      completion. Log rows leave through the own clear, a teacher's clear or a grader's withdrawal.
+     * @param bool $replace Whether the new detail also replaces the XP a teacher gave the interaction; true for a
+     *      grader's "last attempt counts" only.
      * @return \stdClass The updated progress record.
      * @throws \moodle_exception When the completion lock cannot be acquired.
      */
@@ -3073,7 +3085,8 @@ class util extends \interactivevideo_util {
         array $completioninputs,
         \stdClass $cm,
         bool $writelog = true,
-        bool $deletelog = true
+        bool $deletelog = true,
+        bool $replace = false
     ): \stdClass {
         global $DB, $CFG;
 
@@ -3081,7 +3094,6 @@ class util extends \interactivevideo_util {
         $completionitems = $completioninputs['items'];
         $toggledid = (string) (int) $completion->id;
         $completionid = $completion->id;
-        $completiondetails = json_encode($completion);
 
         $lock = self::get_completion_lock($cmid, $userid);
         if (!$lock) {
@@ -3113,20 +3125,48 @@ class util extends \interactivevideo_util {
 
             // Remove the detail item with the same id. A stored entry that no longer decodes is
             // dropped rather than allowed to abort the save.
-            $cdetails = array_filter(self::decode_json_list($record->completiondetails), function ($item) use ($toggledid) {
-                $item = json_decode($item);
-                return is_object($item) && isset($item->id) && (string) (int) $item->id !== $toggledid;
-            });
+            $itemmax = (float) $completionitems[$toggledid];
+            $overriddenxp = null;
+            $cdetails = array_filter(
+                self::decode_json_list($record->completiondetails),
+                function ($item) use ($toggledid, $itemmax, &$overriddenxp) {
+                    $item = json_decode($item);
+                    if (!is_object($item) || !isset($item->id)) {
+                        return false;
+                    }
+                    if ((string) (int) $item->id === $toggledid) {
+                        $overriddenxp = self::xp_set_by_teacher($item, $itemmax) ?? $overriddenxp;
+                        return false;
+                    }
+                    return true;
+                }
+            );
             if ($markdone) {
-                $cdetails[] = $completiondetails;
+                /* The teacher's XP stands whatever the save carries, higher or lower, and after the learner withdrew
+                   the interaction and did it again. Only a grader's replacing write or the teacher changes it. */
+                if (!$replace && $overriddenxp !== null) {
+                    $completion = self::clamp_completion_detail($completion, $itemmax, $overriddenxp);
+                    $completion->xpOverridden = true;
+                }
+                $cdetails[] = json_encode($completion);
             } else {
                 /* The shape delete_completion_data() writes, so a merge of duplicate rows keeps the un-mark unless
                    another row completed the interaction after it ({@see completion_reconciler::merge_rows()}). */
-                $cdetails[] = json_encode([
+                $tombstone = [
                     'id' => (int) $completion->id,
                     'deleted' => true,
                     'timedeleted' => time() * 1000,
-                ]);
+                ];
+                /* It keeps the teacher's XP for the next completion. Not when a grader withdraws a scored interaction:
+                   a failed retake ends that XP as a passing one that replaces the result does. */
+                $ownunmark = !$deletelog;
+                if (
+                    $overriddenxp !== null
+                    && ($ownunmark || in_array($completioninputs['tracking'][$toggledid], ['manual', 'view'], true))
+                ) {
+                    $tombstone['overriddenXp'] = $overriddenxp;
+                }
+                $cdetails[] = json_encode($tombstone);
             }
             $cdetails = array_values($cdetails);
             $record->completiondetails = json_encode($cdetails);
@@ -3314,8 +3354,9 @@ class util extends \interactivevideo_util {
      * @param string $logdetails What the learner's log row for the interaction holds (its text1).
      * @param bool $markdone True to record the completion, false to withdraw it with its log row; a withdrawal leaves
      *      the dated tombstone delete_completion_data() writes as the interaction's detail.
-     * @param bool $replace Accepted for the parent's signature. Every write here already replaces the
-     *      interaction's previous detail and recomputes the total, with no floor, so a lower retake lowers it.
+     * @param bool $replace Whether the result also replaces the XP a teacher gave the interaction in the report,
+     *      which stands otherwise. A type whose last attempt counts passes true always. The learner's own earlier
+     *      score needs no flag: every write here replaces it, with no floor, so a lower retake lowers it.
      * @return \stdClass The updated progress record, as save_progress() returns it.
      * @throws \coding_exception For a guest, or for an interaction whose content type is not server-graded.
      * @throws \invalid_parameter_exception When the interaction is not a gradable one of this activity.
@@ -3359,7 +3400,10 @@ class util extends \interactivevideo_util {
             null,
             true,
             $completioninputs,
-            $cm
+            $cm,
+            true,
+            true,
+            $replace
         );
     }
 
@@ -3789,7 +3833,8 @@ class util extends \interactivevideo_util {
      * Clears one interaction from a learner's completion row: the teacher's clear from the report and the
      * learner's own both come here. The interaction's detail becomes a tombstone,
      * {id, deleted: true, timedeleted: milliseconds}, which every reader skips as progress and which the
-     * reconciler's merge of duplicate rows weighs against the other rows' details. The XP, the percentage and the
+     * reconciler's merge of duplicate rows weighs against the other rows' details. When the learner clears an
+     * interaction whose XP a teacher set, the tombstone also carries that XP as overriddenXp. The XP, the percentage and the
      * completion instant follow what is left, the instant only ever taken away, and core's activity completion is
      * re-derived from the row.
      *
@@ -3801,7 +3846,7 @@ class util extends \interactivevideo_util {
      * @throws \moodle_exception When the learner's completion lock cannot be acquired.
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
-        global $CFG, $DB;
+        global $CFG, $DB, $USER;
         $owner = $DB->get_record('flexbook_completion', ['id' => $id], 'id, cmid, userid');
         if (!$owner) {
             return json_encode(['error' => 'Completion record not found']);
@@ -3844,7 +3889,15 @@ class util extends \interactivevideo_util {
                reconciler's merge of a learner's duplicate rows can tell a completion made after the clear from one
                the clear undid ({@see completion_reconciler::merge_rows()}). */
             $timedeleted = time() * 1000;
-            $completiondetails = array_map(function ($item) use ($itemid, $timedeleted) {
+            /* The learner's own clear does not take the teacher's XP away: the next completion gets it back
+               (commit_item_completion()). A clear by the staff who may set it does. */
+            $keepoverride = (int) $USER->id === $userid && !\mod_flexbook\local\coursestaff::is_staff(
+                \context_module::instance($owner->cmid),
+                'mod/flexbook:editreport'
+            );
+            $inputs = self::get_completion_inputs((int) $owner->cmid);
+            $itemmax = (float) ($inputs['items'][(string) $itemid] ?? INF);
+            $completiondetails = array_map(function ($item) use ($itemid, $timedeleted, $keepoverride, $itemmax) {
                 $decoded = json_decode($item);
                 if (is_object($decoded) && isset($decoded->id) && $decoded->id == $itemid) {
                     $new = [
@@ -3852,6 +3905,10 @@ class util extends \interactivevideo_util {
                         'deleted' => true,
                         'timedeleted' => $timedeleted,
                     ];
+                    $overriddenxp = $keepoverride ? self::xp_set_by_teacher($decoded, $itemmax) : null;
+                    if ($overriddenxp !== null) {
+                        $new['overriddenXp'] = $overriddenxp;
+                    }
                     return json_encode($new);
                 }
                 return json_encode($decoded);
@@ -3867,7 +3924,6 @@ class util extends \interactivevideo_util {
                 },
                 array_values($completiondetails)
             );
-            $inputs = self::get_completion_inputs((int) $owner->cmid);
             $remaining = json_decode($completion->completeditems) ?: [];
             $completion->xp = self::sum_completed_xp($decodeddetails, $remaining, $inputs['items']);
 
@@ -3920,6 +3976,25 @@ class util extends \interactivevideo_util {
         }
 
         return json_encode(['id' => $id, 'itemid' => $itemid]);
+    }
+
+    /**
+     * The XP a teacher's override gave an interaction, as its stored detail records it.
+     *
+     * A live detail carries it as its own xp beside the xpOverridden mark. The tombstone of an interaction the
+     * learner withdrew carries it as overriddenXp, bounded here by what the interaction is worth now.
+     *
+     * @param \stdClass $detail The stored detail.
+     * @param float $max The XP the interaction is configured to be worth.
+     * @return float|null Null when no teacher set it.
+     */
+    private static function xp_set_by_teacher(\stdClass $detail, float $max): ?float {
+        if (!empty($detail->deleted)) {
+            return isset($detail->overriddenXp) && is_numeric($detail->overriddenXp)
+                ? min(max((float) $detail->overriddenXp, 0.0), $max)
+                : null;
+        }
+        return !empty($detail->xpOverridden) && isset($detail->xp) && is_numeric($detail->xp) ? (float) $detail->xp : null;
     }
 
     /**

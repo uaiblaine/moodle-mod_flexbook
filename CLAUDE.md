@@ -259,6 +259,20 @@ load at all** — see the dependency gotcha below.
   today's; a deactivated type stays in `items` and keeps its XP. Interactive Video keeps the stored XP
   whole and takes the lost part out of the grade alone (`gradable_xp()`): do not mix the two rules.
 
+- **The XP a teacher sets stands until a grader's `$replace` or the teacher changes it.** A live detail marks it with
+  `xpOverridden`; the tombstone of the learner's own un-mark or clear keeps it as `overriddenXp`, and `commit_item_completion()`
+  gives it back at the next completion. Both keys are the server's: `clean_posted_completion_detail()` drops a posted one.
+
+- **What `flexbook_get_coursemodule_info()` puts in `customdata` is published** by core's course contents service to every
+  learner the activity is listed for, locked or not. The end screen stays out of it, and `flexbook_cm_info_dynamic()` empties
+  `intro` for a learner the activity is closed for (`locked_activity_data_test`).
+
+- **No module calls Bootstrap's jQuery interface** (`.tooltip(`, `.modal(`, ...): on 5.3 some page loads have none. Use
+  `mod_interactivevideo/bsplugin`. An upstream sync brings such calls back; `bootstrap_plugin_calls_test` fails on them.
+
+- **`toggleCompletion()` tells the learner about a failed save itself**, because content types call it without waiting. A caller
+  that says it its own way passes `{quiet: true}` in the details, which the overrides of the content types hand on.
+
 - **`util::quick_edit()` writes a column name into the statement.**
   `$DB->set_field()` interpolates the column rather than binding it, so the
   field is checked against `util::ITEM_QUICK_EDIT_COLUMNS` — an allowlist, so a
@@ -421,6 +435,10 @@ load at all** — see the dependency gotcha below.
 
 ## Testing notes
 
+- **The AMD modules can be run in a test**: `js/esm/tests/amd_page.ts` (Interactive Video's, adapted) reads `amd/src` of both
+  modules and puts stand-ins in core's place, and the `jest` gate of `mdl ci` runs `player.test.ts` and `report.test.ts` on it.
+  GitHub's pipeline and a mutation sweep run PHPUnit alone, so a guard of a script also has its line in
+  `tests/player_controls_test.php`.
 - **`classes/external/actions.php` imports the namespaced `core_external\*`
   classes** (as of the 1.5 sync) and no longer includes `externallib.php`. The
   web-service test files keep `#[RunTestsInSeparateProcesses]` as a precaution;

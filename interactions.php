@@ -77,6 +77,9 @@ foreach ($contentoptions as $contentoption) {
 
 $strings = $stringman->load_component_strings('mod_flexbook', current_language());
 $PAGE->requires->strings_for_js(array_keys($strings), 'mod_flexbook');
+// What a page says when its content cannot be fetched: the connection may be what failed.
+$PAGE->requires->strings_for_js(['contentnotloaded'], 'mod_interactivevideo');
+$PAGE->requires->strings_for_js(['retry'], 'core');
 $PAGE->requires->jquery_plugin('ui-css');
 $PAGE->activityheader->disable();
 

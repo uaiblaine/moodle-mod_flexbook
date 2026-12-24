@@ -4,6 +4,38 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+Needs Interactive Video `2026122400`.
+
+### Security and privacy (version `2026122400`)
+
+- **A locked activity no longer gives its end screen away.** Core's course contents service, which the Moodle App uses,
+  answers what the course cache holds of every activity a learner sees on the course page, one still closed by an access
+  restriction included. The end screen left the cache, and the description is empty for a learner the activity is closed for,
+  unless the restriction shows it on the course page. Code outside this plugin that read `customdata['endscreentext']` has to
+  read the activity's row.
+- **A teacher's XP stands.** After a teacher changed the XP of a page, the learner's next save of it put their own score back.
+  It is kept now, also when the learner takes the completion back or clears it and does the page again. A server-graded retake
+  that replaces the score still replaces it, a server-graded retake that fails ends it, and a teacher's own clear removes it.
+  The mark that shows an override in the report can no longer be sent by the browser. Update `local_ivquiz` with this version:
+  the release where a passing attempt always replaces the teacher's XP is the one that goes with it.
+
+### Fixed (version `2026122400`)
+
+- **The player and the report work on every page load.** They called Bootstrap's jQuery interface, which Moodle 5.3 does not
+  always register: on such a load a page with a minimum time stayed under the spinner, and Fullscreen, Share and the chapter
+  button did nothing. Every script now uses Bootstrap directly, through Interactive Video.
+- A page whose content cannot be fetched says so and offers to try again. It opened under an endless spinner, with no way on.
+- The pages of a content type that does not load are left out, with a notice, instead of stopping the book at the first of
+  them. The activity is not taken for complete while one of them is still to be done.
+- The report says so when its data does not come, and is shown without a content type that cannot start.
+- A completion that a content type sends by itself (H5P, a poll, a PDF) tells the learner when it was not saved, and so does a
+  deletion of the learner's own completion that failed. The message no longer needs the connection that was lost.
+
+### Accessibility (version `2026122400`)
+
+- The list of content types in the editor and the titles of the report work from the keyboard.
+- The boxes of the report that select a learner, a page or a filter have names.
+
 ### Fixed (version `2026122302`)
 
 - **A page whose text holds an entity no longer empties the book.** The player, the editor and the report print their data

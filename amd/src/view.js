@@ -37,6 +37,8 @@ import {isGlobalInteraction, buildNavigationSequence} from './interaction-utils'
 import {init as initInstructions} from './instructions';
 import {init as initCover} from './cover';
 import * as ReadingGate from './reading_gate';
+import {hideTooltips} from 'mod_interactivevideo/bsplugin';
+import Prefetch from 'core/prefetch';
 
 const isBS5 = $('body').hasClass('bs-5');
 const bsAffix = isBS5 ? '-bs' : '';
@@ -201,6 +203,8 @@ const init = async config => {
     }
 
     initInstructions();
+    // What says that a completion was not saved cannot be fetched once the connection is gone.
+    Prefetch.prefetchTemplate('mod_flexbook/toastmessage');
 
     // Initialize interaction tracking data from saved progress (resumable).
     const interactionData = asMap(safeParse(uprogress.details, {}));
@@ -620,6 +624,36 @@ const init = async config => {
     };
     syncChapterButton();
 
+    /**
+     * Leave out the pages whose content type did not load, and say so.
+     *
+     * Without a renderer none of them can be drawn, so a required one must not hold the learner either. The server
+     * keeps judging the progress by its own list.
+     */
+    const dropUnloadedPages = () => {
+        if (!ctRenderer.chapter) {
+            $('#chaptertoggle, #chapter-container-left, #chapter-container-right').remove();
+        }
+        const missing = annotations.filter(x => !ctRenderer[x.type]);
+        if (missing.length === 0) {
+            return;
+        }
+        state.unloadedIncomplete = missing.some(x => x.hascompletion == 1 && !x.completed);
+        // In place: the renderers and state.annotations hold this same list.
+        annotations.splice(0, annotations.length, ...annotations.filter(x => ctRenderer[x.type]));
+        // The end screen's order is the length of the list, and a page after it would not hold it.
+        let order = 0;
+        annotations.forEach(x => {
+            x.order = isGlobalInteraction(x) ? 0 : ++order;
+        });
+        state.sequence = buildNavigationSequence(annotations);
+        addToast(M.util.get_string('pagesnotloaded', 'mod_flexbook', missing.length), {
+            type: 'warning',
+            autohide: false,
+            closeButton: true,
+        });
+    };
+
     // Initialize the content type renderers for interactive video annotations.
     await Promise.all(
         contentTypes.map(contentType => {
@@ -649,6 +683,8 @@ const init = async config => {
             });
         })
     );
+
+    dropUnloadedPages();
 
     if (window.ResizeObserver) {
         const resizeObserver = new ResizeObserver(() => {
@@ -687,7 +723,7 @@ const init = async config => {
 
     // Global tooltip dismissal on click.
     $(document).on('click', `[data${bsAffix}-toggle="tooltip"]`, function() {
-        $(this).tooltip('hide');
+        hideTooltips($(this));
     });
 
     /**
@@ -974,7 +1010,18 @@ const init = async config => {
             }
         }
         showBackgroundLoader();
-        await ctRenderer[annotation.type].runInteraction(annotation, $wrapper);
+        const renderer = ctRenderer[annotation.type];
+        try {
+            await renderer.runInteraction(annotation, $wrapper);
+        } catch (error) {
+            // The page could not be built: it opens all the same, to say so and to leave the way on free.
+            window.console.error(error);
+            const pageSelector = `#message[data-id='${id}']`;
+            if ($wrapper.find(pageSelector).length === 0) {
+                await renderer.handleInlineDisplay(annotation, '', $wrapper.find('#annotation-canvas'));
+            }
+            renderer.showContentError($wrapper.find(pageSelector), () => navigateToAnnotation(id, true));
+        }
         state.direction = 'next';
         const $newMessage = $wrapper.find(`#message[data-id='${id}']`);
         $newMessage.addClass('active show');
@@ -1237,7 +1284,7 @@ const init = async config => {
     $wrapper.on('click', '#message [data-action="refresh"]', function(e) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        $(this).tooltip?.('hide');
+        hideTooltips($(this));
         const id = $(this).data('id');
         const annotation = annotations.find(x => x.id == id);
         $(this).find('i').addClass('fa-spin');

@@ -537,8 +537,10 @@ $datafortemplate['startscreenempty'] = !$new && empty($cover['intro']) && !$cove
 
 echo $OUTPUT->render_from_template('mod_flexbook/canvas/player', $datafortemplate);
 
-// Read synchronously while the chapter list is drawn.
-$PAGE->requires->strings_for_js(['pagecompleted', 'pagelocked'], 'mod_flexbook');
+// Read synchronously while the chapter list is drawn, or needed when the connection may be what failed.
+$PAGE->requires->strings_for_js(['completionnotsaved', 'pagecompleted', 'pagelocked', 'pagesnotloaded'], 'mod_flexbook');
+$PAGE->requires->strings_for_js(['completionreseterror', 'contentnotloaded'], 'mod_interactivevideo');
+$PAGE->requires->strings_for_js(['retry'], 'core');
 $PAGE->requires->js_call_amd('mod_flexbook/view', 'init', [[
     'cmid' => $cm->id, // Course module id from coursemodule table.
     'flexbook' => $cm->instance, // Activity id from flexbook table.

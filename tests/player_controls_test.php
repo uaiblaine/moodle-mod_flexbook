@@ -184,7 +184,7 @@ final class player_controls_test extends \advanced_testcase {
      */
     public function test_a_completion_not_saved_is_told(): void {
         $manual = $this->part('amd/src/type/base.js', 'enableManualCompletion(annotation) {', '    /**');
-        $this->assertStringContainsString("await self.toggleCompletion(annoid, action, 'manual');", $manual);
+        $this->assertStringContainsString("await self.toggleCompletion(annoid, action, 'manual', {quiet: true});", $manual);
         $failed = strstr($manual, '} catch (error) {');
         $this->assertNotFalse($failed);
         $this->assertStringContainsString('restore();', $failed);
@@ -193,9 +193,81 @@ final class player_controls_test extends \advanced_testcase {
         $onview = $this->part('amd/src/type/base.js', 'async completiononview(annotation) {', '    /**');
         $this->assertSame(1, substr_count($onview, 'toggleCompletion('));
         $this->assert_before('if (saving) {', 'saving = true;', $onview);
-        $this->assert_before("await self.toggleCompletion(annotation.id, 'mark-done', 'automatic');", '} catch (error) {', $onview);
+        $this->assert_before(
+            "await self.toggleCompletion(annotation.id, 'mark-done', 'automatic', {quiet: true});",
+            '} catch (error) {',
+            $onview
+        );
         $this->assertStringContainsString('attempts >= MAX_COMPLETION_ATTEMPTS', $onview);
         $this->assertStringContainsString('self.notifyNotSaved(error);', $onview);
+    }
+
+    /**
+     * A content type that saves without waiting has the learner told, a page that cannot be drawn says so, and a content type
+     * that does not load takes its pages with it. How each behaves is in js/esm/tests/player.test.ts.
+     *
+     * @return void
+     */
+    public function test_what_fails_is_told(): void {
+        $save = $this->part('amd/src/type/base.js', 'let saveProgress;', '/* Adopt the completion id');
+        $this->assertMatchesRegularExpression(
+            '/catch \(error\) \{[^}]*if \(!details\.quiet\) \{\s+this\.notifyNotSaved\(error\);\s+\}\s+throw error;/',
+            $save
+        );
+        $this->assertStringContainsString(
+            'this.showContentError(',
+            strstr($this->part('amd/src/type/base.js', 'async presentContent(', '    /**'), '} catch (error) {')
+        );
+        $this->assertStringContainsString(
+            'await self.presentContent(annotation, $message);',
+            $this->part('amd/src/type/base.js', 'async runInteraction(', "\n    }\n")
+        );
+        $open = $this->part('amd/src/view.js', 'const animateInNew', "\n    };");
+        $this->assert_before('await renderer.runInteraction(annotation, $wrapper);', '} catch (error) {', $open);
+        $this->assert_before('renderer.showContentError(', 'hideBackgroundLoader();', strstr($open, '} catch (error) {'));
+        $this->assertMatchesRegularExpression(
+            '/^    dropUnloadedPages\(\);$/m',
+            $this->part('amd/src/view.js', '// Initialize the content type renderers', '// Run the init function')
+        );
+        $this->assertStringContainsString(
+            'x.order = isGlobalInteraction(x) ? 0 : ++order;',
+            $this->part('amd/src/view.js', 'const dropUnloadedPages', "\n    };")
+        );
+    }
+
+    /**
+     * A report whose data does not come, or whose content type cannot start, does not wait for ever.
+     *
+     * @return void
+     */
+    public function test_the_report_does_not_wait_for_what_failed(): void {
+        $load = $this->part('amd/src/report.js', 'data = await getReportData;', 'const globalContentTypes');
+        $this->assert_before('} catch (error) {', "\$('#background-loading').hide();", $load);
+        $this->assert_before("'reportnotloaded'", 'return;', $load);
+        $start = $this->part('amd/src/report.js', 'require([contentType.fbamdmodule], (Module) => {', 'resolve();');
+        $this->assert_before('new Module(itemsdata, contentType);', '} catch (error) {', $start);
+    }
+
+    /**
+     * What is said when the connection is gone comes with the page: nothing can be fetched by then.
+     *
+     * @return void
+     */
+    public function test_what_a_lost_connection_leaves_to_say_comes_with_the_page(): void {
+        $said = [
+            'view.php' => ['completionnotsaved', 'pagesnotloaded', 'completionreseterror', 'contentnotloaded', 'retry'],
+            'interactions.php' => ['contentnotloaded', 'retry'],
+        ];
+        foreach ($said as $page => $strings) {
+            preg_match_all('/strings_for_js\(\[(.*?)\], /', file_get_contents(dirname(__DIR__) . '/' . $page), $calls);
+            foreach ($strings as $string) {
+                $this->assertStringContainsString("'{$string}'", implode(',', $calls[1]), $page);
+            }
+        }
+        $this->assertStringContainsString(
+            "Prefetch.prefetchTemplate('mod_flexbook/toastmessage');",
+            $this->part('amd/src/view.js', 'initInstructions();', '// Initialize interaction tracking')
+        );
     }
 
     /**
@@ -235,8 +307,8 @@ final class player_controls_test extends \advanced_testcase {
             $this->assertStringContainsString($said, $button);
         }
         // They are read synchronously, so the page has to bring them.
-        $this->assertStringContainsString(
-            "strings_for_js(['pagecompleted', 'pagelocked'], 'mod_flexbook')",
+        $this->assertMatchesRegularExpression(
+            "/strings_for_js\(\[[^]]*'pagecompleted', 'pagelocked'[^]]*\], 'mod_flexbook'\)/",
             file_get_contents(dirname(__DIR__) . '/view.php')
         );
         $this->assertStringContainsString(

@@ -40,10 +40,12 @@ import state from 'mod_flexbook/state';
 import {getMoodleVersion, safeParse} from 'mod_flexbook/utils';
 import ReportBase from 'mod_interactivevideo/report_base';
 import {sanitiseReportHtml} from 'mod_interactivevideo/report_view';
+import {escapeHtml} from 'mod_interactivevideo/sink_text';
 import * as ReportOutcomes from 'mod_interactivevideo/report_outcomes';
 import {addPictures} from 'mod_interactivevideo/report_picture';
 import {interactionSortValue} from 'mod_interactivevideo/report_sort';
 import {init as initExport} from 'mod_interactivevideo/report_tab_export';
+import {createTooltips, hideTooltips} from 'mod_interactivevideo/bsplugin';
 import Base from 'mod_flexbook/type/base';
 
 /**
@@ -152,7 +154,19 @@ const init = async(config) => {
     let relContentTypeAmd = {};
     let tabledata;
 
-    const data = await getReportData;
+    let data;
+    try {
+        data = await getReportData;
+    } catch (error) {
+        // A refusal, a timeout or a dropped connection: there is no table to wait for.
+        window.console.error(error);
+        $('#background-loading').hide();
+        Notification.addNotification({
+            message: escapeHtml(M.util.get_string('reportnotloaded', 'mod_interactivevideo')),
+            type: 'error',
+        });
+        return;
+    }
     const globalContentTypes = safeParse($('#contenttypes').text(), []);
     contentTypes = itemsdata.map(x => safeParse(x.prop, {}));
     // Merge stored item props with the current plugin registry so report AMD modules stay available.
@@ -174,7 +188,13 @@ const init = async(config) => {
                 return;
             }
             require([contentType.fbamdmodule], (Module) => {
-                relContentTypeAmd[contentType.name] = new Module(itemsdata, contentType);
+                try {
+                    relContentTypeAmd[contentType.name] = new Module(itemsdata, contentType);
+                } catch (error) {
+                    // The report goes on without this type: its cells have a branch for a missing module.
+                    window.console.error(error);
+                    relContentTypeAmd[contentType.name] = null;
+                }
                 resolve();
             }, (error) => {
                 // Without an errback the promise never settles: requirejs runs with waitSeconds 0.
@@ -240,6 +260,7 @@ const init = async(config) => {
                 data = data.replace(/<img /g, '<img loading="lazy" ');
                 return `<div class="d-flex align-items-center">
                     ${access.canedit == 1 ? `<input class="iv-mr-3 bulk" type="checkbox"
+                         aria-label="${escapeHtml(row.fullname)}"
                          data-record="${row.completionid}" ${row.timecreated > 0 ? '' : 'disabled'}
                          data-userid="${row.id}"/>` : ''}
                     <div class="text-truncate d-flex align-items-center justify-content-between flex-grow-1">${data}
@@ -606,13 +627,13 @@ const init = async(config) => {
             if ($el.attr('title') && !$el.attr('data-bs-title')) {
                 $el.attr('data-bs-title', $el.attr('title'));
             }
-            $el.tooltip('dispose');
+            hideTooltips($el);
         });
 
         $('.tooltip').remove();
         $('tr.selected td.checkbox input').prop("checked", true);
         $('tr:not(.selected) td.checkbox input').prop("checked", false);
-        $(tooltipSelector).tooltip({html: true, trigger: 'hover'});
+        createTooltips($(tooltipSelector), {html: true, trigger: 'hover'});
     });
 
         ReportBase.registerBulkActions(tabledata, {
@@ -898,7 +919,6 @@ const init = async(config) => {
         });
 
         root.off(ModalEvents.hidden).on(ModalEvents.hidden, function() {
-            $('#annotation-modal').modal('hide');
             $('#annotation-modal').remove();
         });
 
@@ -942,12 +962,22 @@ const init = async(config) => {
 
         modal.show();
     };
-    $(document).on('click', '[data-item] a', openInteractionReport);
+    $(document).on('click', 'th[data-item] a', openInteractionReport);
     // The title sits in a header that sorts when clicked: opening the report must not also sort the column.
     $('#completiontable thead th[data-item] a').on('click', function(e) {
         e.preventDefault();
         e.stopPropagation();
         return openInteractionReport.call(this);
+    }).on('keydown keypress', function(e) {
+        // The same for the keyboard, whose Enter on the header sorts as well, on keypress.
+        if (e.key !== 'Enter' && e.key !== ' ') {
+            return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.type === 'keydown') {
+            openInteractionReport.call(this);
+        }
     });
 
     const openCompletion = (id, userid, type) => {

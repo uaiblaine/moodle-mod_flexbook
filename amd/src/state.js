@@ -30,6 +30,9 @@ export default {
     /** @type {Array} The list of all annotations/interactions in the Flexbook. */
     annotations: [],
 
+    /** @type {Boolean} Whether a page left out because its content type did not load is still to be completed. */
+    unloadedIncomplete: false,
+
     /** @type {Array} The ordered sequence of annotation IDs. */
     sequence: [],
 
