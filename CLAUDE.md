@@ -222,8 +222,8 @@ load at all** — see the dependency gotcha below.
 - **`interactionclose` and `interactionrefresh` are told while the page is still in the document**, because the content types
   read their answers from its frame. On Refresh and when a page opened over another closes, a page completed with its answers
   goes first: a listener would save over the work the completion was given for. `toggleCompletion()` sets `answerslogged` on
-  the page, false for a completion by view or by hand, whose answers only that save keeps; a page completed before the book
-  was opened has no such property and goes first. Turning the page leaves it in the document, so there the listener decides.
+  the page, false for a completion by view or by hand, whose answers only that save keeps; `view.js` reads it from the stored
+  detail's `hasDetails` for a page completed on an earlier visit, and one whose detail does not say goes first. Turning the page leaves it in the document, so there the listener decides.
   Same rule and same name as in Interactive Video's base class, which this one does not extend. `getLogs()` waits for the
   `saveLog()` calls on their way.
 
@@ -266,13 +266,23 @@ load at all** — see the dependency gotcha below.
   apply at all on an un-mark, where the same under-count writes zero. Both directions must recompute
   under the same rule. `report_helper::sum_earned_xp()` is the shared helper that under-counts; do
   not call it from the save path. An interaction that is not in `items` any more (deleted, no longer
-  tracked) adds nothing and a detail adds at most today's worth, because the total it is divided by is
-  today's; a deactivated type stays in `items` and keeps its XP. Interactive Video keeps the stored XP
+  tracked) adds nothing and a detail adds at most its `percent` of today's worth, because the total it is divided by is
+  today's; the share and its rounding are Interactive Video's `report_helper::gradable_xp()`, asked for one detail at a time; a deactivated type stays in `items` and keeps its XP. Interactive Video keeps the stored XP
   whole and takes the lost part out of the grade alone (`gradable_xp()`): do not mix the two rules.
 
 - **The XP a teacher sets stands until a grader's `$replace` or the teacher changes it.** A live detail marks it with
   `xpOverridden`; the tombstone of the learner's own un-mark or clear keeps it as `overriddenXp`, and `commit_item_completion()`
-  gives it back at the next completion. Both keys are the server's: `clean_posted_completion_detail()` drops a posted one.
+  gives it back at the next completion. The share it was of the worth then is kept beside it (`percent`, `overriddenPercent` in
+  a tombstone), so 8 of 10 never reads as all of a lowered 5. The keys are the server's: `clean_posted_completion_detail()`
+  drops a posted one.
+
+- **`navigateToInteraction()` sets `state.direction` from its argument when its turn comes**, because the animation of the page
+  before resets it. The skip rules and Interactive Video's chapter type read it: a chapter that is no cover leads on that way.
+  The `popstate` handler passes `prev` and `replace`: a page the browser's history asked for gets no entry of its own, or
+  Back could never pass a book that starts with such a chapter. The address without a page id stays in the history, since
+  "Previously viewed" on the page a learner resumed at leads there.
+
+- **The overview counts the learners the report lists** (a gradebook role in the course), not everybody enrolled.
 
 - **What `flexbook_get_coursemodule_info()` puts in `customdata` is published** by core's course contents service to every
   learner the activity is listed for, locked or not. The end screen stays out of it, and `flexbook_cm_info_dynamic()` empties

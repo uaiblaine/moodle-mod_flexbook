@@ -54,17 +54,19 @@ const PLUGIN = join(__dirname, '../../..');
 const INTERACTIVEVIDEO = join(PLUGIN, '../interactivevideo');
 
 /**
- * The source file of an AMD module of this plugin or of Interactive Video.
+ * The source file of an AMD module of this plugin or of Interactive Video, its own content types included.
  *
  * @param id The module id.
  * @returns The path, or null for a module that is neither's.
  */
 const sourceOf = (id: string): string | null => {
-    const match = /^mod_(flexbook|interactivevideo)\/(.+)$/.exec(id);
-    if (!match) {
+    const match = /^(mod|ivplugin)_([^/]+)\/(.+)$/.exec(id);
+    const folder = match && (match[1] === 'ivplugin' ? join(INTERACTIVEVIDEO, 'plugins', match[2])
+        : {flexbook: PLUGIN, interactivevideo: INTERACTIVEVIDEO}[match[2]]);
+    if (!match || !folder) {
         return null;
     }
-    const file = join(match[1] === 'flexbook' ? PLUGIN : INTERACTIVEVIDEO, 'amd/src', `${match[2]}.js`);
+    const file = join(folder, 'amd/src', `${match[3]}.js`);
     return existsSync(file) ? file : null;
 };
 

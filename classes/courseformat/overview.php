@@ -58,12 +58,7 @@ class overview extends \core_courseformat\activityoverviewbase {
         $this->rendererhelper = $rendererhelper;
 
         $this->groupids = $this->narrowed_groups();
-        if ($this->groupids === null) {
-            $this->allstudents = count_enrolled_users($cm->context);
-        } else {
-            // An empty list to count_enrolled_users() means every group, so a viewer in no group is answered here.
-            $this->allstudents = $this->groupids ? count_enrolled_users($cm->context, '', $this->groupids) : 0;
-        }
+        $this->allstudents = $this->count_students();
 
         $this->items = \mod_flexbook\util::get_cached_items($cm->id);
     }
@@ -88,30 +83,39 @@ class overview extends \core_courseformat\activityoverviewbase {
     }
 
     /**
-     * Count the distinct enrolled users with a completion row whose given time column is set.
+     * Count the students the viewer may see, all of them or those with a completion row whose given time column is set.
      *
-     * The population is the one the denominator counts, {@see count_enrolled_users()} with the same
-     * group list and every enrolment state. It is not the report's gradebook-role population, and a
-     * leftover row of a user no longer enrolled is not counted.
+     * They are the learners the report lists, whose link is beside the counts: the users holding a gradebook role in
+     * the course ({@see \mod_interactivevideo\local\report_population::count()}), so not the teachers enrolled in it.
      *
-     * @param string $column One of timecreated, timecompleted or timeended.
+     * @param string|null $column One of timecreated, timecompleted or timeended; null for all of them.
      * @return int
      */
-    private function count_learners(string $column): int {
+    private function count_students(?string $column = null): int {
         global $DB;
 
-        if ($this->groupids === null) {
-            [$enrolledsql, $params] = get_enrolled_sql($this->cm->context);
-        } else if (!$this->groupids) {
+        $roles = get_config('core', 'gradebookroles');
+        if (empty($roles) || $this->groupids === []) {
             return 0;
-        } else {
-            [$enrolledsql, $params] = get_enrolled_sql($this->cm->context, '', $this->groupids);
         }
-        // The course module id: flexbook_completion.cmid holds it, unlike the sibling's column of that name.
-        $params['cmid'] = $this->cm->id;
-        $sql = "SELECT COUNT(DISTINCT c.userid) FROM {flexbook_completion} c
-                WHERE c.cmid = :cmid AND c.$column > 0 AND c.userid IN ($enrolledsql)";
-        return (int) $DB->count_records_sql($sql, $params);
+        [$rolesql, $params] = $DB->get_in_or_equal(array_map('intval', explode(',', $roles)), SQL_PARAMS_NAMED, 'role');
+        $params['coursecontext'] = \context_course::instance($this->cm->course)->id;
+        $where = "ra.contextid = :coursecontext AND ra.roleid $rolesql";
+        if ($this->groupids !== null) {
+            [$groupsql, $groupparams] = $DB->get_in_or_equal($this->groupids, SQL_PARAMS_NAMED, 'grp');
+            $where .= " AND ra.userid IN (SELECT gm.userid FROM {groups_members} gm WHERE gm.groupid $groupsql)";
+            $params += $groupparams;
+        }
+        $join = '';
+        if ($column !== null) {
+            // The course module id: flexbook_completion.cmid holds it, unlike the sibling's column of that name.
+            $join = "JOIN {flexbook_completion} c ON c.userid = ra.userid AND c.cmid = :cmid AND c.$column > 0";
+            $params['cmid'] = $this->cm->id;
+        }
+        return (int) $DB->count_records_sql(
+            "SELECT COUNT(DISTINCT ra.userid) FROM {role_assignments} ra $join WHERE $where",
+            $params
+        );
     }
 
     #[\Override]
@@ -234,7 +238,7 @@ class overview extends \core_courseformat\activityoverviewbase {
             return null;
         }
 
-        $started = $this->count_learners('timecreated');
+        $started = $this->count_students('timecreated');
 
         return new overviewitem(
             get_string('studentsstarted', 'mod_flexbook'),
@@ -261,7 +265,7 @@ class overview extends \core_courseformat\activityoverviewbase {
             );
         }
 
-        $completed = $this->count_learners('timecompleted');
+        $completed = $this->count_students('timecompleted');
 
         return new overviewitem(
             get_string('studentscompleted', 'mod_flexbook'),
@@ -280,7 +284,7 @@ class overview extends \core_courseformat\activityoverviewbase {
             return null;
         }
 
-        $ended = $this->count_learners('timeended');
+        $ended = $this->count_students('timeended');
 
         return new overviewitem(
             get_string('studentsended', 'mod_flexbook'),

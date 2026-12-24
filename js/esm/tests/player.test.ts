@@ -51,9 +51,11 @@ const item = (id: number, more: any = {}) => ({
 });
 
 isolatePages();
+// Several page turns in one test take longer than Jest's own five seconds.
+jest.setTimeout(30000);
 
 /** The player page with these pages in it, started. */
-const start = async(items: any[], {missing = [] as string[], before = (_: Page) => {
+const start = async(items: any[], {missing = [] as string[], progress = {} as any, before = (_: Page) => {
     // Nothing to prepare.
 }} = {}): Promise<Page> => {
     const page = openPage(BODY);
@@ -81,7 +83,7 @@ const start = async(items: any[], {missing = [] as string[], before = (_: Page) 
     });
     const data = {
         doptions: {}, annotations: items, contenttypes: TYPES,
-        progress: {id: 7, completeditems: '[]', completiondetails: '[]'},
+        progress: {id: 7, completeditems: '[]', completiondetails: '[]', ...progress},
         sequence: items.map(({id}) => id).join(','),
     };
     Object.entries(data).forEach(([id, value]) => {
@@ -297,6 +299,19 @@ describe('the refresh button', () => {
         expect(shown(12)).toBeNull();
     });
 
+    test.each([
+        ['with its answers', {hasDetails: true}, false],
+        ['by view or by hand', {hasDetails: false}, true],
+        ['before completions said so', {}, false],
+    ])('leaves the answers of a page completed %s on an earlier visit to that completion or to its listeners', async(
+        _how, detail, there
+    ) => {
+        await start([item(11), item(12)], {
+            progress: {completeditems: '["11"]', completiondetails: JSON.stringify([JSON.stringify({id: 11, xp: 1, ...detail})])},
+        });
+        expect(await refresh(11)).toEqual([there]);
+    });
+
     test('does not call back a learner who went on', async() => {
         await start([item(11), item(12)]);
         expect(await refresh(11, next)).toEqual([]);
@@ -374,6 +389,81 @@ test('what is shown takes the focus: a page, the end screen, and a page come bac
     window.dispatchEvent(new PopStateEvent('popstate'));
     await wait();
     expect(document.activeElement).toBe(shown(11));
+});
+
+describe('the way through the book', () => {
+    const HIDDEN_CHAPTER = {type: 'chapter', intg1: '0', hascompletion: '0'};
+    /** The book with Interactive Video's own chapter type, opened from the course page. */
+    const startBook = (items: any[]) => start(items, {before: (page) => {
+        delete page.modules['ivplugin_chapter/fbmain'];
+        window.history.replaceState({}, '', '/course/view.php?id=2');
+        window.history.pushState({}, '', '/mod/flexbook/view.php?id=3');
+    }});
+    const open = () => document.querySelector('#message.active')?.getAttribute('data-id');
+    const at = () => window.location.pathname + window.location.search;
+    /** The browser's Back button. A chapter on the way takes a second page turn. */
+    const back = async() => {
+        window.history.back();
+        await settle(1300);
+    };
+    const press = async(id: string) => {
+        document.getElementById(id)?.click();
+        await settle(1300);
+    };
+
+    test('leads out of a book that starts with a chapter that is no cover', async() => {
+        await startBook([item(11, HIDDEN_CHAPTER), item(12), item(13)]);
+        await settle(600);
+        expect(open()).toBe('12');
+        await press('nextanno');
+        expect(open()).toBe('13');
+        await back();
+        expect(open()).toBe('12');
+        await back();
+        expect([open(), at()]).toEqual(['12', '/mod/flexbook/view.php?id=3&aid=12']);
+        await back();
+        expect(at()).toContain('/course/view.php');
+    });
+
+    test('goes back past a page that is gone and the chapter before it', async() => {
+        const page = await startBook([
+            item(11), item(12, HIDDEN_CHAPTER), item(13, {advanced: {removeaftercompletion: 1}}), item(14),
+        ]);
+        await press('nextanno');
+        expect(open()).toBe('13');
+        await page.load('mod_flexbook/state').default.ctRenderer.fixture.toggleCompletion('13', 'mark-done', 'automatic');
+        await press('nextanno');
+        expect(open()).toBe('14');
+        await back();
+        expect([open(), at()]).toEqual(['11', '/mod/flexbook/view.php?id=3&aid=11']);
+    });
+
+    test('is free backwards from a page that may not be skipped', async() => {
+        const page = await startBook([item(11), item(12, {advanced: {preventskip: 1}}), item(13)]);
+        await press('nextanno');
+        await press('nextanno');
+        expect([open(), page.toasts.length]).toEqual(['12', 1]);
+        await back();
+        expect([open(), page.toasts.length]).toEqual(['11', 1]);
+    });
+
+    test('goes back past a chapter when Back was pressed while a page was opening', async() => {
+        const page = await startBook([item(11), item(12, HIDDEN_CHAPTER), item(13)]);
+        await press('nextanno');
+        expect(open()).toBe('13');
+        page.load('mod_flexbook/state').default.navigateToAnnotation('13', true);
+        await press('prevanno');
+        expect(open()).toBe('11');
+    });
+
+    test('goes on from a chapter opened after a Back that led nowhere', async() => {
+        const page = await startBook([item(11), item(12, HIDDEN_CHAPTER), item(13)]);
+        await press('prevanno');
+        expect(open()).toBe('11');
+        page.load('mod_flexbook/state').default.navigateToAnnotation('12');
+        await settle(1300);
+        expect(open()).toBe('13');
+    });
 });
 
 test('the full-screen book and an embedded page are named dialogs', async() => {

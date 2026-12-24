@@ -307,7 +307,37 @@ final class teacher_xp_test extends \advanced_testcase {
         util::invalidate_items_cache($this->instance->cmid);
 
         $this->save($item, 5);
-        $this->assertEquals(5, (float) $this->row()->xp);
+        $this->assertEquals(5, $this->detail($item)->xp);
+        $this->assertTrue($this->detail($item)->xpOverridden, 'control: the kept XP was applied');
+    }
+
+    /**
+     * A teacher's partial XP stays the same share of a page worth less by then, whatever the learner does.
+     */
+    public function test_the_kept_xp_keeps_its_share_of_a_lowered_worth(): void {
+        global $DB;
+        $item = $this->item();
+        $this->save($item, 10);
+        $this->override($item, 8);
+        $this->assertEqualsWithDelta(80.0, $this->grade(), 0.01, 'control: 8 of 10');
+        $DB->set_field('flexbook_items', 'xp', 5, ['id' => $item->id]);
+        util::invalidate_items_cache($this->instance->cmid);
+
+        $this->save($item, 5);
+        $this->assertEquals(4, (float) $this->row()->xp);
+        $this->assertEqualsWithDelta(80.0, $this->grade(), 0.01, 'saved again');
+
+        util::delete_completion_data($this->row()->id, $item->id, $this->student->id, $this->context->id);
+        $this->assertEquals(0, (float) $this->row()->xp, 'control: cleared');
+        $this->save($item, 5);
+        $this->assertEqualsWithDelta(80.0, $this->grade(), 0.01, 'cleared by the learner and done again');
+
+        $DB->set_field('flexbook_items', 'completiontracking', 'manual', ['id' => $item->id]);
+        util::invalidate_items_cache($this->instance->cmid);
+        $this->save($item, 5, false);
+        $this->assertEquals(0, (float) $this->row()->xp, 'control: taken back');
+        $this->save($item, 5);
+        $this->assertEqualsWithDelta(80.0, $this->grade(), 0.01, 'taken back and done again');
         $this->assertTrue($this->detail($item)->xpOverridden, 'control: the kept XP was applied');
     }
 
@@ -317,7 +347,8 @@ final class teacher_xp_test extends \advanced_testcase {
     public function test_a_posted_override_mark_is_dropped(): void {
         $item = $this->item();
         $this->setUser($this->student);
-        $detail = ['id' => (string) $item->id, 'xp' => 4, 'xpOverridden' => true, 'overriddenXp' => 10, 'duration' => 7];
+        $detail = ['id' => (string) $item->id, 'xp' => 4, 'duration' => 7];
+        $detail += ['xpOverridden' => true, 'overriddenXp' => 10, 'overriddenPercent' => 1];
         \mod_flexbook\external\actions::save_progress(
             $this->context->id,
             $this->instance->id,
@@ -339,6 +370,7 @@ final class teacher_xp_test extends \advanced_testcase {
         );
         $this->assertObjectNotHasProperty('xpOverridden', $this->detail($item));
         $this->assertObjectNotHasProperty('overriddenXp', $this->detail($item));
+        $this->assertObjectNotHasProperty('overriddenPercent', $this->detail($item));
         $this->assertEquals(7, $this->detail($item)->duration, 'control: the rest of the detail is stored');
         $this->save($item, 9);
         $this->assertEquals(9, $this->detail($item)->xp, 'control: nothing holds the learner\'s own score');

@@ -115,8 +115,47 @@ final class player_controls_test extends \advanced_testcase {
         $this->assertStringContainsString("direction === 'prev' ? Math.max(here - 1, 0) : here + 1", $search);
         $this->assertStringContainsString("resolvedId = state.sequence[neighbour] || 'endscreen';", $search);
         $this->assertStringContainsString(
-            "navigateToInteraction(aid, false, 'prev')",
+            "navigateToInteraction(aid, false, 'prev', true)",
             $this->part('amd/src/view.js', "addEventListener('popstate'", '});')
+        );
+    }
+
+    /**
+     * A navigation says which way it goes while it runs, however long it waited, and one the browser's history asked for
+     * adds nothing to that history. js/esm/tests/player.test.ts shows both.
+     *
+     * @return void
+     */
+    public function test_a_navigation_knows_its_way(): void {
+        $this->assert_before(
+            'state.direction = direction;',
+            '// 1. Resolve special identifiers.',
+            $this->part('amd/src/view.js', 'state.isTransitioning = true;', '// 2. Normalize numeric ID.')
+        );
+        $this->assertStringContainsString(
+            "window.history[replace ? 'replaceState' : 'pushState']({aid}, '', url);",
+            $this->part('amd/src/view.js', 'const setAddress = ', "\n    };")
+        );
+        $navigate = $this->part('amd/src/view.js', 'const navigateToInteraction = ', "\n    };");
+        $this->assertSame(2, substr_count($navigate, 'setAddress(resolvedId, replace);'));
+        $this->assertStringContainsString('pendingNavigation = {id, force, direction, replace};', $navigate);
+        $this->assertStringContainsString('queued.direction, queued.replace);', $navigate);
+        // A learner sent to the page to complete first goes the way they were going.
+        $this->assertStringContainsString(
+            'state.navigateToInteraction(incomplete.id, false, direction);',
+            $this->part('amd/src/view.js', 'const validateAnnotationAccess', "\n    };")
+        );
+    }
+
+    /**
+     * The player reads from the stored completion whether it brought the answers.
+     *
+     * @return void
+     */
+    public function test_a_stored_completion_says_whether_it_brought_the_answers(): void {
+        $this->assertStringContainsString(
+            'x.answerslogged = thisitem.hasDetails;',
+            $this->part('amd/src/view.js', 'if (completionitem) {', '} else {')
         );
     }
 
@@ -147,7 +186,7 @@ final class player_controls_test extends \advanced_testcase {
         );
         // Back to the address the book was opened at, which names no page.
         $back = $this->part('amd/src/view.js', "addEventListener('popstate'", "\n    });");
-        $this->assertStringContainsString("navigateToInteraction('firstpage')", $back);
+        $this->assertStringContainsString("navigateToInteraction('firstpage', false, 'prev', true)", $back);
         $this->assertStringNotContainsString('annotations[0].id', $back);
         // Restart is pressed on the end screen, from where a page that is gone leads nowhere.
         $restart = $this->part('amd/src/view.js', "'click', '#restart'", "\n    });");

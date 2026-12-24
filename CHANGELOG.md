@@ -4,7 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-Needs Interactive Video `2026122400`.
+Needs Interactive Video `2026122401`.
+
+### Fixed (version `2026122401`)
+
+- **Lowering the XP of a page no longer turns part of its answers into all of them.** Half the answers of a page counted in
+  full once the page was worth no more than the XP they had earned. They stay half, also after the learner's next save, and so
+  does the XP a teacher set. Progress already stored follows at the learner's next save, and the grade can then be lower. XP
+  that a quiz rounded to a whole number, as quizzes did before version 2.0.0, keeps its rounding.
+- **An H5P completed by view or by hand saves the answers given on later visits too.** Only the visit that completed it did.
+- **The browser's Back button leaves a book that starts with a chapter not shown as a cover.** The chapter led forward again
+  each time. Back also passes such a chapter when the page after it is gone, or when it was pressed while a page was opening,
+  and it is free on a page that has to be completed before going on, as the book's own Back button is.
+- The course overview counts as students the learners the report lists. It counted teachers enrolled in the course as well.
 
 ### Security and privacy (version `2026122400`)
 

@@ -570,6 +570,8 @@ const init = async config => {
         });
         if (completionitem) {
             let thisitem = safeParse(completionitem, {});
+            // Completed without them, by view or by hand, it still saves the answers of this visit.
+            x.answerslogged = thisitem.hasDetails;
             x.earned = Number(thisitem.xp); // Earned from previous attempt.
             if (thisitem.percent) {
                 // IV1.4.1 introduce percent to handle when teacher updates XP afterward.
@@ -890,9 +892,10 @@ const init = async config => {
                 }
             );
             if (incomplete.id != (state.currentanno ? state.currentanno.id : null)) {
+                const direction = state.direction;
                 // Defer until the current navigation finishes (isTransitioning is still true).
                 setTimeout(() => {
-                    state.navigateToAnnotation(incomplete.id);
+                    state.navigateToInteraction(incomplete.id, false, direction);
                 }, 0);
             }
             return false;
@@ -1036,18 +1039,44 @@ const init = async config => {
         }, 1000);
     };
 
+    /**
+     * Name the page that opens in the address.
+     *
+     * @param {string} aid The page's id or 'endscreen'.
+     * @param {boolean} replace Whether it takes the place of the entry the browser is on, instead of a new one.
+     * @returns {void}
+     */
+    const setAddress = (aid, replace) => {
+        const url = new URL(window.location);
+        if (url.searchParams.get('aid') != aid) {
+            url.searchParams.set('aid', aid);
+            window.history[replace ? 'replaceState' : 'pushState']({aid}, '', url);
+        }
+    };
+
+    /**
+     * Open a page, once the one that is opening is there.
+     *
+     * @param {string|number} id The page's id, 'endscreen', 'firstpage', 'previousinteraction' or 'nextinteraction'.
+     * @param {boolean} force Whether to draw it again when it is there already.
+     * @param {string} direction 'next' or 'prev': the way the learner is going.
+     * @param {boolean} replace Whether the browser's history asked for it, which then gets no new entry.
+     * @returns {Promise<void>}
+     */
     // eslint-disable-next-line complexity
-    const navigateToInteraction = async(id, force = false, direction = 'next') => {
+    const navigateToInteraction = async(id, force = false, direction = 'next', replace = false) => {
         if (!state.ready) {
             return;
         }
 
         if (state.isTransitioning) {
-            pendingNavigation = {id, force, direction};
+            pendingNavigation = {id, force, direction, replace};
             return;
         }
 
         state.isTransitioning = true;
+        // For the rules below and a chapter that leads on, which read it: this one may have waited while another page reset it.
+        state.direction = direction;
         try {
             // 1. Resolve special identifiers.
             let resolvedId = id;
@@ -1120,11 +1149,7 @@ const init = async config => {
                     return;
                 }
 
-                const url = new URL(window.location);
-                if (url.searchParams.get('aid') != resolvedId) {
-                    url.searchParams.set('aid', resolvedId);
-                    window.history.pushState({aid: resolvedId}, '', url);
-                }
+                setAddress(resolvedId, replace);
 
                 const previousAnnotation = state.currentanno;
                 const endscreenAnno = {id: 'endscreen', order: annotations.length + 1};
@@ -1156,11 +1181,7 @@ const init = async config => {
             }
 
             // Now we're good to go.
-            const url = new URL(window.location);
-            if (url.searchParams.get('aid') != resolvedId) {
-                url.searchParams.set('aid', resolvedId);
-                window.history.pushState({aid: resolvedId}, '', url);
-            }
+            setAddress(resolvedId, replace);
 
             const previousAnnotation = state.currentanno;
             await animateOutCurrent(annotation, force, previousAnnotation);
@@ -1174,7 +1195,7 @@ const init = async config => {
             const queued = pendingNavigation;
             pendingNavigation = null;
             if (queued) {
-                await navigateToInteraction(queued.id, queued.force, queued.direction);
+                await navigateToInteraction(queued.id, queued.force, queued.direction, queued.replace);
             }
         }
     };
@@ -1417,9 +1438,9 @@ const init = async config => {
         const aid = url.searchParams.get('aid');
         if (aid) {
             // Mostly the Back button: a page that is gone leads to the one before, never forward.
-            await navigateToInteraction(aid, false, 'prev');
+            await navigateToInteraction(aid, false, 'prev', true);
         } else if (annotations.length > 0) {
-            await navigateToInteraction('firstpage');
+            await navigateToInteraction('firstpage', false, 'prev', true);
         }
     });
 
