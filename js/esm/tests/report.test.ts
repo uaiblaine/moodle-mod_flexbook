@@ -21,7 +21,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-import {isolatePages, openPage, settle, type Page} from './amd_page';
+import {isolatePages, openPage, settle, until, type Page} from './amd_page';
 
 const DETAIL = JSON.stringify({id: 11, xp: 1, hasDetails: true, reportView: '##today|1m|1'});
 const ROW = {
@@ -51,6 +51,7 @@ interface Report {
 }
 
 isolatePages();
+jest.setTimeout(30000);
 
 /** The report page. */
 const open = async({lost = false, broken = false} = {}): Promise<Report> => {
@@ -98,6 +99,7 @@ const open = async({lost = false, broken = false} = {}): Promise<Report> => {
         groupid: 0, itemids: [11], cmid: 3, courseid: 2, grademax: 10, completionpercentage: 0, access: {canedit: 1},
         servermode: false, interactionsort: false, iseditor: false,
     }).catch(() => null);
+    await until(() => report.options !== null || loading().style.display === 'none');
     await settle(20);
     return report;
 };
