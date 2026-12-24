@@ -1302,9 +1302,9 @@ const init = async config => {
                 $message.remove();
                 return;
             }
-            // The listeners read the message (an H5P frame's answers), so they are told before it goes. A completed one goes
-            // first: a listener would save over the work the completion was given for.
-            if (annotation?.completed) {
+            // The listeners read the message (an H5P frame's answers), so they are told before it goes. One completed with its
+            // answers goes first: a listener would save over the work the completion was given for.
+            if (annotation?.completed && annotation.answerslogged !== false) {
                 $message.remove();
             }
             dispatchEvent('interactionrefresh', {annotation: annotation});

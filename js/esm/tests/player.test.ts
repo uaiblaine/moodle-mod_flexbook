@@ -257,6 +257,14 @@ describe('a completion the server did not save', () => {
     });
 });
 
+/** How a page is completed, what toggleCompletion() is told of it, and whether a listener still finds the page. */
+const COMPLETIONS: [string, string, any, boolean][] = [
+    ['a result that logged its answers', 'automatic', {details: {state: 1}}, false],
+    ['a result that says it has details', 'automatic', {hasDetails: true}, false],
+    ['viewing it', 'automatic', {quiet: true}, true],
+    ['hand', 'manual', {quiet: true}, true],
+];
+
 describe('the refresh button', () => {
     /** Press it, and wait for the page to be drawn again; what a listener found of the page when it was told. */
     const refresh = async(id: number, meanwhile = async() => {
@@ -281,10 +289,10 @@ describe('the refresh button', () => {
         expect(shown(11).classList.contains('active')).toBe(true);
     });
 
-    test('leads back to a page that goes after completion, whose work no listener saves over', async() => {
+    test.each(COMPLETIONS)('leads back to a page that goes once completed by %s', async(_by, type, details, there) => {
         const page = await start([item(11, {advanced: {removeaftercompletion: 1}}), item(12)]);
-        await page.load('mod_flexbook/state').default.ctRenderer.fixture.toggleCompletion('11', 'mark-done', 'automatic');
-        expect(await refresh(11)).toEqual([false]);
+        await page.load('mod_flexbook/state').default.ctRenderer.fixture.toggleCompletion('11', 'mark-done', type, details);
+        expect(await refresh(11)).toEqual([there]);
         expect(shown(11)?.classList.contains('active')).toBe(true);
         expect(shown(12)).toBeNull();
     });
@@ -338,7 +346,7 @@ describe('a page opened over another', () => {
         expect(popup().getAttribute('aria-label')).toBe('Fixture');
     });
 
-    test('tells the listeners that it closes while its answers can still be read, unless it is completed', async() => {
+    test.each(COMPLETIONS)('is told to close before it goes, unless its log is the work of %s', async(_by, type, details, there) => {
         const page = await start([item(11), item(12)]);
         const found: boolean[] = [];
         document.addEventListener('interactionclose', () => found.push(popup()?.querySelector('.modal-body p') instanceof Element));
@@ -347,11 +355,11 @@ describe('a page opened over another', () => {
         expect(popup()).toBeNull();
         expect(found).toEqual([true]);
 
-        await page.load('mod_flexbook/state').default.ctRenderer.fixture.toggleCompletion('12', 'mark-done', 'automatic');
+        await page.load('mod_flexbook/state').default.ctRenderer.fixture.toggleCompletion('12', 'mark-done', type, details);
         await openPopup(page, 12);
         page.$(popup()).trigger('modal:hidden');
         expect(popup()).toBeNull();
-        expect(found).toEqual([true, false]);
+        expect(found).toEqual([true, there]);
     });
 });
 

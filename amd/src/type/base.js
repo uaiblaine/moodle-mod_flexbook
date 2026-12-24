@@ -884,8 +884,8 @@ export default class Base {
         if (modal) {
             root.off(ModalEvents.hidden).on(ModalEvents.hidden, function() {
                 // 5. Dispatch closing events for target cleanup and canvas disposal. The listeners read the dialog, so they
-                // are told before it goes, unless it is completed: they would save over that work.
-                if (annotation && annotation.completed) {
+                // are told before it goes, unless it was completed with its answers: they would save over that work.
+                if (annotation?.completed && annotation.answerslogged !== false) {
                     $('#annotation-modal').remove();
                 }
                 if (annotation && annotation.id) {
@@ -1421,6 +1421,8 @@ export default class Base {
             completionDetails.reportView = details.reportView ||
                 `##${completiontime}|${duration}|${Number(completionDetails.xp)}`; // ## indicates new format.
         }
+        // A completion by view or by hand carries no answers: what is on the screen may still be saved as them.
+        thisItem.answerslogged = completionDetails.hasDetails === true;
         if (action == 'mark-done') {
             completedItems.push(id.toString());
             if (thisItem.earned > 0) { // In case of resubmission.

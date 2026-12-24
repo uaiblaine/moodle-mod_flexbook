@@ -250,7 +250,8 @@ final class player_controls_test extends \advanced_testcase {
 
     /**
      * Refreshing a page, or closing one opened over it, tells its listeners while what they read of it is still there, and
-     * after it went when it is completed. The log is read after the saves they started. js/esm/tests shows both.
+     * after it went when a result completed it, whose log holds the answers. A completion by view or by hand holds none.
+     * The log is read after the saves they started. js/esm/tests shows all of it.
      *
      * @return void
      */
@@ -258,15 +259,23 @@ final class player_controls_test extends \advanced_testcase {
         $refresh = $this->part('amd/src/view.js', "'#message [data-action=\"refresh\"]'", '}, 1000);');
         $this->assertStringNotContainsString('state.currentanno = null', $refresh);
         $this->assertMatchesRegularExpression(
-            '/if \(annotation\?\.completed\) \{\s+\$message\.remove\(\);\s+\}\s+'
+            '/if \(annotation\?\.completed && annotation\.answerslogged !== false\) \{\s+\$message\.remove\(\);\s+\}\s+'
                 . 'dispatchEvent\(\'interactionrefresh\', \{annotation: annotation\}\);\s+\$message\.remove\(\);/',
             $refresh
         );
         $this->assert_before('if (state.currentanno?.id != id) {', "dispatchEvent('interactionrefresh'", $refresh);
 
         $close = $this->part('amd/src/type/base.js', '// 5. Dispatch closing events', '// 6. Restore background');
-        $this->assert_before('if (annotation && annotation.completed) {', "dispatchEvent('interactionclose'", $close);
+        $this->assert_before(
+            'if (annotation?.completed && annotation.answerslogged !== false) {',
+            "dispatchEvent('interactionclose'",
+            $close
+        );
         $this->assert_before("dispatchEvent('interactionrefresh'", 'modal.destroy();', $close);
+        $this->assertStringContainsString(
+            'thisItem.answerslogged = completionDetails.hasDetails === true;',
+            $this->part('amd/src/type/base.js', 'async toggleCompletion(', "methodname: 'mod_flexbook_save_progress'")
+        );
 
         $this->assertStringContainsString(
             'this.savingLog = Promise.allSettled([this.savingLog, saving]);',

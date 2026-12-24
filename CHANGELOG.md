@@ -32,7 +32,10 @@ Needs Interactive Video `2026122400`.
   deletion of the learner's own completion that failed. The message no longer needs the connection that was lost.
 - **Refresh keeps the unfinished answers of a page that saves them.** The page was taken away before the content type could
   read them. The page comes back after the save it started, and a completed page that goes after completion is drawn again
-  instead of the next one opening. A page opened over another one saves its answers when it closes, too.
+  instead of the next one opening. A page opened over another one saves its answers when it closes, too. So does a page
+  completed by view or by hand, whose completion carries no answers; answers a result brought with it are not written over.
+  An H5P page completed that way also needs the release of its content type that saves them: Interactive Video's content bank
+  from `2026122401`, `local_ivh5pupload` from `2026122400`.
 - Deleting the last page linked to an outcome removes the ratings that came from it. Ratings a teacher gave stay.
 - After a paste or the import of a pack, the editor opens a page with the targets it was stored with. Editing it before a
   reload erased its "Jump to", or led it to the original page.

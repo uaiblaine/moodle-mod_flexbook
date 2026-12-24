@@ -220,8 +220,12 @@ load at all** — see the dependency gotcha below.
   learner's own un-mark. A top-level key in a test fixture is a state no form writes.
 
 - **`interactionclose` and `interactionrefresh` are told while the page is still in the document**, because the content types
-  read their answers from its frame, except for a completed page, which goes first: a listener would save over the work the
-  completion was given for. `getLogs()` waits for the `saveLog()` calls on their way.
+  read their answers from its frame. On Refresh and when a page opened over another closes, a page completed with its answers
+  goes first: a listener would save over the work the completion was given for. `toggleCompletion()` sets `answerslogged` on
+  the page, false for a completion by view or by hand, whose answers only that save keeps; a page completed before the book
+  was opened has no such property and goes first. Turning the page leaves it in the document, so there the listener decides.
+  Same rule and same name as in Interactive Video's base class, which this one does not extend. `getLogs()` waits for the
+  `saveLog()` calls on their way.
 
 - **The JSON in `advanced` goes into a backup through `backup_flexbook_json_element`**, which unescapes its slashes: the link
   encoders do not find `https:\/\/`. A new JSON column that can hold a link needs it, and its place in the decoder.
