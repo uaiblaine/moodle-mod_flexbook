@@ -194,10 +194,13 @@ $datafortemplate = [
 // Get items.
 $items = mod_flexbook\util::get_items($cm->id, $modulecontext->id);
 
+// The HEX flags of embed.php: the textarea decodes any entity printed into it, which would break the JSON or turn
+// text an author wrote as an entity into markup.
+$jsonflags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 $datafortemplate['containers'] = [
-    ['id' => 'doptions', 'content' => json_encode($moduleinstance->displayoptions)],
-    ['id' => 'contenttypes', 'content' => json_encode($contentoptions)],
-    ['id' => 'items', 'content' => json_encode($items)],
+    ['id' => 'doptions', 'content' => json_encode($moduleinstance->displayoptions, $jsonflags)],
+    ['id' => 'contenttypes', 'content' => json_encode($contentoptions, $jsonflags)],
+    ['id' => 'items', 'content' => json_encode($items, $jsonflags)],
     ['id' => 'sequence', 'content' => $moduleinstance->sequence],
 ];
 $datafortemplate['moodleversion'] = $CFG->branch;

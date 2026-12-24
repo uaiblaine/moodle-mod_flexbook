@@ -848,9 +848,7 @@ class actions extends external_api {
         // As staff: a report editor whose own enrolment lapsed deletes only as a learner may.
         $caneditreport = coursestaff::is_staff($context, 'mod/flexbook:editreport');
 
-        $moduleinstance = $DB->get_record('flexbook', ['id' => $cm->instance], '*', MUST_EXIST);
-        $displayoptions = json_decode($moduleinstance->displayoptions, true);
-        $allowdeleteprogress = !empty($displayoptions['allowdeleteprogress']);
+        $allowdeleteprogress = !$caneditreport && util::own_progress_deletion_allowed($cm, (int) $USER->id);
 
         $ids = array_values(array_filter(array_map('intval', explode(',', $recordids)), fn($id) => $id > 0));
         if (empty($ids)) {
@@ -887,18 +885,18 @@ class actions extends external_api {
         // The owners, kept before the rows go: afterwards there is nothing left to attribute to.
         $owners = $completions;
 
-        if (count($ids) == 1) {
-            util::delete_progress_by_id($context->id, $ids[0], $cm->course, $cm->id);
-        } else {
-            util::delete_progress_by_ids($context->id, $ids, $cm->course, $cm->id);
-        }
-
-        foreach ($owners as $owner) {
+        // With each row, not after the last: a batch that stops half way has deleted what it had deleted.
+        $ondeleted = function (int $id) use ($owners, $context): void {
             \mod_flexbook\event\progress_deleted::create([
-                'objectid' => (int) $owner->id,
+                'objectid' => $id,
                 'context' => $context,
-                'relateduserid' => (int) $owner->userid,
+                'relateduserid' => (int) $owners[$id]->userid,
             ])->trigger();
+        };
+        if (count($ids) == 1) {
+            util::delete_progress_by_id($context->id, $ids[0], $cm->course, $cm->id, $ondeleted);
+        } else {
+            util::delete_progress_by_ids($context->id, $ids, $cm->course, $cm->id, $ondeleted);
         }
 
         return ['status' => 'success', 'data' => 'deleted'];
@@ -1302,6 +1300,13 @@ class actions extends external_api {
         }
         // The recording is a file of the same log row save_log writes, so the same refusal applies.
         util::require_client_writable_log_type((string) $item->type);
+
+        /* Scanned as core scans every upload it receives, and before the log row exists, so a refused recording leaves
+           nothing. A recording that does not decode or is too large is refused by the store. */
+        $recording = base64_decode($params['data'], true);
+        if (is_string($recording) && strlen($recording) <= \mod_interactivevideo\local\recording_store::MAX_BYTES) {
+            \core\antivirus\manager::scan_data($recording);
+        }
 
         // Created under the completion lock, so a save of the same pair cannot add a second row.
         $logid = util::get_or_create_recording_log($cm->id, $USER->id, $item->id, $cm->course);
@@ -1743,6 +1748,9 @@ class actions extends external_api {
         if ($maxbytes > 0 && $filesize > $maxbytes) {
             throw new \moodle_exception('uploadfiletoolarge', 'mod_flexbook', '', display_size($maxbytes));
         }
+
+        // As core scans every upload it receives; the file storage does not.
+        \core\antivirus\manager::scan_data($decodedcontent);
 
         $itemid = $itemid > 0 ? $itemid : \file_get_unused_draft_itemid();
 

@@ -503,12 +503,15 @@ if (!empty($cm->customdata['posterimage'])) {
 // Items, as the content types let this viewer receive them.
 $items = mod_flexbook\util::get_items_for_viewer($cm->id, $modulecontext);
 
+// The HEX flags of embed.php: the textarea decodes any entity printed into it, which would break the JSON or turn
+// text an author wrote as an entity into markup.
+$jsonflags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 $datafortemplate['containers'] = [
     ['id' => 'sequence', 'content' => $moduleinstance->sequence],
-    ['id' => 'doptions', 'content' => json_encode($moduleinstance->displayoptions)],
-    ['id' => 'annotations', 'content' => json_encode($items)],
-    ['id' => 'contenttypes', 'content' => json_encode($contentoptions)],
-    ['id' => 'progress', 'content' => json_encode($progress)],
+    ['id' => 'doptions', 'content' => json_encode($moduleinstance->displayoptions, $jsonflags)],
+    ['id' => 'annotations', 'content' => json_encode($items, $jsonflags)],
+    ['id' => 'contenttypes', 'content' => json_encode($contentoptions, $jsonflags)],
+    ['id' => 'progress', 'content' => json_encode($progress, $jsonflags)],
 ];
 $datafortemplate['moodleversion'] = $CFG->branch;
 
@@ -534,12 +537,14 @@ $datafortemplate['startscreenempty'] = !$new && empty($cover['intro']) && !$cove
 
 echo $OUTPUT->render_from_template('mod_flexbook/canvas/player', $datafortemplate);
 
+// Read synchronously while the chapter list is drawn.
+$PAGE->requires->strings_for_js(['pagecompleted', 'pagelocked'], 'mod_flexbook');
 $PAGE->requires->js_call_amd('mod_flexbook/view', 'init', [[
     'cmid' => $cm->id, // Course module id from coursemodule table.
     'flexbook' => $cm->instance, // Activity id from flexbook table.
     'courseid' => $course->id,
     'userid' => $preview ? 1 : $USER->id, // User id.
-    'completionpercentage' => $moduleinstance->completionpercentage, // Completion condition percentage.
+    'completionpercentage' => \mod_flexbook\util::reachable_threshold($moduleinstance->completionpercentage),
     'gradeiteminstance' => $gradeitem ? $gradeitem->iteminstance : 0, // Grade item instance from grade_items table.
     'grademax' => $gradeitem ? $gradeitem->grademax : 0, // Grade item maximum grade, which is set in mod_form.
     'extendedcompletion' => $moduleinstance->extendedcompletion, // Extended completion settings.

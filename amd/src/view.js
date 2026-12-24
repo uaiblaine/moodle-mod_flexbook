@@ -56,6 +56,13 @@ let sequence; // Sequence of annotations.
 const $controlBar = $('#controller');
 const $loader = $videowrapper.find('#background-loading');
 
+// What reads the keys itself: form fields, editable text and the widgets the arrow keys move in.
+const KEYBOARD_WIDGETS = [
+    'input', 'textarea', 'select', '[contenteditable]:not([contenteditable="false"])', 'audio', 'video',
+    ...['slider', 'spinbutton', 'textbox', 'combobox', 'listbox', 'option', 'radiogroup', 'radio', 'tablist', 'tab',
+        'menu', 'menubar', 'menuitem', 'tree', 'treeitem', 'grid', 'application'].map(role => `[role="${role}"]`),
+].join(',');
+
 /**
  * Whether a keyboard shortcut should be ignored (typing in form fields or with modifiers).
  *
@@ -63,9 +70,21 @@ const $loader = $videowrapper.find('#background-loading');
  * @returns {boolean}
  */
 const shouldIgnoreKeyboardShortcut = (e) => {
-    const tag = document.activeElement?.tagName;
-    return ['INPUT', 'TEXTAREA'].includes(tag) || e.altKey || e.ctrlKey || e.metaKey;
+    return e.altKey || e.ctrlKey || e.metaKey
+        || [e.target, document.activeElement].some(element => Boolean(element?.closest?.(KEYBOARD_WIDGETS)));
 };
+
+/**
+ * A stored map as an object, whatever shape it was stored in.
+ *
+ * PHP writes an empty map as a list, and read as an array it would grow a null for every id below the one written.
+ *
+ * @param {Object|Array|null} stored What was stored, keyed by interaction id.
+ * @returns {Object}
+ */
+const asMap = (stored) => Array.isArray(stored)
+    ? Object.fromEntries(Object.entries(stored).filter(([, entry]) => entry))
+    : stored || {};
 
 /**
  * Whether the page is in RTL mode.
@@ -184,7 +203,7 @@ const init = async config => {
     initInstructions();
 
     // Initialize interaction tracking data from saved progress (resumable).
-    const interactionData = safeParse(uprogress.details, {});
+    const interactionData = asMap(safeParse(uprogress.details, {}));
     state.interactionData = interactionData;
     let interactionStartTime = null;
     let trackingAnnotationId = null;
@@ -525,8 +544,9 @@ const init = async config => {
     );
 
     // Order the annotations by sequence.
-    annotations = sequence.map(x => annotations.find(y => y.id == x));
-    annotations = annotations.filter(x => x); // Remove null values.
+    const ordered = sequence.map(x => annotations.find(y => y.id == x)).filter(x => x); // Remove null values.
+    // A page the order does not name yet comes last, as the editor lists it: it counts towards completion.
+    annotations = ordered.concat(annotations.filter(x => !ordered.includes(x)).sort((a, b) => a.id - b.id));
     const completedItems = safeParse(uprogress.completeditems, []);
     const storeddetails = safeParse(uprogress.completiondetails, []);
     const completiondetails = Array.isArray(storeddetails) ? storeddetails : [];
@@ -595,6 +615,10 @@ const init = async config => {
         $('#interactivevideo-container').addClass('chapter-open');
         $('#chaptertoggle .btn i').removeClass('bi-collection').addClass('bi-collection-fill');
     }
+    const syncChapterButton = () => {
+        $('#chapterbutton').attr('aria-expanded', $('#interactivevideo-container').hasClass('chapter-open') ? 'true' : 'false');
+    };
+    syncChapterButton();
 
     // Initialize the content type renderers for interactive video annotations.
     await Promise.all(
@@ -977,18 +1001,21 @@ const init = async config => {
         try {
             // 1. Resolve special identifiers.
             let resolvedId = id;
+            // The sequence does not name the end screen, which comes after its last page.
+            const onendscreen = state.currentanno && state.currentanno.id == 'endscreen';
             if (id === 'endscreen') {
                 resolvedId = 'endscreen';
-            } else if (id === 'firstpage') {
+            } else if (id === 'firstpage' || id === 0) {
+                // The chapter plugin's heading over the pages before the first chapter carries the id 0.
                 resolvedId = state.sequence[0];
                 direction = 'next';
             } else if (id === 'previousinteraction') {
-                const index = state.currentanno ? state.sequence.indexOf(state.currentanno.id.toString()) : 0;
+                const index = onendscreen ? state.sequence.length : state.sequence.indexOf(String(state.currentanno?.id));
                 resolvedId = index > 0 ? state.sequence[index - 1] : state.sequence[0];
                 direction = 'prev';
             } else if (id === 'nextinteraction') {
                 const index = state.currentanno ? state.sequence.indexOf(state.currentanno.id.toString()) : -1;
-                resolvedId = (index < state.sequence.length - 1) ? state.sequence[index + 1] : 'endscreen';
+                resolvedId = (!onendscreen && index < state.sequence.length - 1) ? state.sequence[index + 1] : 'endscreen';
                 direction = 'next';
             }
 
@@ -1002,7 +1029,7 @@ const init = async config => {
                 const visibleAnnos = getVisibleAnnotations(annotations);
                 if (!visibleAnnos.find(x => x.id == resolvedId)) {
                     // The target is either deleted or hidden. Find the next/prev available in sequence.
-                    const seqIndex = state.sequence.indexOf(resolvedId.toString());
+                    const seqIndex = state.sequence.indexOf(String(resolvedId));
                     if (seqIndex !== -1) {
                         let foundId = null;
                         if (direction === 'next') {
@@ -1023,9 +1050,12 @@ const init = async config => {
                             resolvedId = foundId || state.sequence[0];
                         }
                     } else {
-                        // If ID is not in sequence at all, we can't do directional search.
-                        // Just fallback to first available or endscreen.
-                        resolvedId = visibleAnnos.length > 0 ? visibleAnnos[0].id : 'endscreen';
+                        // The target is gone (deleted, removed after completion or never copied): the ordinary neighbour
+                        // of the current page, or the first page when there is none. From the end screen Back leads to
+                        // the last page, and a jump stays there: it may have been pressed on the page before.
+                        const here = onendscreen ? state.sequence.length : state.sequence.indexOf(String(state.currentanno?.id));
+                        const neighbour = direction === 'prev' ? Math.max(here - 1, 0) : here + 1;
+                        resolvedId = state.sequence[neighbour] || 'endscreen';
                     }
                 }
             }
@@ -1135,7 +1165,7 @@ const init = async config => {
     const prevAnnotation = async() => {
         state.direction = 'prev';
         if (state.prevAnno) { // This can be used by subplugins to control the previous annotation.
-            await navigateToAnnotation(state.prevAnno.id);
+            await navigateToInteraction(state.prevAnno.id, false, 'prev');
             delete state.prevAnno;
             return;
         }
@@ -1296,7 +1326,8 @@ const init = async config => {
         dispatchEvent('fb:restarted');
         const first = annotations.find(x => x.order == 1)
             || annotations.find(x => !isGlobalInteraction(x)) || annotations[0];
-        await navigateToAnnotation(first.id);
+        // Asked for as the first page, since the page itself may be gone. Global interactions alone make no sequence.
+        await navigateToInteraction(isGlobalInteraction(first) ? first.id : 'firstpage');
     });
 
     // Share button.
@@ -1310,9 +1341,12 @@ const init = async config => {
                 emoji: '🔗'
             });
         } catch (err) {
-            addToast('Link copied to clipboard', {type: 'default', emoji: '🔗'});
+            addToast(await getString('linknotcopied', 'mod_flexbook'), {type: 'danger'});
         }
     });
+
+    // The chapter plugin opens and closes the panel on this same click; the button says what came of it.
+    $(document).on('click', '#chaptertoggle .btn', () => setTimeout(syncChapterButton, 0));
 
     // Handle browser back/forward buttons.
     window.addEventListener('popstate', async() => {
@@ -1322,9 +1356,10 @@ const init = async config => {
         const url = new URL(window.location);
         const aid = url.searchParams.get('aid');
         if (aid) {
-            await navigateToAnnotation(aid);
+            // Mostly the Back button: a page that is gone leads to the one before, never forward.
+            await navigateToInteraction(aid, false, 'prev');
         } else if (annotations.length > 0) {
-            await navigateToAnnotation(annotations[0].id);
+            await navigateToInteraction('firstpage');
         }
     });
 
@@ -1352,7 +1387,7 @@ const init = async config => {
             // eslint-disable-next-line promise/always-return
             }])[0].then(() => {
                 window.location.reload();
-            }).catch(error => window.console.error(error));
+            }).catch(Notification.exception);
         };
 
         const [title, question, deleteStr] = await getStrings([
@@ -1416,6 +1451,9 @@ const init = async config => {
         const ignoreShortcut = shouldIgnoreKeyboardShortcut(e);
         switch (e.key) {
             case 'ArrowLeft':
+                if (ignoreShortcut) {
+                    return;
+                }
                 e.preventDefault();
                 if (isRtl()) {
                     await nextAnnotation();
@@ -1424,6 +1462,9 @@ const init = async config => {
                 }
                 break;
             case 'ArrowRight':
+                if (ignoreShortcut) {
+                    return;
+                }
                 e.preventDefault();
                 if (isRtl()) {
                     await prevAnnotation();

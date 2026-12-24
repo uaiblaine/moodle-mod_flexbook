@@ -206,7 +206,7 @@ final class server_graded_items_test extends \advanced_testcase {
             $view,
             'view.php embeds the raw rows'
         );
-        $this->assertStringContainsString("['id' => 'annotations', 'content' => json_encode(\$items)]", $view);
+        $this->assertStringContainsString("['id' => 'annotations', 'content' => json_encode(\$items, \$jsonflags)]", $view);
 
         $embed = file_get_contents($CFG->dirroot . '/mod/flexbook/embed.php');
         $this->assertMatchesRegularExpression(
@@ -510,7 +510,7 @@ final class server_graded_items_test extends \advanced_testcase {
 
         // Control: the same learner clears the plain item of the same activity.
         $options = json_decode($DB->get_field('flexbook', 'displayoptions', ['id' => $instance->id]), true);
-        $options['allowdeleteprogress'] = 1;
+        $options['beforecompletionbehavior'] = ['allowdeleteprogress' => 1];
         $DB->set_field('flexbook', 'displayoptions', json_encode($options), ['id' => $instance->id]);
         $result = external\actions::delete_own_completion_data($context->id, $record->id, $plain->id, $student->id);
         $this->assertSame('success', $result['status']);

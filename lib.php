@@ -293,11 +293,21 @@ function flexbook_update_instance($moduleinstance, $mform = null) {
 
     $moduleinstance->displayoptions = json_encode(flexbook_display_options($moduleinstance));
 
+    // Read from the primary, before the update: whether grading is switched on here decides the pass queued below.
+    $oldgrademax = (float) \mod_flexbook\util::read_from_primary(
+        fn() => $DB->get_field('flexbook', 'grade', ['id' => $moduleinstance->id]),
+        'flexbook'
+    );
+
     // Finally update the record.
     $DB->update_record('flexbook', $moduleinstance);
 
     flexbook_grade_item_update($moduleinstance);
-    flexbook_update_grades($moduleinstance);
+    // Grading switched on: learners may already have progress, and nobody has a grade. Any other save leaves the
+    // grades alone, since an interaction added or removed must not move one until its learner's next save.
+    if ($oldgrademax <= 0 && $moduleinstance->grade > 0) {
+        \mod_flexbook\task\backfill_grades::queue((int) $moduleinstance->id);
+    }
 
     // Attaching an outcome here creates its grade item once this function returns, so a
     // rating pass is queued to catch up learners who already have progress.
@@ -692,7 +702,8 @@ function flexbook_get_coursemodule_info($coursemodule) {
     }
 
     if ($coursemodule->completion == COMPLETION_TRACKING_AUTOMATIC) {
-        $result->customdata['customcompletionrules']['completionpercentage'] = $interactive->completionpercentage;
+        $result->customdata['customcompletionrules']['completionpercentage']
+            = \mod_flexbook\util::reachable_threshold($interactive->completionpercentage);
         // Add extended completion.
         $result->customdata['extendedcompletion'] = $interactive->extendedcompletion ?? '[]';
         foreach ((array) json_decode((string) $result->customdata['extendedcompletion']) as $rule => $value) {
@@ -764,9 +775,11 @@ function flexbook_cm_info_dynamic(cm_info $cm) {
         // Resolve the icon URL from the plugin's component.
         // Accessing $PAGE or $OUTPUT will cause an error, so avoid them.
         $component = $prop['component'] ?? $pluginname;
+        // The revision is what lets the image be cached: without one every request boots Moodle.
         $iconurl = new moodle_url('/theme/image.php', [
             'theme' => get_config('core', 'theme'),
             'component' => $component,
+            'rev' => theme_get_revision(),
             'image' => 'cicon',
         ]);
         $cm->set_icon_url($iconurl);
@@ -886,43 +899,93 @@ function flexbook_update_grades($moduleinstance, $userid = 0) {
         flexbook_grade_item_update($moduleinstance);
     } else if ($grades = flexbook_get_user_grades($moduleinstance, $userid)) {
         flexbook_grade_item_update($moduleinstance, $grades);
+        flexbook_settle_grades($moduleinstance, $grades, $userid);
     } else {
         flexbook_grade_item_update($moduleinstance);
     }
 }
 
 /**
- * Get user grades for the mod_flexbook module.
+ * Write again the grades whose progress changed while a set of them was being written.
+ *
+ * A whole activity's grades are read at once and written one learner at a time, too long to hold every learner's
+ * results lock. A save in between writes a newer grade, which the set can then replace. Read again after the write,
+ * the progress tells which learners those are; a save that commits later still writes its own grade after this.
+ *
+ * @param \stdClass $moduleinstance The module instance object.
+ * @param array $written The grades just written, keyed by user id, as flexbook_get_user_grades() gave them.
+ * @param int $userid The one learner asked for, 0 for all.
+ * @return void
+ */
+function flexbook_settle_grades($moduleinstance, array $written, $userid = 0) {
+    $stored = flexbook_get_user_grades($moduleinstance, $userid);
+    $changed = array_filter(array_keys($written), function ($id) use ($written, $stored) {
+        return !isset($stored[$id]) || $stored[$id]->rawgrade !== $written[$id]->rawgrade;
+    });
+    if (!$changed) {
+        return;
+    }
+    $cm = get_coursemodule_from_instance('flexbook', $moduleinstance->id, 0, false, IGNORE_MISSING);
+    if (!$cm) {
+        return;
+    }
+    $totalmax = (float) array_sum(\mod_flexbook\util::get_completion_inputs((int) $cm->id)['items']);
+    foreach ($changed as $id) {
+        \mod_flexbook\local\learner_results::derive($cm, (int) $id, $totalmax);
+    }
+}
+
+/**
+ * Get user grades for the mod_flexbook module, computed from the stored progress.
+ *
+ * Never read back from the gradebook: a grade item created, or unlocked, after the work was done would be told what
+ * it already holds. The grade is the one {@see \mod_flexbook\util::push_grade_from_xp()} writes at a save, a null
+ * for a learner with no XP included.
  *
  * @param \stdClass $moduleinstance The module instance object.
  * @param int $userid The user ID (optional).
  * @return array The user grades.
  */
 function flexbook_get_user_grades($moduleinstance, $userid = 0) {
-    global $CFG, $DB;
-    require_once($CFG->libdir . '/gradelib.php');
-
-    // Restrict to the activity's own grade item. Outcomes attached to this
-    // activity get their own grade_items rows (itemtype 'mod', same
-    // iteminstance, itemnumber from 1000 up), so without this a graded user
-    // matches several rows, they collide on the userid key, and whichever row
-    // happens to win is fed back into the module grade by grade_update().
-    $sql = "SELECT g.userid AS userid, g.rawgrade AS rawgrade, g.usermodified AS usermodified
-              FROM {grade_grades} g
-              JOIN {grade_items} gi ON gi.id = g.itemid
-             WHERE gi.itemmodule = :itemmodule
-               AND gi.iteminstance = :iteminstance
-               AND gi.itemtype = 'mod'
-               AND gi.itemnumber = 0";
-    $params = ['itemmodule' => 'flexbook', 'iteminstance' => $moduleinstance->id];
-
+    if (empty($moduleinstance->grade) || $moduleinstance->grade <= 0) {
+        return [];
+    }
+    $cm = get_coursemodule_from_instance('flexbook', $moduleinstance->id, 0, false, IGNORE_MISSING);
+    if (!$cm) {
+        return [];
+    }
+    // The course module id is what flexbook_completion.cmid holds.
+    $params = ['cmid' => $cm->id];
     if ($userid) {
-        $sql .= "
-               AND g.userid = :userid";
         $params['userid'] = $userid;
     }
+    // From the primary: a replica behind the learner's last save would push the older grade.
+    $records = \mod_flexbook\util::read_from_primary(
+        function () use ($params) {
+            global $DB;
+            return $DB->get_records('flexbook_completion', $params, '', 'id, userid, xp');
+        },
+        'flexbook_completion'
+    );
+    $totalmax = (float) array_sum(\mod_flexbook\util::get_completion_inputs((int) $cm->id)['items']);
+    if ($totalmax <= 0) {
+        // Nothing to measure against: the grades already given stay.
+        return [];
+    }
 
-    return $DB->get_records_sql($sql, $params);
+    $grades = [];
+    foreach ($records as $record) {
+        $grade = \mod_interactivevideo\report_helper::calculate_grade(
+            (float) $record->xp,
+            $totalmax,
+            (float) $moduleinstance->grade
+        );
+        $grades[$record->userid] = (object) [
+            'userid' => $record->userid,
+            'rawgrade' => ($grade === null || $grade <= 0) ? null : $grade,
+        ];
+    }
+    return $grades;
 }
 
 /**
@@ -1163,6 +1226,7 @@ function flexbook_user_complete($course, $user, $mod, $flexbook) {
 
     $lastviewed = '-';
     if (!empty($completion->lastviewedtitle)) {
+        // Escaped here once: the other values are language strings.
         $lastviewed = format_string($completion->lastviewedtitle);
     } else if (!empty($completion->timeended)) {
         $lastviewed = get_string('endscreen', 'mod_flexbook');
@@ -1192,7 +1256,8 @@ function flexbook_user_complete($course, $user, $mod, $flexbook) {
     echo '<tr>';
     echo '<th>' . get_string('timestarted', 'mod_flexbook') . '</th>';
     echo '<th>' . get_string('completionpercentage', 'mod_flexbook')
-        . ($flexbook->completionpercentage ? ' (' . (int) $flexbook->completionpercentage . '%)' : '') . '</th>';
+        . ($flexbook->completionpercentage
+            ? ' (' . \mod_flexbook\util::reachable_threshold($flexbook->completionpercentage) . '%)' : '') . '</th>';
     echo '<th>' . get_string('xp', 'mod_flexbook') . '</th>';
     echo '<th>' . get_string('timecompleted', 'mod_flexbook') . '</th>';
     echo '<th>' . get_string('reachedend', 'mod_flexbook') . '</th>';
@@ -1208,7 +1273,7 @@ function flexbook_user_complete($course, $user, $mod, $flexbook) {
     echo '<td>' . format_float((float) $completion->xp, 2, true, true) . '</td>';
     echo '<td>' . $formatdate($completion->timecompleted) . '</td>';
     echo '<td>' . (!empty($completion->timeended) ? get_string('yes') : get_string('no')) . '</td>';
-    echo '<td>' . s($lastviewed) . '</td>';
+    echo '<td>' . $lastviewed . '</td>';
     echo '<td>' . $formattedduration($totaltimespent) . '</td>';
     echo '<td>' . (int) $totalviews . '</td>';
     echo '</tr>';

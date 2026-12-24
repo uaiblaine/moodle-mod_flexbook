@@ -449,4 +449,48 @@ final class privacy_test extends \advanced_testcase {
         $this->assertArrayHasKey('submission.txt', $writer->get_files(['log', 'answer_' . $mine->id, 'attachments']));
         $this->assertEmpty($writer->get_files(['log', 'answer_' . $theirs->id, 'attachments']));
     }
+
+    /**
+     * A time the learner never reached is absent from the export, not dated 1 January 1970.
+     *
+     * @return void
+     */
+    public function test_export_leaves_out_the_times_never_reached(): void {
+        global $DB;
+        $progress = util::get_or_create_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid);
+        $context = \context_module::instance($this->flexbook->cmid);
+        $export = function () use ($context): array {
+            writer::reset();
+            provider::export_user_data(new approved_contextlist($this->learner, 'mod_flexbook', [$context->id]));
+            $rows = (array) writer::with_context($context)->get_data(['completion'])->completion;
+            return (array) reset($rows)->data;
+        };
+
+        $data = $export();
+        $this->assertArrayHasKey('timecreated', $data, 'the control: the row was exported');
+        $this->assertArrayNotHasKey('timecompleted', $data);
+        $this->assertArrayNotHasKey('timeended', $data);
+
+        $DB->update_record('flexbook_completion', (object) [
+            'id' => $progress->id,
+            'timecompleted' => 1700000000,
+            'timeended' => 1700000001,
+        ]);
+        $data = $export();
+        $this->assertSame(\core_privacy\local\request\transform::datetime(1700000000), $data['timecompleted']);
+        $this->assertSame(\core_privacy\local\request\transform::datetime(1700000001), $data['timeended']);
+    }
+
+    /**
+     * The capability that opens the report, with its names, identity fields and answers, warns about personal data.
+     *
+     * @return void
+     */
+    public function test_the_report_capability_declares_the_personal_data_risk(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/accesslib.php');
+        $capabilities = load_capability_def('mod_flexbook');
+        $this->assertSame(RISK_PERSONAL, $capabilities['mod/flexbook:viewreport']['riskbitmask'] & RISK_PERSONAL);
+        $this->assertSame(RISK_XSS, $capabilities['mod/flexbook:viewreport']['riskbitmask'] & RISK_XSS);
+    }
 }

@@ -47,8 +47,9 @@ $capabilities = [
             'editingteacher' => CAP_ALLOW,
         ],
     ],
+    // The report lists learners' names, identity fields and answers.
     'mod/flexbook:viewreport' => [
-        'riskbitmask' => RISK_XSS,
+        'riskbitmask' => RISK_XSS | RISK_PERSONAL,
         'captype' => 'read',
         'contextlevel' => CONTEXT_MODULE,
         'archetypes' => [

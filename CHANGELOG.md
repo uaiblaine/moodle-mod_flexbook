@@ -4,6 +4,83 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed (version `2026122302`)
+
+- **A page whose text holds an entity no longer empties the book.** The player, the editor and the report print their data
+  into a textarea, which decodes entities: a stored `&quot;` left the book, the editor's list and the report with no pages,
+  and a stored `&lt;div&gt;` came back to the editor as markup and was saved in place of the author's text. Every JSON block
+  of the three pages is now encoded as `embed.php` encodes its own. Text already saved back as markup is not repaired.
+- **"Allow deleting own progress data" works.** The form stores the option for before and for after completion, and the
+  server read it in a third place that nothing writes, so the reset button always ended in a refusal the learner was not
+  told about. The server now reads the group of the learner's completion state, as the page does, and a refusal is shown.
+- **The gradebook is answered from the learners' progress.** The activity handed the gradebook the grades the gradebook
+  already held, so work done before grading was switched on, or while the grade item was locked, was never graded.
+  Switching grading on queues an ad hoc task (`\mod_flexbook\task\backfill_grades`) that grades the existing progress;
+  unlocking brings the grades up to date. Any other settings save leaves the grades alone.
+- One completion detail with no text summary no longer stops the whole report from loading, and a posted summary that is
+  not text is not stored.
+- Files that arrive through the plugin's own upload doors (a file dropped on the editor, `mod_flexbook_upload_file` and a
+  learner's recording) pass the site's antivirus before they are stored.
+- The course overview counts, under separate groups, only the learners of the viewer's groups, and never people who are no
+  longer enrolled.
+- A pack is refused before it is unpacked when its directory cannot be read, or lists more than 5,000 files or more than
+  500 MB (ten times the pack's own size, for a larger pack).
+- A teacher's XP override no longer drops the XP of the learner's other interactions whose detail carries none.
+- A new activity takes the images of the course's default end screen with its text. Activities already created from it keep
+  the broken image: saving the end screen again with the image repairs one.
+- A restore leaves out the answers and files of a user it cannot map, as it does their progress.
+- The privacy export no longer dates a completion or an end never reached as 1 January 1970.
+- The report formats a custom profile field whose short name has capitals on PostgreSQL too (a date was shown as a number).
+- A replaced log keeps the time it was made. Logs are returned by their last save, so a content type still resumes from the
+  newest answer.
+- **Links to pages of the site work in a copy.** A duplicate, a restore and a course copy left the links in the pages, the
+  end screen, the learners' answers and the course defaults as unreadable codes. Copies made before keep them: edit the
+  link, or make the copy again.
+- **A page is in the book from the moment it is added.** Its place was written by a second request of the browser. When that
+  one never came, learners did not see the page and it still counted towards their completion. Adding, duplicating and
+  pasting write it at once, and when they cannot, nothing is left of the page. The player shows a page the order misses,
+  as the editor does, so a book that has one can be completed again.
+- **A page that is gone no longer sends the learner to the first page.** When the page named by "Jump to", "Back to",
+  "Jump to on passing grade" or "Jump to on failing grade" was deleted, or is hidden after completion, the learner goes to
+  the page next to the current one. Back from the end screen leads to the last page left, and pressing Next twice on the
+  last page stays on the end screen, with or without a "Jump to": both opened the first page. A pasted or imported page
+  whose target was not brought along loses that setting.
+- **Escaped text survives an export and an import.** Importing a pack turned a written `&lt;h1&gt;` into a heading. Exports
+  are now marked as version 2 and read as they are. A pack exported before is read as it is too when it holds any markup;
+  one with none is still read as the first version wrote it.
+- **The XP of a page deleted, no longer tracked or worth less since counts at today's worth.** It counted in full against a
+  smaller total, so a grade could reach the maximum with pages undone. A stored XP and its grade are computed again at the
+  learner's next save, clear or XP override, and can then be lower.
+- A learner whose stored reading data was an empty list (after a clear or a restore) keeps their reading position, time
+  spent and end of the book again.
+- The arrow keys, S, F and C are left to whoever is typing or using a list, a slider, tabs or a menu, and to the browser when
+  Alt, Ctrl or Command is held.
+- A completion that could not be saved gives the button back and tells the learner. One that comes from viewing the page is
+  sent again up to twice before it says so.
+- Deleting the progress of several learners settles each one's grade, outcomes, completion and log entry before the next.
+  When the deletion stopped half way, the learners already deleted kept their grade.
+- The minimum completion percentage is refused above 100 in the activity and in the course defaults. A higher number that is
+  already stored asks for 100. Activity completion follows at the learner's next save.
+- Two packs imported into one activity at the same time no longer mix or delete each other's files.
+- A list of pages read just before an edit can no longer stay in the cache after it.
+- Instructions that arrive after the learner left their page no longer open over the next one.
+- Sharing a link no longer says it was copied when it was not.
+- The complete activity report no longer escapes the title of the last page viewed twice.
+- The icon of an activity with a primary content type can be cached by the browser.
+
+### Accessibility (version `2026122302`)
+
+- The pages of the chapter list are buttons, and say which one is current, completed or locked. The button of the list says
+  whether it is open. (The chapter headings and their arrows are drawn by Interactive Video's chapter plugin.)
+- The menu of a page in the editor works from the keyboard, and has new entries to move the page up or down and to select it
+  for the bulk actions. As after a drag, the new order is kept with _Save_.
+- The previous button has a name, the completion button is named by what it does now, and the XP counter is read with its
+  figures.
+
+### Changed (version `2026122302`)
+
+- `mod/flexbook:viewreport` declares the personal data risk, which the permissions page shows. No role changes.
+
 ### Removed (version `2026122301`)
 
 - **The nightly search for duplicate progress rows.** Since `2026122300` the database refuses a learner's second row in

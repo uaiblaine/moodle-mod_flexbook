@@ -112,6 +112,12 @@ class util extends \interactivevideo_util {
         'content',
     ];
 
+    /** @var string[] The keys of an interaction's advanced settings that name the page to go to. */
+    protected const NAVIGATION_TARGETS = ['jumpto', 'backto', 'jumptopass', 'jumptofail'];
+
+    /** @var int The version of the packs download_items() writes; {@see self::decode_pack()} says what it changes. */
+    protected const PACK_VERSION = 2;
+
     /**
      * Acquire the per-(course module, user) completion lock.
      *
@@ -323,19 +329,78 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Whether the activity counts as completed for a learner, as the player decides it.
+     *
+     * Any recorded state other than incomplete, failed included; never where completion is not tracked.
+     *
+     * @param \stdClass|\cm_info $cm The course module.
+     * @param int $userid The learner.
+     * @return bool
+     */
+    private static function is_activity_completed($cm, int $userid): bool {
+        global $CFG;
+        require_once($CFG->libdir . '/completionlib.php');
+        $completion = new \completion_info(get_course($cm->course));
+        if (!$completion->is_enabled($cm)) {
+            return false;
+        }
+        if (self::uses_read_replica()) {
+            self::pin_tables_to_primary('course_modules_completion', 'course_modules_viewed');
+        }
+        return (int) $completion->get_data($cm, false, $userid)->completionstate !== COMPLETION_INCOMPLETE;
+    }
+
+    /**
+     * Whether an activity's stored options let learners delete their progress in one completion state.
+     *
+     * The settings form keeps the option twice, in the behaviour group for before completion and in the one for after
+     * it, and view.php draws the control from the group of the learner's state. No writer stores it outside them.
+     *
+     * @param array $displayoptions The stored display options.
+     * @param bool $completed Whether the activity counts as completed for the learner.
+     * @return bool
+     */
+    private static function state_allows_progress_deletion(array $displayoptions, bool $completed): bool {
+        $group = $displayoptions[$completed ? 'aftercompletionbehavior' : 'beforecompletionbehavior'] ?? null;
+        return is_array($group) && !empty($group['allowdeleteprogress']);
+    }
+
+    /**
+     * Whether a learner may delete all their progress in an activity now, as view.php offers it.
+     *
+     * @param \stdClass|\cm_info $cm The course module.
+     * @param int $userid The learner.
+     * @return bool
+     */
+    public static function own_progress_deletion_allowed($cm, int $userid): bool {
+        global $DB;
+        // From the primary: it decides a deletion.
+        $stored = self::read_from_primary(
+            fn() => $DB->get_field('flexbook', 'displayoptions', ['id' => $cm->instance]),
+            'flexbook'
+        );
+        return self::state_allows_progress_deletion(
+            json_decode((string) $stored, true) ?: [],
+            self::is_activity_completed($cm, $userid)
+        );
+    }
+
+    /**
      * Refuse a learner clearing one interaction's completion unless the activity offers it.
      *
      * The player offers the control from the interaction's own settings, on an interaction with
      * automatic completion: deletebeforecomplete while the activity is not yet complete for the
      * learner, deleteaftercomplete once it is (buildHeaderChrome() in amd/src/type/base.js). Hiding the
      * button is a client decision, so the same rule is applied here. An activity that lets learners
-     * delete all their progress (allowdeleteprogress) permits this subset of it too.
+     * delete all their progress in the state it is in for them (allowdeleteprogress, see
+     * {@see self::state_allows_progress_deletion()}) permits this subset of it too.
      *
      * deleteaftercomplete also offers the clear of an interaction the learner's row no longer lists as completed.
      * The player un-marks the interaction before it asks for the clear (deleteProgress() in amd/src/type/base.js),
      * and that un-mark can take the activity back to incomplete, where the rule above would read
      * deletebeforecomplete and refuse the clear the player offered. What is left to clear then is the detail and
-     * the log rows of a completion already withdrawn. The same reading accepts the clear of an interaction never
+     * the log rows of a completion already withdrawn. An allowdeleteprogress offered only after completion is read
+     * the same way. The same reading accepts the clear of an interaction never
      * completed, which is harmless: it has no completion, XP or grade to take away. The un-mark through the save
      * follows this rule too ({@see require_unmark_allowed()}), so the un-mark the player sends before its clear
      * is accepted wherever the clear is.
@@ -347,8 +412,7 @@ class util extends \interactivevideo_util {
      * @throws \moodle_exception nopermission when the activity does not offer it.
      */
     public static function require_own_item_deletion_allowed($cm, int $itemid, int $userid): void {
-        global $CFG, $DB;
-        require_once($CFG->libdir . '/completionlib.php');
+        global $DB;
 
         $context = \context_module::instance($cm->id);
         // From the primary: these rows decide a deletion, and a lagging replica could still offer it.
@@ -379,8 +443,13 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
 
-        $displayoptions = json_decode((string) $displayoptions, true);
-        if (!empty($displayoptions['allowdeleteprogress'])) {
+        $displayoptions = json_decode((string) $displayoptions, true) ?: [];
+        $completed = self::is_activity_completed($cm, $userid);
+        $stillcompleted = self::lists_completed_item($completedlists, $itemid);
+        if (
+            self::state_allows_progress_deletion($displayoptions, $completed)
+            || (!$stillcompleted && self::state_allows_progress_deletion($displayoptions, true))
+        ) {
             return;
         }
 
@@ -389,16 +458,6 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
 
-        // The player's isCompleted: any recorded state other than incomplete, failed included.
-        $completed = false;
-        $completion = new \completion_info(get_course($cm->course));
-        if ($completion->is_enabled($cm)) {
-            if (self::uses_read_replica()) {
-                self::pin_tables_to_primary('course_modules_completion', 'course_modules_viewed');
-            }
-            $state = $completion->get_data($cm, false, $userid);
-            $completed = (int) $state->completionstate !== COMPLETION_INCOMPLETE;
-        }
         $advanced = json_decode((string) $item->advanced, true);
         if (!is_array($advanced)) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
@@ -408,7 +467,6 @@ class util extends \interactivevideo_util {
             return;
         }
         // After the player's own un-mark: see the docblock.
-        $stillcompleted = self::lists_completed_item($completedlists, $itemid);
         if (empty($advanced['deleteaftercomplete']) || $stillcompleted) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
@@ -556,7 +614,10 @@ class util extends \interactivevideo_util {
      * @return void
      */
     public static function invalidate_items_cache($cmid) {
-        \cache::make('mod_flexbook', 'fb_items')->delete($cmid);
+        $cache = \cache::make('mod_flexbook', 'fb_items');
+        // First the mark: a list being read right now carries the old one, and {@see self::get_cached_items()} refuses it.
+        $cache->set("mark_{$cmid}", random_string(20));
+        $cache->delete($cmid);
     }
 
     /**
@@ -567,13 +628,19 @@ class util extends \interactivevideo_util {
      * querying and re-writing the cache on every request for it — on the player, on the editor, and
      * on every report.
      *
+     * The entry holds the list with the mark {@see self::invalidate_items_cache()} last left, read before the rows: a
+     * reader that took the rows just before a write, and stores them just after it, stores them under a mark that is
+     * no longer the current one.
+     *
      * @param int $cmid The course module id (items.cmid).
      * @return array The interaction rows, in insertion order.
      */
     public static function get_cached_items($cmid) {
         global $DB;
         $cache = \cache::make('mod_flexbook', 'fb_items');
-        $items = $cache->get($cmid);
+        $mark = $cache->get("mark_{$cmid}");
+        $entry = $cache->get($cmid);
+        $items = is_array($entry) && array_key_exists('mark', $entry) && $entry['mark'] === $mark ? $entry['items'] : false;
         if ($items === false) {
             /* From the primary, because the entry has no TTL: a replica that has not yet seen an
                interaction just added would publish the shorter list until the next edit. */
@@ -583,7 +650,7 @@ class util extends \interactivevideo_util {
                 },
                 'flexbook_items'
             );
-            $cache->set($cmid, $items);
+            $cache->set($cmid, ['mark' => $mark, 'items' => $items]);
         }
         return (array) $items;
     }
@@ -664,9 +731,24 @@ class util extends \interactivevideo_util {
         $threshold = 0;
         $cm = get_coursemodule_from_id('flexbook', $cmid, 0, false, IGNORE_MISSING);
         if ($cm) {
-            $threshold = (int) $DB->get_field('flexbook', 'completionpercentage', ['id' => $cm->instance]);
+            $threshold = self::reachable_threshold(
+                $DB->get_field('flexbook', 'completionpercentage', ['id' => $cm->instance])
+            );
         }
         return ['items' => $map, 'reachable' => $reachable, 'threshold' => $threshold, 'types' => $types];
+    }
+
+    /**
+     * The completion percentage an activity asks for, never more than a learner can reach.
+     *
+     * The settings form refuses a number above 100, but older versions stored one, and a restore or core's bulk
+     * completion forms, which skip that check, still can.
+     *
+     * @param int|string|null $stored The stored completionpercentage.
+     * @return int
+     */
+    public static function reachable_threshold($stored): int {
+        return min(100, (int) $stored);
     }
 
     /**
@@ -725,6 +807,10 @@ class util extends \interactivevideo_util {
      * unlike a ratchet it is a number that can be explained from the activity's own configuration.
      * A detail carrying xp = 0 is a real zero and is left alone.
      *
+     * What is measured against today's interactions counts today's worth: a completed interaction that was since
+     * deleted, or no longer tracks completion, adds nothing, and one whose XP was lowered adds at most its new worth.
+     * The total they are divided by leaves the same XP out, and so does the player.
+     *
      * @param array $details The decoded per-interaction completion details.
      * @param array $completeditems The ids the learner has completed.
      * @param array $completionitems Map of item id => configured xp, from get_completion_inputs().
@@ -738,10 +824,11 @@ class util extends \interactivevideo_util {
                 continue;
             }
             $id = (string) (int) $detail->id;
-            if (!in_array($id, $completeditems, true)) {
+            if (!in_array($id, $completeditems, true) || !isset($completionitems[$id])) {
                 continue;
             }
-            $earned += isset($detail->xp) ? (float) $detail->xp : (float) ($completionitems[$id] ?? 0);
+            $worth = (float) $completionitems[$id];
+            $earned += isset($detail->xp) ? min((float) $detail->xp, $worth) : $worth;
         }
         return $earned;
     }
@@ -1089,7 +1176,7 @@ class util extends \interactivevideo_util {
         // Copy every item file area into the new item (same context).
         self::copy_item_files($contextid, $contextid, $oldid, $record->id);
 
-        self::invalidate_items_cache($record->cmid);
+        self::place_new_item($record, $oldid);
 
         return self::get_item($record->id, $contextid);
     }
@@ -1161,6 +1248,43 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Give an interaction just stored its place in the book, in the request that stored it.
+     *
+     * The browser sends the order the editor shows right after, but a request that never comes must not leave the
+     * interaction out of the order. Without the lock the interaction is deleted again: the caller reports a failure,
+     * and its retry would store a second one.
+     *
+     * @param \stdClass $item The stored interaction: id, cmid, annotationid and timestamp.
+     * @param int $anchorid Insert after this interaction, or 0 to append at the end.
+     * @return void
+     * @throws \moodle_exception When the sequence lock cannot be acquired; nothing is left of the interaction then.
+     */
+    public static function place_new_item(\stdClass $item, int $anchorid = 0): void {
+        try {
+            self::modify_sequence($item->annotationid, function (array $sequence) use ($item, $anchorid) {
+                if (in_array((string) $item->id, $sequence, true)) {
+                    return $sequence;
+                }
+                if (self::is_global_item($item)) {
+                    // Global interactions are always pinned at the top of the sequence.
+                    array_unshift($sequence, $item->id);
+                } else if ($anchorid && ($index = array_search($anchorid, $sequence)) !== false) {
+                    // Insert after anchor.
+                    array_splice($sequence, $index + 1, 0, $item->id);
+                } else {
+                    // Append to end.
+                    $sequence[] = $item->id;
+                }
+                return $sequence;
+            });
+        } catch (\Throwable $e) {
+            self::delete_item($item->id, $item->cmid, \context_module::instance($item->cmid)->id);
+            throw $e;
+        }
+        self::invalidate_items_cache($item->cmid);
+    }
+
+    /**
      * Append imported item ids to a flexbook instance sequence.
      *
      * @param int $instanceid The flexbook instance id (annotationid).
@@ -1229,68 +1353,145 @@ class util extends \interactivevideo_util {
         $copied = [];
         $idmap = [];
         $newids = [];
-        foreach ($items as $item) {
-            $item = (object) $item;
-            $olditemcontext = !empty($item->contextid) ? (int) $item->contextid : $defaultoldcontext;
-            $oldid = (int) $item->id;
-            $item->courseid = $tocourse;
-            $item->annotationid = $tocm;
-            $item->cmid = $module;
-            $item->id = null;
-            $item->timecreated = time();
-            $item->timemodified = time();
-            $item->contextid = $contextid;
-            $item->advanced = \mod_interactivevideo\local\outcome_mapping::restrict_to_course(
-                $item->advanced ?? null,
-                (int) $tocourse
-            );
-            $item->id = $DB->insert_record('flexbook_items', $item);
-            $idmap[$oldid] = (int) $item->id;
-            $newids[] = (int) $item->id;
+        $contentids = [];
+        // As in import_pack_from_draft(): all the interactions, in the book's order, or none.
+        $transaction = $DB->start_delegated_transaction();
+        try {
+            foreach ($items as $item) {
+                $item = (object) $item;
+                $olditemcontext = !empty($item->contextid) ? (int) $item->contextid : $defaultoldcontext;
+                $oldid = (int) $item->id;
+                $item->courseid = $tocourse;
+                $item->annotationid = $tocm;
+                $item->cmid = $module;
+                $item->id = null;
+                $item->timecreated = time();
+                $item->timemodified = time();
+                $item->contextid = $contextid;
+                $item->advanced = \mod_interactivevideo\local\outcome_mapping::restrict_to_course(
+                    $item->advanced ?? null,
+                    (int) $tocourse
+                );
+                $item->id = $DB->insert_record('flexbook_items', $item);
+                $idmap[$oldid] = (int) $item->id;
+                $newids[] = (int) $item->id;
 
-            // Copy the item file areas across contexts.
-            self::copy_item_files($olditemcontext, $contextid, $oldid, $item->id);
+                // Copy the item file areas across contexts.
+                self::copy_item_files($olditemcontext, $contextid, $oldid, $item->id);
 
-            /* Whether the content bank item has to be copied is decided by where it lives, not by
-               the source course the request named: an item the destination course cannot reach
-               (another course's bank) is copied into it, one it can (its own, or a category or the
-               site above it) is shared. A copy that fails leaves no link to the foreign item. */
-            if (
-                $item->type === 'contentbank' && !empty($item->contentid)
-                && !\ivplugin_contentbank\main::content_in_course_scope((int) $item->contentid, (int) $tocourse)
-            ) {
-                $foreignid = (int) $item->contentid;
-                self::copy_contentbank_content($item, $tocourse);
-                if ((int) $item->contentid === $foreignid) {
-                    $item->contentid = null;
-                    $DB->set_field('flexbook_items', 'contentid', null, ['id' => $item->id]);
+                /* Whether the content bank item has to be copied is decided by where it lives, not by
+                   the source course the request named: an item the destination course cannot reach
+                   (another course's bank) is copied into it, one it can (its own, or a category or the
+                   site above it) is shared. A copy that fails leaves no link to the foreign item. */
+                if (
+                    $item->type === 'contentbank' && !empty($item->contentid)
+                    && !\ivplugin_contentbank\main::content_in_course_scope((int) $item->contentid, (int) $tocourse)
+                ) {
+                    $foreignid = (int) $item->contentid;
+                    self::copy_contentbank_content($item, $tocourse);
+                    if ((int) $item->contentid === $foreignid) {
+                        $item->contentid = null;
+                        $DB->set_field('flexbook_items', 'contentid', null, ['id' => $item->id]);
+                    } else if (!empty($item->contentid)) {
+                        $contentids[] = (int) $item->contentid;
+                    }
                 }
+
+                $item->formattedtitle = format_string($item->title);
+                $copied[] = $item;
             }
 
-            $item->formattedtitle = format_string($item->title);
-            $copied[] = $item;
+            self::relink_imported_items($idmap, $skipped, (int) $module);
+            $transaction->allow_commit();
+            self::append_to_sequence($tocm, $newids, $afterid);
+        } catch (\Throwable $e) {
+            self::undo_import($e, $transaction, $newids, $contentids, (int) $contextid, (int) $tocourse);
+            throw $e;
         }
-
-        /* Second pass: remap cross-interaction @@ANNOID# references. A reference to an interaction
-           the filter above dropped has no new id to point at, and remap_annotation_placeholders()
-           leaves an unmapped placeholder verbatim -- which would keep a SOURCE activity's row id,
-           and in this activity that number addresses an unrelated interaction. Mapping the skipped
-           ids to 0 makes those references resolve to nothing instead. Only $idmap is iterated:
-           the zeroes are targets, not rows. */
-        $remap = $idmap + array_fill_keys(array_filter($skipped), 0);
-        if (count($idmap) > 1 || count($remap) > count($idmap)) {
-            foreach ($idmap as $newid) {
-                $record = $DB->get_record('flexbook_items', ['id' => $newid], '*', MUST_EXIST);
-                $record = self::remap_item_placeholders($record, $remap);
-                $DB->update_record('flexbook_items', $record);
-            }
-        }
-
-        self::append_to_sequence($tocm, $newids, $afterid);
 
         self::invalidate_items_cache($module);
 
         return array_values($copied);
+    }
+
+    /**
+     * Point the references between imported interactions at the copies.
+     *
+     * A reference to an interaction the import dropped has no new id to point at, and remap_annotation_placeholders()
+     * leaves an unmapped placeholder verbatim -- which would keep a SOURCE activity's row id, and in this activity that
+     * number addresses an unrelated interaction. Mapping the skipped ids to 0 makes those references resolve to
+     * nothing instead. A navigation target that is still no page of this activity (an interaction that was not
+     * among the imported ones) is emptied, which is the ordinary next or previous page; one that is, because the
+     * import goes back into the same book, is kept.
+     *
+     * @param array $idmap The id each interaction had => the id of its copy.
+     * @param array $skipped The ids of the interactions the import dropped.
+     * @param int $module The destination course module id.
+     * @return void
+     */
+    protected static function relink_imported_items(array $idmap, array $skipped, int $module): void {
+        global $DB;
+        $remap = $idmap + array_fill_keys(array_filter($skipped), 0);
+        $ownids = array_flip($DB->get_fieldset_select('flexbook_items', 'id', 'cmid = ?', [$module]));
+        // Only $idmap is iterated: the zeroes are targets, not rows.
+        foreach ($idmap as $newid) {
+            $record = $DB->get_record('flexbook_items', ['id' => $newid], '*', MUST_EXIST);
+            $record = self::remap_item_placeholders($record, $remap);
+            $advanced = json_decode((string) $record->advanced);
+            $lost = array_filter(self::NAVIGATION_TARGETS, function ($key) use ($advanced, $ownids) {
+                $target = is_object($advanced) ? ($advanced->$key ?? '') : '';
+                return is_scalar($target) && preg_match('/^(?:@@ANNOID#)?([0-9]+)$/', (string) $target, $matches)
+                    && !isset($ownids[(int) $matches[1]]);
+            });
+            foreach ($lost as $key) {
+                $advanced->$key = '';
+            }
+            if ($lost) {
+                $record->advanced = json_encode($advanced);
+            }
+            $DB->update_record('flexbook_items', $record);
+        }
+    }
+
+    /**
+     * Leave nothing of an import that failed: its rows, their files and the content bank entries it created.
+     *
+     * @param \Throwable $e What failed; the caller throws it again.
+     * @param \moodle_transaction $transaction The transaction of the rows, committed or not.
+     * @param int[] $newids The interactions the import stored.
+     * @param int[] $contentids The content bank entries it created.
+     * @param int $contextid The destination module context id.
+     * @param int $courseid The destination course id.
+     * @return void
+     */
+    protected static function undo_import(
+        \Throwable $e,
+        \moodle_transaction $transaction,
+        array $newids,
+        array $contentids,
+        int $contextid,
+        int $courseid
+    ): void {
+        global $DB;
+        // Files are not part of a rollback.
+        foreach ($newids as $newid) {
+            foreach (self::ITEM_FILEAREAS as $filearea) {
+                get_file_storage()->delete_area_files($contextid, 'mod_flexbook', $filearea, $newid);
+            }
+        }
+        if ($transaction->is_disposed()) {
+            // Committed: what failed is the order, which takes a lock core forbids inside a transaction.
+            $DB->delete_records_list('flexbook_items', 'id', $newids);
+        } else {
+            try {
+                $transaction->rollback($e);
+            } catch (\Throwable $rolledback) {
+                // The caller throws it, after the content bank is cleaned: the rows must be gone first.
+                unset($rolledback);
+            }
+        }
+        self::discard_pack_content($contentids, \context_course::instance($courseid));
+        self::invalidate_items_cache(\context::instance_by_id($contextid)->instanceid);
     }
 
     /**
@@ -1308,7 +1509,8 @@ class util extends \interactivevideo_util {
      * @param int $afterid Insert after this existing item id, or 0 to append at the end.
      * @return array{items: array, sequence: string, rejected: int} The rejected count is the number of
      *         pack rows dropped because a value could not be stored (see pack_item_record()).
-     * @throws \moodle_exception The save guard's refusal of a video page's video (videonotuploaded,
+     * @throws \moodle_exception invalidpack for a file that is not a pack, packtoolarge for one over
+     *     {@see self::pack_limits()}, and the save guard's refusal of a video page's video (videonotuploaded,
      *     videonotacknowledged, videoblocked); nothing of the pack is written then.
      */
     public static function import_pack_from_draft($contextid, $instanceid, $module, $courseid, $draftitemid, $afterid = 0) {
@@ -1326,36 +1528,38 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('invaliduploadcontent', 'mod_flexbook');
         }
 
-        // Unpack the archive into the module context.
+        /* Unpack the archive, once its own directory says it is a size worth unpacking, into a draft area of this
+           import's own: two imports into one activity at the same time must not read or delete each other's files. */
         $packer = get_file_packer('application/zip');
-        $file->extract_to_storage($packer, $contextid, 'mod_flexbook', 'unpacked', $module, '/');
+        self::require_pack_within_limits($file, $packer);
+        $unpackedid = file_get_unused_draft_itemid();
+        $file->extract_to_storage($packer, $usercontextid, 'user', 'draft', $unpackedid, '/', $USER->id);
 
-        $jsonfile = $fs->get_file($contextid, 'mod_flexbook', 'unpacked', $module, '/', 'items.json');
+        $jsonfile = $fs->get_file($usercontextid, 'user', 'draft', $unpackedid, '/', 'items.json');
         if (!$jsonfile) {
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
+            self::discard_drafts([$unpackedid]);
             throw new \moodle_exception('invalidpack', 'mod_flexbook');
         }
 
-        $content = str_replace(['&lt;', '&gt;'], ['<', '>'], $jsonfile->get_content());
-        $pack = json_decode($content);
+        $pack = self::decode_pack($jsonfile->get_content());
         if (!is_object($pack) || ($pack->format ?? '') !== 'flexbook' || !isset($pack->items) || !is_array($pack->items)) {
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
+            self::discard_drafts([$unpackedid]);
             throw new \moodle_exception('invalidpack', 'mod_flexbook');
         }
 
         // Read at run time: a column a later version adds is accepted from a pack without a code change.
         $columns = $DB->get_columns('flexbook_items');
         try {
-            [$videodrafts, $heldvideos] = self::stage_pack_videos($pack->items, $columns, (int) $contextid, (int) $module);
+            [$videodrafts, $heldvideos] = static::stage_pack_videos($pack->items, $columns, (int) $contextid, $unpackedid);
         } catch (\Throwable $e) {
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
+            self::discard_drafts([$unpackedid]);
             throw $e;
         }
 
         /* One transaction for the rows: an insert the database refuses must not leave earlier rows behind
            that no sequence lists. The sequence write takes a lock, which core forbids inside a
-           transaction, so it follows the commit and undoes the rows itself when it fails. The unpacked
-           area is removed whatever happens. */
+           transaction, so it follows the commit, and undo_import() deletes the rows when it fails. The unpacked
+           files are removed whatever happens. */
         $copied = [];
         $newids = [];
         $contentids = [];
@@ -1405,7 +1609,7 @@ class util extends \interactivevideo_util {
                        interaction's own areas are written: a log area here would attach the file to
                        whichever learner's answer has this item's id, and the open areas are served
                        without a session. */
-                    $source = self::pack_file($packfile, (int) $contextid, (int) $module);
+                    $source = self::pack_file($packfile, $unpackedid);
                     if ($source === null) {
                         continue;
                     }
@@ -1463,48 +1667,38 @@ class util extends \interactivevideo_util {
                 $copied[] = $item;
             }
 
-            // Remap cross-interaction @@ANNOID# references; see import_items() for why 0 is used here.
-            $remap = $idmap + array_fill_keys(array_filter($skipped), 0);
-            if (count($idmap) > 1 || count($remap) > count($idmap)) {
-                foreach ($idmap as $newid) {
-                    $record = $DB->get_record('flexbook_items', ['id' => $newid], '*', MUST_EXIST);
-                    $record = self::remap_item_placeholders($record, $remap);
-                    $DB->update_record('flexbook_items', $record);
-                }
-            }
-
+            self::relink_imported_items($idmap, $skipped, (int) $module);
             $transaction->allow_commit();
-            try {
-                $sequence = self::append_to_sequence($instanceid, $newids, $afterid);
-            } catch (\Throwable $e) {
-                $DB->delete_records_list('flexbook_items', 'id', $newids);
-                throw $e;
-            }
+            $sequence = self::append_to_sequence($instanceid, $newids, $afterid);
         } catch (\Throwable $e) {
-            // Rolled back with the rows; the files already written for them are not part of it.
-            foreach ($newids as $newid) {
-                foreach (self::ITEM_FILEAREAS as $filearea) {
-                    $fs->delete_area_files($contextid, 'mod_flexbook', $filearea, $newid);
-                }
-            }
-            if (!$transaction->is_disposed()) {
-                try {
-                    $transaction->rollback($e);
-                } catch (\Throwable $rolledback) {
-                    // Rethrown below, after the content bank is cleaned: the rows must be gone first.
-                    unset($rolledback);
-                }
-            }
-            self::discard_pack_content($contentids, $coursecontext);
+            self::undo_import($e, $transaction, $newids, $contentids, (int) $contextid, (int) $courseid);
             throw $e;
         } finally {
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
+            self::discard_drafts([$unpackedid]);
             self::discard_drafts($videodrafts);
         }
 
         self::invalidate_items_cache($module);
 
         return ['items' => array_values($copied), 'sequence' => $sequence, 'rejected' => $rejected];
+    }
+
+    /**
+     * Decode a pack's items.json, undoing the escaping only the first version's exports had.
+     *
+     * Version 1.1 packed what the browser posted, whose every < and > the editor had escaped; later versions store the
+     * interactions as they are, where &lt; is the author's own text. Both wrote `version` 1, so an old export is told
+     * by what it cannot hold: a < or > that is not escaped. A pack from version 2 on is always read as written.
+     *
+     * @param string $json The file's content.
+     * @return mixed The decoded pack, null when it is not JSON.
+     */
+    protected static function decode_pack(string $json) {
+        $pack = json_decode($json);
+        if (is_object($pack) && (int) ($pack->version ?? 1) < self::PACK_VERSION && strpbrk($json, '<>') === false) {
+            $pack = json_decode(str_replace(['&lt;', '&gt;'], ['<', '>'], $json));
+        }
+        return $pack;
     }
 
     /**
@@ -1522,12 +1716,12 @@ class util extends \interactivevideo_util {
      * @param array $rows The pack's rows, as decoded.
      * @param array $columns The column objects of flexbook_items, keyed by name.
      * @param int $contextid The destination module context id.
-     * @param int $module The destination course module id, the itemid of the unpacked area.
+     * @param int $unpackedid The importer's draft area the archive was unpacked into.
      * @return array The draft item id holding each video page's content files, by the page's index in the
      *     pack, and the content hashes the paste exemption accepts (hash => true).
      * @throws \moodle_exception The save guard's refusal of one of them; no draft is left behind then.
      */
-    protected static function stage_pack_videos(array $rows, array $columns, int $contextid, int $module): array {
+    protected static function stage_pack_videos(array $rows, array $columns, int $contextid, int $unpackedid): array {
         global $USER;
         $fs = get_file_storage();
         $usercontextid = \context_user::instance($USER->id)->id;
@@ -1541,7 +1735,7 @@ class util extends \interactivevideo_util {
                 }
                 $packfiles = isset($row->files) && is_array($row->files) ? $row->files : [];
                 foreach ($packfiles as $packfile) {
-                    $source = self::pack_file($packfile, $contextid, $module);
+                    $source = self::pack_file($packfile, $unpackedid);
                     if ($source === null || $source[0] !== 'content') {
                         continue;
                     }
@@ -1590,18 +1784,59 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * The most a pack may hold: entries, and bytes once unpacked.
+     *
+     * An export has no limit of its own and carries one entry per file of every page, long videos included, so the
+     * bounds are far above a real book. Media hardly compresses, so a pack that needs more than the fixed floor is
+     * itself large: the bytes follow its size, and only a small file that declares a huge content is refused.
+     *
+     * @param int $packsize The size of the uploaded file.
+     * @return int[] The entry limit, then the byte limit.
+     */
+    protected static function pack_limits(int $packsize): array {
+        return [5000, max(500 * 1024 * 1024, 10 * $packsize)];
+    }
+
+    /**
+     * Refuse a pack whose directory lists more entries, or more uncompressed bytes, than an import may write.
+     *
+     * The directory is read without unpacking anything, and core's packer refuses an entry longer than the size
+     * declared there, so nothing above the limit reaches the file storage.
+     *
+     * @param \stored_file $file The uploaded pack.
+     * @param \file_packer $packer The packer that would unpack it.
+     * @return void
+     * @throws \moodle_exception invalidpack when the directory cannot be read, packtoolarge over either limit.
+     */
+    protected static function require_pack_within_limits(\stored_file $file, \file_packer $packer): void {
+        [$maxentries, $maxbytes] = static::pack_limits((int) $file->get_filesize());
+        $entries = $file->list_files($packer);
+        if (!is_array($entries)) {
+            // Nothing is known about what unpacking would write, so nothing is unpacked.
+            throw new \moodle_exception('invalidpack', 'mod_flexbook');
+        }
+        $bytes = array_sum(array_map(fn($entry) => (int) ($entry->size ?? 0), $entries));
+        if (count($entries) > $maxentries || $bytes > $maxbytes) {
+            throw new \moodle_exception('packtoolarge', 'mod_flexbook', '', (object) [
+                'files' => $maxentries,
+                'size' => display_size($maxbytes),
+            ]);
+        }
+    }
+
+    /**
      * Where one file a pack row lists comes from, and where it goes.
      *
      * The pack is an uploaded file, so every name in it is the uploader's: the area is returned for the caller
      * to check against what it writes, and the filename is cleaned.
      *
      * @param mixed $packfile One entry of a pack row's files.
-     * @param int $contextid The destination module context id, where the archive was unpacked.
-     * @param int $module The destination course module id, the itemid of the unpacked area.
+     * @param int $unpackedid The importer's draft area the archive was unpacked into.
      * @return array|null The area it names, its cleaned filename and the unpacked file; null when the entry
      *     names no file or the archive does not carry it.
      */
-    protected static function pack_file($packfile, int $contextid, int $module): ?array {
+    protected static function pack_file($packfile, int $unpackedid): ?array {
+        global $USER;
         $packfile = (object) $packfile;
         $area = $packfile->area ?? 'content';
         $filename = clean_param((string) ($packfile->filename ?? ''), PARAM_FILE);
@@ -1609,10 +1844,10 @@ class util extends \interactivevideo_util {
             return null;
         }
         $uploaded = get_file_storage()->get_file(
-            $contextid,
-            'mod_flexbook',
-            'unpacked',
-            $module,
+            \context_user::instance($USER->id)->id,
+            'user',
+            'draft',
+            $unpackedid,
             '/',
             (string) ($packfile->formattedfilename ?? '')
         );
@@ -1921,7 +2156,7 @@ class util extends \interactivevideo_util {
             }, $item->files);
         }
 
-        $pack = ['format' => 'flexbook', 'version' => 1, 'items' => array_values($items)];
+        $pack = ['format' => 'flexbook', 'version' => self::PACK_VERSION, 'items' => array_values($items)];
 
         // Write items.json to a draft area.
         $jsondraftid = file_get_unused_draft_itemid();
@@ -2329,21 +2564,7 @@ class util extends \interactivevideo_util {
         }
 
         // Handle sequence insertion.
-        self::modify_sequence($item->annotationid, function (array $sequence) use ($item, $anchorid) {
-            if (self::is_global_item($item)) {
-                // Global interactions are always pinned at the top of the sequence.
-                array_unshift($sequence, $item->id);
-            } else if ($anchorid && ($index = array_search($anchorid, $sequence)) !== false) {
-                // Insert after anchor.
-                array_splice($sequence, $index + 1, 0, $item->id);
-            } else {
-                // Append to end.
-                $sequence[] = $item->id;
-            }
-            return $sequence;
-        });
-
-        self::invalidate_items_cache($item->cmid);
+        self::place_new_item((object) (array) $item, $anchorid);
 
         return $item;
     }
@@ -2702,7 +2923,8 @@ class util extends \interactivevideo_util {
      * timecompleted (milliseconds) is kept but never later than now, and any other one is dropped, never replaced:
      * the merge of a learner's duplicate rows lets a live detail beat a clear only on a timecompleted later than
      * the clear's ({@see completion_reconciler::merge_rows()}), so a time in the future would outlive every clear.
-     * deleted and timedeleted go: the tombstone of an un-mark is the server's to write.
+     * deleted and timedeleted go: the tombstone of an un-mark is the server's to write. A reportView that is not text
+     * goes too: every reader of the report treats it as a string.
      *
      * @param mixed $detail The decoded posted detail.
      * @param int $nowms The current time in milliseconds.
@@ -2729,6 +2951,9 @@ class util extends \interactivevideo_util {
             }
         }
         unset($detail->deleted, $detail->timedeleted);
+        if (isset($detail->reportView) && !is_string($detail->reportView)) {
+            unset($detail->reportView);
+        }
         return $detail;
     }
 
@@ -3174,44 +3399,23 @@ class util extends \interactivevideo_util {
             $context
         );
 
-        // Fetch custom field metadata once to avoid N+1 queries.
-        $customfieldmetadata = [];
-        if (!empty($extrafields)) {
-            $customfieldshortnames = [];
-            foreach ($extrafields as $field) {
-                if (strpos($field, 'profile_field_') === 0) {
-                    $customfieldshortnames[] = str_replace('profile_field_', '', $field);
-                }
-            }
-            if (!empty($customfieldshortnames)) {
-                [$insql, $inparams] = $DB->get_in_or_equal($customfieldshortnames, SQL_PARAMS_NAMED);
-                $customfieldmetadata = $DB->get_records_select(
-                    'user_info_field',
-                    "shortname $insql",
-                    $inparams,
-                    '',
-                    'shortname, datatype as type, id'
-                );
-                $customfieldmetadata = array_change_key_case($customfieldmetadata, CASE_LOWER);
-            }
-        }
-
         // Pre-instantiate field objects and prepare mapping to avoid overhead inside the student loop.
         $fieldobjects = [];
         $customfieldmap = [];
         foreach ($extrafields as $field) {
             if (strpos($field, 'profile_field_') === 0) {
                 $shortname = str_replace('profile_field_', '', $field);
-                $metadata = $customfieldmetadata[$shortname] ?? null;
+                // The setting is lower-cased; the field is found as core finds it, ignoring case.
+                $metadata = profile_get_custom_field_data_by_shortname($shortname, false);
                 if ($metadata) {
                     if (!isset($fieldobjects[$metadata->id])) {
-                        require_once($CFG->dirroot . '/user/profile/field/' . $metadata->type . '/field.class.php');
-                        $classname = 'profile_field_' . $metadata->type;
+                        require_once($CFG->dirroot . '/user/profile/field/' . $metadata->datatype . '/field.class.php');
+                        $classname = 'profile_field_' . $metadata->datatype;
                         $fieldobjects[$metadata->id] = new $classname($metadata->id);
                     }
                     $customfieldmap[$field] = [
                         'shortname' => $shortname,
-                        'type' => $metadata->type,
+                        'type' => $metadata->datatype,
                         'id' => $metadata->id,
                         'lowercased' => strtolower($field),
                     ];
@@ -3475,60 +3679,54 @@ class util extends \interactivevideo_util {
      * @param int $recordid
      * @param int $courseid
      * @param int $cmid
+     * @param callable|null $ondeleted As in {@see self::delete_progress_by_ids()}.
      * @return string
      */
-    public static function delete_progress_by_id($contextid, $recordid, $courseid, $cmid) {
-        global $DB;
-        // Read before the row goes, and from the primary: afterwards nothing says whose grade and outcome ratings to clear.
-        $owner = self::read_from_primary(
-            function () use ($DB, $recordid) {
-                return $DB->get_field('flexbook_completion', 'userid', ['id' => $recordid], IGNORE_MISSING);
-            },
-            'flexbook_completion'
-        );
-        $userids = self::delete_completion_row($contextid, $recordid);
-        // The row's own learner, whether or not they had logs: their grade and activity completion read this row.
-        if ($owner) {
-            $userids = array_values(array_unique(array_merge($userids, [(int) $owner])));
-        }
-        self::derive_after_deletion((int) $cmid, $userids);
-        return 'deleted';
+    public static function delete_progress_by_id($contextid, $recordid, $courseid, $cmid, ?callable $ondeleted = null) {
+        return self::delete_progress_by_ids($contextid, [$recordid], $courseid, $cmid, $ondeleted);
     }
 
     /**
      * Delete progress by IDs.
      *
+     * What follows each learner's progress (the grade, the outcomes, core's completion and the caller's event) is
+     * settled before the next row goes: a run stopped at a learner whose lock is busy leaves the earlier ones done,
+     * and nothing could settle them later, because their rows are gone.
+     *
      * @param int $contextid
      * @param array $recordids
      * @param int $courseid
      * @param int $cmid
+     * @param callable|null $ondeleted Called with each record id once its row is gone.
      * @return string
+     * @throws \moodle_exception When a learner's completion lock cannot be acquired.
      */
-    public static function delete_progress_by_ids($contextid, $recordids, $courseid, $cmid) {
+    public static function delete_progress_by_ids($contextid, $recordids, $courseid, $cmid, ?callable $ondeleted = null) {
         global $DB;
         // Read before the rows go, and from the primary: afterwards nothing says whose grade and outcome ratings to clear.
-        $owners = array_column(
-            self::read_from_primary(
-                function () use ($DB, $recordids) {
-                    return $DB->get_records_list('flexbook_completion', 'id', $recordids, '', 'id, userid');
-                },
-                'flexbook_completion'
-            ),
-            'userid'
+        $recordids = array_unique(array_map('intval', $recordids));
+        $owners = self::read_from_primary(
+            function () use ($DB, $recordids) {
+                return $DB->get_records_list('flexbook_completion', 'id', $recordids, '', 'id, userid');
+            },
+            'flexbook_completion'
         );
         /* One lock per learner rather than one for the batch: the lock is per (course module, user),
            and holding a whole class's worth at once is neither possible nor desirable. A row whose
            learner is mid-save stops the run with locktimeout rather than being deleted
            unserialised, so the teacher retries; the rows already removed stay removed, which is
            what a batch without a transaction does either way. */
-        $userids = [];
         foreach ($recordids as $recordid) {
-            $userids = array_merge($userids, self::delete_completion_row($contextid, $recordid));
+            $userids = self::delete_completion_row($contextid, $recordid);
+            if ($ondeleted) {
+                $ondeleted($recordid);
+            }
+            // The row's own learner too, whether or not they had logs: their grade and activity completion read this row.
+            if (isset($owners[$recordid])) {
+                $userids[] = $owners[$recordid]->userid;
+            }
+            self::derive_after_deletion((int) $cmid, array_unique(array_map('intval', $userids)));
         }
-        // Every row's own learner too, whether or not they had logs.
-        $userids = array_values(array_unique(array_map('intval', array_merge($userids, $owners))));
-
-        self::derive_after_deletion((int) $cmid, $userids);
         return 'deleted';
     }
 
@@ -3700,11 +3898,11 @@ class util extends \interactivevideo_util {
                through the owned-fields helper — which refuses it, and rightly: reinstating the whole
                column from a read taken before a beacon landed would undo that beacon. Last writer
                wins here, as it does for every writer of this column: the browser holds the
-               authoritative map and re-sends it whole. */
+               authoritative map and re-sends it whole. An object, or the player reads an emptied map as a list. */
             $details = json_decode((string) $completion->details, true);
             if (is_array($details) && isset($details[$itemid])) {
                 unset($details[$itemid]);
-                $DB->set_field('flexbook_completion', 'details', json_encode($details), ['id' => $id]);
+                $DB->set_field('flexbook_completion', 'details', json_encode((object) $details), ['id' => $id]);
             }
 
             self::delete_interaction_logs($userid, $itemid, $contextid, (int) $owner->cmid);
@@ -3863,7 +4061,8 @@ class util extends \interactivevideo_util {
                 function ($entry) use ($itemid, $itemmax, $newxp, $reportview, &$found, &$updateditemdetail, &$olditemxp) {
                     $decoded = json_decode($entry);
                     if ($decoded && isset($decoded->id) && $decoded->id == $itemid && empty($decoded->deleted)) {
-                        $olditemxp = isset($decoded->xp) ? (float) $decoded->xp : 0;
+                        // A detail that carries none was credited the interaction's worth.
+                        $olditemxp = isset($decoded->xp) ? (float) $decoded->xp : $itemmax;
                         $decoded->xp = $newxp;
                         $decoded->percent = $itemmax > 0 ? ($newxp / $itemmax) : 0;
                         $decoded->xpOverridden = true;
@@ -3901,9 +4100,9 @@ class util extends \interactivevideo_util {
 
             $record->completiondetails = json_encode(array_values($rawdetails));
 
-            // Re-sum earned XP from the updated, non-deleted, completed details.
+            // Re-sum earned XP from the updated, non-deleted, completed details, by the rule of the save.
             $decodeddetails = array_map(fn($entry) => json_decode($entry), $rawdetails);
-            $earned = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completeditems);
+            $earned = self::sum_completed_xp($decodeddetails, $completeditems, $itemmaxmap);
             $record->xp = $earned;
 
             self::write_owned_completion_fields($record, ['completiondetails', 'xp']);
@@ -4033,6 +4232,12 @@ class util extends \interactivevideo_util {
             $writtenid = 0;
             if ($existingrecord) {
                 $record->id = $existingrecord->id;
+                // The row keeps its own creation time: only the modification is new.
+                $record->timecreated = $existingrecord->timecreated;
+                $record->formattedtimecreated = userdate(
+                    $record->timecreated,
+                    get_string('strftimedatetime', 'langconfig')
+                );
                 $DB->update_record('flexbook_log', $record);
                 $writtenid = (int) $record->id;
             } else if ($lock) {
@@ -4179,8 +4384,10 @@ class util extends \interactivevideo_util {
             $where .= " AND char1 = :type";
             $params['type'] = $type;
         }
+        // The newest save first, as newest_log() picks it: a content type resumes from the first row, and a replace
+        // moves timemodified alone.
         $sql = "SELECT * FROM {flexbook_log} WHERE {$where} ORDER BY
-        timecreated DESC";
+        timemodified DESC, id DESC";
         /* A read of one user's logs is a resume, and what they submitted a moment ago has to be there or
            the content type redraws it unanswered — and the next save starts from that. That holds for a
            teacher saving on the learner's behalf as much as for the learner. Only a read across several

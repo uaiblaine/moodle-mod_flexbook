@@ -134,7 +134,6 @@ final class replica_and_locks_test extends \advanced_testcase {
             'delete_item' => 1,
             'delete_completion_row' => 2,
             'delete_user_data_for_cm' => 1,
-            'delete_progress_by_id' => 1,
             'delete_progress_by_ids' => 1,
             'delete_interaction_logs' => 1,
             'delete_completion_data' => 1,
@@ -144,6 +143,7 @@ final class replica_and_locks_test extends \advanced_testcase {
             'get_logs_by_userids' => 1,
             'save_defaults' => 1,
             'require_own_item_deletion_allowed' => 1,
+            'own_progress_deletion_allowed' => 1,
             'require_unmark_allowed' => 1,
             'require_clearable_item_for_record' => 1,
         ];
@@ -174,6 +174,8 @@ final class replica_and_locks_test extends \advanced_testcase {
             'classes/form/settings_form.php' => ['util::read_from_primary(', 1],
             'classes/form/base_form.php' => ['util::read_from_primary(', 1],
             'classes/completion_reconciler.php' => ['util::read_from_primary(', 1],
+            'classes/task/backfill_grades.php' => ['util::read_from_primary(', 1],
+            'lib.php' => ['util::read_from_primary(', 2],
         ];
         foreach ($files as $file => [$needle, $count]) {
             $source = file_get_contents(__DIR__ . '/../' . $file);
@@ -245,7 +247,10 @@ final class replica_and_locks_test extends \advanced_testcase {
             $this->assertStringNotContainsString("update_record('flexbook',", $source);
         }
         $this->assertStringContainsString('self::modify_sequence(', $this->body($util, 'append_to_sequence'));
-        $this->assertStringContainsString('self::modify_sequence(', $this->body($util, 'create_instance'));
+        $this->assertStringContainsString('self::modify_sequence(', $this->body($util, 'place_new_item'));
+        foreach (['create_instance', 'copy_item'] as $function) {
+            $this->assertStringContainsString('self::place_new_item(', $this->body($util, $function));
+        }
         $this->assertStringContainsString('util::modify_sequence(', $this->body($actions, 'update_sequence'));
         $this->assertSame(1, substr_count($util, "set_field('flexbook', 'sequence',"));
         $this->assertSame(0, substr_count($actions, "set_field('flexbook', 'sequence',"));

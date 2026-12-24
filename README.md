@@ -89,7 +89,7 @@ own configuration (`mod_flexbook/<name>`):
   may choose another.
 - `defaultappearance`, `defaultaspectratio` — the appearance options a new Flexbook starts with.
 - `defaultbehavior` — the behaviour options a new Flexbook starts with, among them whether
-  learners may delete their own progress.
+  learners may delete their own progress, chosen separately for before and for after completion.
 - `reportfields` — the user fields the report and its export may show as columns. A cap, not a grant:
   a field reaches a viewer only when core would show it to them elsewhere. See "Data stored".
 
@@ -115,7 +115,8 @@ named for it happens.
   `posterimage` of the activity; `content`, `itext1`-`itext3`, `asset` and `public` of each
   interaction; and, for each learner's answer, `attachments` and `text1`-`text3` (uploads, images
   in typed answers, recordings). The course-level end screen default keeps its images in the
-  course context under `endscreentext`. Learners' files are removed with the `flexbook_log` row
+  course context under `endscreentext`. A `.fbz` pack is unpacked in a draft area of the person
+  importing it, which is emptied when the import ends. Learners' files are removed with the `flexbook_log` row
   that owns them.
 - **Gradebook**: the activity grade, computed from the learner's XP, and the outcome ratings
   computed from interaction scores, written through `grade_update()`. Core's gradebook keeps and
@@ -131,7 +132,8 @@ named for it happens.
   `moodle/site:viewuseridentity`; city and country unless `hiddenuserfields` hides them from a viewer
   without `moodle/course:viewhiddenuserfields`; a custom profile field by its own visibility. The
   email address is shown only as such an identity field. It is open to `mod/flexbook:viewreport` only.
-- The plugin has no scheduled task. A learner has one `flexbook_completion` row per activity, which the
+- The plugin has no scheduled task. Switching grading on for an activity queues an ad hoc task,
+  `\mod_flexbook\task\backfill_grades`, which grades the progress learners already have. A learner has one `flexbook_completion` row per activity, which the
   database enforces. A site that comes from a version before 2026122300 can hold more than one; the
   upgrade merges them into the oldest, and an ad hoc task, `\mod_flexbook\task\settle_merged_progress`,
   then writes the grades, outcomes and activity completion of the learners merged. An interaction a

@@ -35,6 +35,10 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/unavailable_lock_fact
  */
 #[CoversMethod(\mod_flexbook\util::class, 'import_pack_from_draft')]
 #[CoversMethod(\mod_flexbook\util::class, 'pack_item_record')]
+#[CoversMethod(\mod_flexbook\util::class, 'decode_pack')]
+#[CoversMethod(\mod_flexbook\util::class, 'download_items')]
+#[CoversMethod(\mod_flexbook\util::class, 'pack_limits')]
+#[CoversMethod(\mod_flexbook\util::class, 'require_pack_within_limits')]
 final class pack_import_columns_test extends \advanced_testcase {
     use flexbook_fixture;
 
@@ -56,14 +60,25 @@ final class pack_import_columns_test extends \advanced_testcase {
      * @param \stdClass $flexbook The destination activity.
      * @param array $rows The rows of items.json.
      * @param array $extra Further archive entries, name => [content].
+     * @param int $version The pack version the file says it has.
+     * @param callable|null $escape What the exporter did to the text of items.json.
+     * @param string $util The class to import with.
      * @return array The import result.
      */
-    private function import_rows(\stdClass $flexbook, array $rows, array $extra = []): array {
+    private function import_rows(
+        \stdClass $flexbook,
+        array $rows,
+        array $extra = [],
+        int $version = 1,
+        ?callable $escape = null,
+        string $util = util::class
+    ): array {
         global $USER;
-        $pack = ['format' => 'flexbook', 'version' => 1, 'items' => $rows];
+        $json = json_encode(['format' => 'flexbook', 'version' => $version, 'items' => $rows]);
+        $json = $escape ? $escape($json) : $json;
         $draftitemid = file_get_unused_draft_itemid();
         (new \zip_packer())->archive_to_storage(
-            ['items.json' => [json_encode($pack)]] + $extra,
+            ['items.json' => [$json]] + $extra,
             \context_user::instance($USER->id)->id,
             'user',
             'draft',
@@ -71,7 +86,7 @@ final class pack_import_columns_test extends \advanced_testcase {
             '/',
             'pack.fbz'
         );
-        return util::import_pack_from_draft(
+        return $util::import_pack_from_draft(
             $flexbook->contextid,
             $flexbook->id,
             $flexbook->cmid,
@@ -237,12 +252,12 @@ final class pack_import_columns_test extends \advanced_testcase {
 
     /**
      * An import that fails after its rows were written leaves no rows, no files, no content bank entry
-     * and no unpacked area.
+     * and nothing unpacked.
      *
      * @return void
      */
     public function test_a_failed_import_leaves_nothing_behind(): void {
-        global $CFG, $DB;
+        global $CFG, $DB, $USER;
         $h5p = $CFG->dirroot . '/h5p/tests/fixtures/basic_essay.h5p';
         if (!file_exists($h5p)) {
             $this->markTestSkipped('The core H5P fixture is not available.');
@@ -271,7 +286,9 @@ final class pack_import_columns_test extends \advanced_testcase {
 
         $this->assertSame(0, $DB->count_records('flexbook_items', ['annotationid' => $flexbook->id]));
         $this->assertSame(0, $DB->count_records('contentbank_content', ['contextid' => $coursecontextid]));
-        $this->assertTrue($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'unpacked', $flexbook->cmid));
+        $usercontextid = \context_user::instance($USER->id)->id;
+        $drafts = $fs->get_area_files($usercontextid, 'user', 'draft', false, 'id', false);
+        $this->assertSame(['pack.fbz'], array_values(array_map(fn($file) => $file->get_filename(), $drafts)));
         $this->assertTrue($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'content'), 'No item file is left.');
         $this->assertTrue($fs->is_area_empty($coursecontextid, 'contentbank', 'public'), 'No content bank file is left.');
 
@@ -280,5 +297,215 @@ final class pack_import_columns_test extends \advanced_testcase {
         $this->assertCount(2, $result['items']);
         $this->assertSame(1, $DB->count_records('contentbank_content', ['contextid' => $coursecontextid]));
         $this->assertFalse($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'content'));
+    }
+
+    /**
+     * A pack over either limit, or one whose directory cannot be read, is refused before anything is unpacked.
+     *
+     * @return void
+     */
+    public function test_a_pack_over_the_limits_is_refused_before_unpacking(): void {
+        global $DB, $USER;
+        $flexbook = $this->create_flexbook();
+        $usercontextid = \context_user::instance($USER->id)->id;
+        $draft = function (array $extra) use ($usercontextid): int {
+            $draftitemid = file_get_unused_draft_itemid();
+            $pack = json_encode(['format' => 'flexbook', 'version' => 1, 'items' => [$this->row()]]);
+            (new \zip_packer())->archive_to_storage(
+                ['items.json' => [$pack]] + $extra,
+                $usercontextid,
+                'user',
+                'draft',
+                $draftitemid,
+                '/',
+                'pack.fbz'
+            );
+            return $draftitemid;
+        };
+        $broken = file_get_unused_draft_itemid();
+        get_file_storage()->create_file_from_string([
+            'contextid' => $usercontextid,
+            'component' => 'user',
+            'filearea' => 'draft',
+            'itemid' => $broken,
+            'filepath' => '/',
+            'filename' => 'pack.fbz',
+        ], 'no archive');
+        // Three entries and a thousand bytes, instead of what a real book needs.
+        $limited = new class extends util {
+            /**
+             * Limits a test pack can go over.
+             *
+             * @param int $packsize The size of the pack.
+             * @return int[]
+             */
+            protected static function pack_limits(int $packsize): array {
+                return [3, 1000];
+            }
+        };
+        $import = fn(int $draftitemid) => $limited::import_pack_from_draft(
+            $flexbook->contextid,
+            $flexbook->id,
+            $flexbook->cmid,
+            $flexbook->courseid,
+            $draftitemid
+        );
+        // Compresses to a few bytes, so only its declared size gives it away.
+        $large = ['large.txt' => [str_repeat('a', 1001)]];
+        $many = ['a.txt' => ['a'], 'b.txt' => ['b'], 'c.txt' => ['c']];
+        $cases = [[$draft($large), 'packtoolarge'], [$draft($many), 'packtoolarge'], [$broken, 'invalidpack']];
+        foreach ($cases as [$draftitemid, $code]) {
+            // Written last, so a file left by the refusal is told from one that was there.
+            $before = (int) $DB->get_field_sql('SELECT MAX(id) FROM {files}');
+            try {
+                $import($draftitemid);
+                $this->fail("Imported a pack that should be refused with {$code}");
+            } catch (\moodle_exception $e) {
+                $this->assertSame($code, $e->errorcode);
+            }
+            $this->assertSame($before, (int) $DB->get_field_sql('SELECT MAX(id) FROM {files}'), 'nothing was unpacked');
+        }
+        $this->resetDebugging();
+        $this->assertSame(0, $DB->count_records('flexbook_items'));
+
+        $result = $import($draft(['a.txt' => ['a'], 'b.txt' => ['b']]));
+        $this->assertCount(1, $result['items'], 'the control: a pack at the limit');
+    }
+
+    /**
+     * The limits leave room for a book of many files and for a long video.
+     *
+     * @return void
+     */
+    public function test_the_limits_follow_the_size_of_the_pack(): void {
+        $limits = new \ReflectionMethod(util::class, 'pack_limits');
+        [$entries, $small] = $limits->invoke(null, 1000);
+        $this->assertGreaterThanOrEqual(5000, $entries);
+        $this->assertSame(500 * 1024 * 1024, $small);
+        // A video does not compress: a pack of 2 GB unpacks to about as much.
+        $this->assertGreaterThan(2 * 1024 ** 3, $limits->invoke(null, 2 * 1024 ** 3)[1]);
+    }
+
+    /**
+     * What an author wrote as &lt; comes back as &lt;, and a pack of the first version, escaped whole, is still read.
+     *
+     * @return void
+     */
+    public function test_escaped_text_is_imported_as_it_was_written(): void {
+        global $DB;
+        $flexbook = $this->create_flexbook();
+        $written = '<p>A paragraph is &lt;p&gt;, and a &lt;b is not a tag</p>';
+        $imported = function (array $result) use ($DB): string {
+            return $DB->get_field('flexbook_items', 'content', ['id' => $result['items'][0]->id], MUST_EXIST);
+        };
+        $rows = [$this->row(['content' => $written])];
+        $plain = [$this->row(['content' => 'If a &lt;b and c'])];
+
+        $this->assertSame($written, $imported($this->import_rows($flexbook, $rows, [], 2)));
+        $this->assertSame('If a &lt;b and c', $imported($this->import_rows($flexbook, $plain, [], 2)));
+        // Exports kept saying version 1 after they stopped escaping: a tag left as it is tells them.
+        $this->assertSame($written, $imported($this->import_rows($flexbook, $rows)));
+
+        // The first version's export, which the browser had escaped.
+        $escape = fn(string $json) => str_replace(['<', '>'], ['&lt;', '&gt;'], $json);
+        $old = [$this->row(['content' => '<p>Body</p>'])];
+        $this->assertSame('<p>Body</p>', $imported($this->import_rows($flexbook, $old, [], 1, $escape)));
+    }
+
+    /**
+     * An export says it holds the pages as they are, so an import never has to guess.
+     *
+     * @return void
+     */
+    public function test_an_export_is_imported_as_it_was_written(): void {
+        global $DB, $USER;
+        $source = $this->create_flexbook();
+        $target = $this->create_flexbook();
+        $item = $this->create_item($source, ['content' => 'If a &lt;b and c']);
+
+        util::download_items(json_encode([['id' => $item->id]]), $source->cmid, $source->courseid, $source->contextid);
+        $usercontextid = \context_user::instance($USER->id)->id;
+        $packs = array_filter(
+            get_file_storage()->get_area_files($usercontextid, 'user', 'draft', false, 'id', false),
+            fn($file) => $file->get_filename() === $source->cmid . '.fbz'
+        );
+        $this->assertCount(1, $packs);
+        $result = util::import_pack_from_draft(
+            $target->contextid,
+            $target->id,
+            $target->cmid,
+            $target->courseid,
+            reset($packs)->get_itemid()
+        );
+
+        $content = $DB->get_field('flexbook_items', 'content', ['id' => $result['items'][0]->id], MUST_EXIST);
+        $this->assertSame('If a &lt;b and c', $content);
+    }
+
+    /**
+     * An import reads its own pack while another one into the same activity is unpacked and cleaned up.
+     *
+     * @return void
+     */
+    public function test_two_imports_into_one_activity_do_not_mix(): void {
+        global $DB;
+        $flexbook = $this->create_flexbook();
+        $meanwhile = function () use ($flexbook) {
+            $this->import_rows($flexbook, [$this->row(['title' => 'Of the other'])]);
+        };
+        // The other import runs whole once this one has unpacked its pack and read its pages.
+        $other = new class ($meanwhile) extends util {
+            /** @var \Closure|null The other import. */
+            private static $meanwhile;
+
+            /**
+             * Keep the other import for later.
+             *
+             * @param \Closure $meanwhile The other import.
+             */
+            public function __construct(\Closure $meanwhile) {
+                self::$meanwhile = $meanwhile;
+            }
+
+            /**
+             * Decide the videos after the other import came and went.
+             *
+             * @param array $rows The pack's rows.
+             * @param array $columns The columns of flexbook_items.
+             * @param int $contextid The destination module context id.
+             * @param int $unpackedid Where the archive was unpacked.
+             * @return array
+             */
+            protected static function stage_pack_videos(array $rows, array $columns, int $contextid, int $unpackedid): array {
+                $meanwhile = self::$meanwhile;
+                self::$meanwhile = null;
+                if ($meanwhile) {
+                    $meanwhile();
+                }
+                return parent::stage_pack_videos($rows, $columns, $contextid, $unpackedid);
+            }
+        };
+
+        $file = ['area' => 'content', 'filename' => 'mine.txt', 'formattedfilename' => '$$5$$mine.txt', 'itemid' => 5];
+        $result = $this->import_rows(
+            $flexbook,
+            [$this->row(['title' => 'Mine', 'files' => [$file]])],
+            ['$$5$$mine.txt' => ['hello']],
+            1,
+            null,
+            get_class($other)
+        );
+
+        $titles = $DB->get_fieldset_select('flexbook_items', 'title', 'cmid = ? ORDER BY id', [$flexbook->cmid]);
+        $this->assertSame(['Of the other', 'Mine'], $titles);
+        $stored = get_file_storage()->get_area_files(
+            $flexbook->contextid,
+            'mod_flexbook',
+            'content',
+            $result['items'][0]->id,
+            'id',
+            false
+        );
+        $this->assertSame(['mine.txt'], array_values(array_map(fn($file) => $file->get_filename(), $stored)));
     }
 }

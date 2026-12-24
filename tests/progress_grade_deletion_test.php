@@ -16,6 +16,8 @@
 
 namespace mod_flexbook;
 
+use mod_flexbook\external\actions;
+use mod_flexbook\tests\fixtures\contended_lock_factory;
 use PHPUnit\Framework\Attributes\CoversMethod;
 
 defined('MOODLE_INTERNAL') || die();
@@ -34,6 +36,7 @@ require_once($CFG->libdir . '/gradelib.php');
  * @copyright  2026 Anderson Blaine
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
+#[CoversMethod(\mod_flexbook\external\actions::class, 'delete_progress')]
 #[CoversMethod(\mod_flexbook\util::class, 'delete_progress_by_id')]
 #[CoversMethod(\mod_flexbook\util::class, 'delete_progress_by_ids')]
 final class progress_grade_deletion_test extends \advanced_testcase {
@@ -136,5 +139,86 @@ final class progress_grade_deletion_test extends \advanced_testcase {
 
         $this->assertNull($this->grade($instance, (int) $first->id));
         $this->assertEqualsWithDelta(100.0, $this->grade($instance, (int) $second->id), 0.01);
+    }
+
+    /**
+     * A batch stopped at a learner whose save is running has settled the learners before them.
+     *
+     * @return void
+     */
+    public function test_a_batch_stopped_half_way_settles_who_was_deleted(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/contended_lock_factory.php');
+        $this->resetAfterTest();
+        [$instance, $first, $second, $firstrow, $secondrow] = $this->setup_two_graded_learners();
+        $contextid = \context_module::instance($instance->cmid)->id;
+        $delete = fn(string $ids) => actions::delete_progress($contextid, $instance->cmid, $ids, $instance->course);
+        $deleted = function (callable $action): array {
+            $sink = $this->redirectEvents();
+            $action();
+            $events = array_filter($sink->get_events(), fn($event) => $event instanceof event\progress_deleted);
+            $sink->close();
+            return array_values(array_map(fn($event) => [(int) $event->objectid, (int) $event->relateduserid], $events));
+        };
+
+        $CFG->lock_factory = contended_lock_factory::class;
+        contended_lock_factory::$busy = ["completion_{$instance->cmid}_{$second->id}"];
+        $events = $deleted(function () use ($delete, $firstrow, $secondrow) {
+            try {
+                $delete("{$firstrow->id},{$secondrow->id}");
+                $this->fail('The second learner is busy.');
+            } catch (\moodle_exception $e) {
+                $this->assertSame('locktimeout', $e->errorcode);
+            }
+        });
+        contended_lock_factory::$busy = [];
+        unset($CFG->lock_factory);
+
+        $this->assertFalse($DB->record_exists('flexbook_completion', ['id' => $firstrow->id]));
+        $this->assertNull($this->grade($instance, (int) $first->id));
+        $this->assertSame([[(int) $firstrow->id, (int) $first->id]], $events);
+        $this->assertTrue($DB->record_exists('flexbook_completion', ['id' => $secondrow->id]));
+        $this->assertEqualsWithDelta(100.0, $this->grade($instance, (int) $second->id), 0.01);
+
+        // The control: the retry finishes the rest.
+        $events = $deleted(fn() => $delete((string) $secondrow->id));
+        $this->assertNull($this->grade($instance, (int) $second->id));
+        $this->assertSame([[(int) $secondrow->id, (int) $second->id]], $events);
+    }
+
+    /**
+     * The XP of a page deleted since does not stand in for a page not done.
+     *
+     * @return void
+     */
+    public function test_a_deleted_page_does_not_raise_the_grade(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$instance, $first] = $this->setup_two_graded_learners();
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_flexbook');
+        $done = $DB->get_record('flexbook_items', ['cmid' => $instance->cmid], '*', MUST_EXIST);
+        $second = $generator->create_interaction(['flexbookid' => $instance->id, 'xp' => 10]);
+        $generator->create_interaction(['flexbookid' => $instance->id, 'xp' => 10]);
+        util::delete_item($done->id, $instance->cmid, \context_module::instance($instance->cmid)->id);
+
+        $this->setUser($first);
+        util::save_progress(
+            $instance->cmid,
+            $first->id,
+            json_encode([(string) $second->id]),
+            json_encode(['id' => $second->id, 'xp' => 10, 'percent' => 1, 'hasDetails' => false]),
+            true,
+            'richtext',
+            '',
+            1,
+            50,
+            0,
+            0,
+            10,
+            false,
+            $instance->course
+        );
+
+        $this->assertEqualsWithDelta(50.0, $this->grade($instance, (int) $first->id), 0.01);
     }
 }

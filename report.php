@@ -81,10 +81,13 @@ echo $OUTPUT->header();
 echo $OUTPUT->render_from_template('mod_flexbook/pagenav', $data['pagenav']);
 
 // Add containers data (module specific).
+// The HEX flags of embed.php: the textarea decodes any entity printed into it, which would break the JSON or turn
+// text an author wrote as an entity into markup.
+$jsonflags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 $data['reporttable']['containers'] = [
-    ['id' => 'itemsdata', 'content' => json_encode($allitems)],
-    ['id' => 'doptions', 'content' => json_encode($moduleinstance->displayoptions)],
-    ['id' => 'contenttypes', 'content' => json_encode($contenttypes)],
+    ['id' => 'itemsdata', 'content' => json_encode($allitems, $jsonflags)],
+    ['id' => 'doptions', 'content' => json_encode($moduleinstance->displayoptions, $jsonflags)],
+    ['id' => 'contenttypes', 'content' => json_encode($contenttypes, $jsonflags)],
 ];
 $data['reporttable']['moodleversion'] = $CFG->branch;
 

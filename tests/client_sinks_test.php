@@ -95,4 +95,37 @@ final class client_sinks_test extends \advanced_testcase {
         $this->assertSame(['&'], $matches[1]);
         $this->assertDoesNotMatchRegularExpression("/\.replace\(\/&\/g, '&amp;'\);/", $source);
     }
+
+    /**
+     * A completion detail with no text summary is given an empty one before anything reads it as text.
+     *
+     * DataTables renders every cell of the interaction columns, so one such detail kept the whole table from loading.
+     *
+     * Change that must make it fail: remove the guard, or move it below the Bootstrap conversion.
+     *
+     * @return void
+     */
+    public function test_a_detail_without_a_summary_does_not_stop_the_report(): void {
+        $source = $this->source('amd/src/report.js');
+        $guard = strpos($source, "if (typeof details.reportView !== 'string') {\n                        details.reportView = '';");
+        $this->assertNotFalse($guard);
+        foreach (['details.reportView.replace(', 'module.renderReportView('] as $use) {
+            $first = strpos($source, $use);
+            $this->assertNotFalse($first, $use);
+            $this->assertLessThan($first, $guard, $use);
+        }
+    }
+
+    /**
+     * A refused deletion of the learner's own progress is shown to them, not only logged.
+     *
+     * @return void
+     */
+    public function test_a_refused_deletion_is_shown(): void {
+        $source = $this->source('amd/src/view.js');
+        $start = strpos($source, "methodname: 'mod_flexbook_delete_progress'");
+        $this->assertNotFalse($start);
+        $end = strpos($source, "getStrings([", $start);
+        $this->assertStringContainsString('.catch(Notification.exception);', substr($source, $start, $end - $start));
+    }
 }

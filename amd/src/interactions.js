@@ -422,6 +422,27 @@ const init = async(
         }
     };
 
+    /**
+     * Take the order of the rows, after one was moved, as the order of the interactions.
+     */
+    const syncOrderFromDom = () => {
+        // Sync the annotations array to the new DOM order so that a
+        // subsequent renderAnnotationItems() call (e.g. after an add/clone)
+        // does not rebuild the list from the old order and undo the drag.
+        const newOrder = $annotationlist.find('tr[data-id]').not('.deleted').map(function() {
+            return $(this).data('id');
+        }).get();
+        annotations = newOrder.map(id => annotations.find(x => x.id == id)).filter(x => x);
+
+        // Update control bar navigation state to reflect new order
+        if (activeid) {
+            const current = annotations.find(a => a.id == activeid);
+            if (current) {
+                updateControlBar(current);
+            }
+        }
+    };
+
     // Sortable. Note that if the sorting item is b-active, we're moving all the b-active items.
     // Global interactions are excluded: they cannot be dragged and are always pinned to the top.
     $('#annotation-list').sortable({
@@ -461,21 +482,7 @@ const init = async(
             }
             // Ensure globals remain at the top regardless of where the drag landed.
             enforceGlobalPrefixInDom($annotationlist);
-            // Sync the annotations array to the new DOM order so that a
-            // subsequent renderAnnotationItems() call (e.g. after an add/clone)
-            // does not rebuild the list from the old order and undo the drag.
-            const newOrder = $annotationlist.find('tr[data-id]').not('.deleted').map(function() {
-                return $(this).data('id');
-            }).get();
-            annotations = newOrder.map(id => annotations.find(x => x.id == id)).filter(x => x);
-
-            // Update control bar navigation state to reflect new order
-            if (activeid) {
-                const current = annotations.find(a => a.id == activeid);
-                if (current) {
-                    updateControlBar(current);
-                }
-            }
+            syncOrderFromDom();
         },
         helper: function(e, item) {
             if (!item.hasClass('b-active')) {
@@ -764,37 +771,112 @@ const init = async(
         }
     });
 
+    // The menu's way to select a row, for whoever cannot press Ctrl and click.
+    $(document).on('click', 'tr.annotation .toggleselect', function(e) {
+        e.preventDefault();
+        $(this).closest('tr.annotation').toggleClass('b-active');
+        syncBulkToolbar();
+    });
+
+    // The row a page can change places with: globals stay on top, and a row on its way out does not count.
+    const movableNeighbour = ($row, up) => {
+        const $rows = up ? $row.prevAll('tr[data-id]') : $row.nextAll('tr[data-id]');
+        return $rows.not('.deleted, .global-interaction').first();
+    };
+
+    // The menu's way to reorder. As after a drag, the new order is stored with the save button.
+    $(document).on('click', 'tr.annotation .moveup, tr.annotation .movedown', async function(e) {
+        e.preventDefault();
+        const $row = $(this).closest('tr.annotation');
+        const up = $(this).hasClass('moveup');
+        const $neighbour = movableNeighbour($row, up);
+        if (!$neighbour.length) {
+            return;
+        }
+        // The neighbour moves, so the row keeps the focus inside it.
+        if (up) {
+            $neighbour.insertAfter($row);
+        } else {
+            $neighbour.insertBefore($row);
+        }
+        $('#savedraft').prop('disabled', false);
+        syncOrderFromDom();
+        const pages = annotations.filter(a => !isGlobalInteraction(a));
+        addNotification(await getString('pagemoved', 'mod_flexbook', {
+            position: pages.findIndex(a => a.id == $row.data('id')) + 1,
+            total: pages.length,
+        }), 'info');
+    });
+
     // Implement more actions.
     $(document).on('click', 'tr.annotation .more-actions', async function(e) {
         e.preventDefault();
         e.stopPropagation();
-        const $wrapper = $(this).closest('.btns');
+        const $toggle = $(this);
+        const $row = $toggle.closest('tr.annotation');
+        const $wrapper = $toggle.closest('.btns');
         // Remove any existing menus.
         $('.more-actions-menu.show').remove();
+        $('tr.annotation .more-actions').attr('aria-expanded', 'false');
 
         const $menu = $moreactionsmenu.clone();
 
         // Global interactions cannot be cloned or inserted before (pinned to top).
         // Insert after remains available so the first page can be added when only a global exists.
-        if ($(this).closest('tr.annotation').hasClass('global-interaction')) {
+        if ($row.hasClass('global-interaction')) {
             $menu.find('.copy, .insertbefore, .dropdown-divider').remove();
         }
 
         // An interaction whose content type is not activated cannot be edited or cloned. The menu
         // is cloned per click, so removing the entries here is what actually withdraws them --
         // the row itself never contains them. The server refuses these writes as well.
-        if ($(this).closest('tr.annotation').hasClass('iv-type-inactive')) {
+        if ($row.hasClass('iv-type-inactive')) {
             $menu.find('.copy, .edit').remove();
         }
 
+        // Nowhere to go: the first and the last page, and the globals pinned to the top.
+        ['moveup', 'movedown'].forEach(entry => {
+            if ($row.hasClass('global-interaction') || !movableNeighbour($row, entry === 'moveup').length) {
+                $menu.find(`.${entry}`).remove();
+            }
+        });
+        const selected = $row.hasClass('b-active');
+        $menu.find('.toggleselect .select-label').toggleClass('d-none', selected);
+        $menu.find('.toggleselect .deselect-label').toggleClass('d-none', !selected);
+
+        const closeMenu = () => {
+            if (!$menu.hasClass('show')) {
+                return;
+            }
+            // Whoever was in the menu goes back to the button that opened it.
+            const hadFocus = $menu.get(0).contains(document.activeElement);
+            $menu.removeClass('show');
+            $toggle.attr('aria-expanded', 'false');
+            if (hadFocus) {
+                $toggle.trigger('focus');
+            }
+            $menu.remove();
+        };
+
         $menu.removeClass('d-none').addClass('show');
         $wrapper.append($menu);
+        $toggle.attr('aria-expanded', 'true');
+        $menu.find('.dropdown-item').first().trigger('focus');
+        $menu.on('keydown', function(ev) {
+            if (ev.key === 'Escape') {
+                ev.stopPropagation();
+                closeMenu();
+            }
+        });
+        $menu.on('focusout', function(ev) {
+            if (ev.relatedTarget && !this.contains(ev.relatedTarget)) {
+                closeMenu();
+            }
+        });
 
         // Use a slight delay to avoid immediate closing if the click bubbled.
         setTimeout(() => {
-            $(document).one('click', function() {
-                $menu.remove();
-            });
+            $(document).one('click', closeMenu);
         }, 10);
     });
 

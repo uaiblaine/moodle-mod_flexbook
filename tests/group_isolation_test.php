@@ -422,7 +422,7 @@ final class group_isolation_test extends \advanced_testcase {
     public function test_learner_in_no_group_keeps_their_own_data(): void {
         global $DB;
         $flexbook = $this->create_flexbook(
-            ['displayoptions' => json_encode(['allowdeleteprogress' => 1])],
+            ['displayoptions' => json_encode(['beforecompletionbehavior' => ['allowdeleteprogress' => 1]])],
             $this->course,
             ['groupmode' => SEPARATEGROUPS]
         );

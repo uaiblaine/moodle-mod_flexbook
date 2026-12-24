@@ -40,6 +40,9 @@ import {shouldShowInstructions} from '../instructions';
 import {notifyFilterContentUpdated as notifyFilter} from 'core_filters/events';
 import Notification from 'core/notification';
 
+// How often a page completed on view asks for its completion before the learner is told it was not saved.
+const MAX_COMPLETION_ATTEMPTS = 3;
+
 /** @type {boolean} Whether this page has already said why the answers of a list were refused. */
 let logsRefusalShown = false;
 
@@ -1158,31 +1161,67 @@ export default class Base {
 
         const getTimespent = async() => state.getTimespent ? await state.getTimespent(annotation.id) : 0;
 
-        // Check immediately in case the user already accumulated enough time.
-        if (await getTimespent() >= requiredMs) {
-            self.toggleCompletion(annotation.id, 'mark-done', 'automatic');
-            return;
-        }
+        let runInterval = null;
+        let left = false;
+        let saving = false;
+        let attempts = 0;
+        const stop = () => {
+            left = true;
+            clearInterval(runInterval);
+        };
 
-        // Poll every 10 s, reading directly from state.interactionData.
-        const runInterval = setInterval(async() => {
+        // A refused or lost save is sent again on the next tick, a few times, and never while one is on its way.
+        const completeWhenDue = async() => {
             const windowAnno = state.annotations.find(x => x.id == annotation.id);
             if (!windowAnno || windowAnno.completed) {
-                clearInterval(runInterval);
+                stop();
                 return;
             }
-            if (await getTimespent() >= requiredMs) {
-                clearInterval(runInterval);
-                self.toggleCompletion(annotation.id, 'mark-done', 'automatic');
+            if (saving) {
+                return;
             }
-        }, 1000 * 10);
+            saving = true;
+            try {
+                if (await getTimespent() < requiredMs) {
+                    return;
+                }
+                attempts++;
+                await self.toggleCompletion(annotation.id, 'mark-done', 'automatic');
+                stop();
+            } catch (error) {
+                if (left || attempts >= MAX_COMPLETION_ATTEMPTS) {
+                    stop();
+                    self.notifyNotSaved(error);
+                }
+            } finally {
+                saving = false;
+            }
+        };
 
         // Stop polling if the user navigates away from this interaction.
         $(document).on('interactionclose interactionrefresh', function(e) {
             if (e.detail && e.detail.annotation && e.detail.annotation.id == annotation.id) {
-                clearInterval(runInterval);
+                stop();
             }
         });
+
+        // Check immediately in case the user already accumulated enough time.
+        await completeWhenDue();
+        if (!left) {
+            // Poll every 10 s, reading directly from state.interactionData.
+            runInterval = setInterval(completeWhenDue, 1000 * 10);
+        }
+    }
+
+    /**
+     * Tell the learner a completion was not saved, and leave the reason in the console.
+     *
+     * @param {Object} error What the save was refused with.
+     * @returns {Promise<void>}
+     */
+    async notifyNotSaved(error) {
+        window.console.error(error);
+        this.addNotification(await getString('completionnotsaved', 'mod_flexbook'), 'danger');
     }
 
     /**
@@ -1454,12 +1493,29 @@ export default class Base {
                     return;
                 }
             }
-            $(this).attr('disabled', true);
-            $(this).find('i').removeClass('bi-check2 bi-circle').addClass('fa-spin bi-arrow-repeat');
-            $(this).find('span').hide();
+            const $toggle = $(this);
+            const action = $toggle.hasClass('mark-done') ? 'mark-done' : 'mark-undone';
+            $toggle.attr('disabled', true);
+            $toggle.find('i').removeClass('bi-check2 bi-circle').addClass('fa-spin bi-arrow-repeat');
+            $toggle.find('span').hide();
+            // Back to what the button was before the press: nothing was recorded.
+            const restore = () => {
+                $toggle.prop('disabled', false);
+                $toggle.find('i').removeClass('fa-spin bi-arrow-repeat')
+                    .addClass(action == 'mark-done' ? 'bi-circle' : 'bi-check2');
+                $toggle.find('span').show();
+            };
             // Get the completed items
-            const annoid = $(this).data('id');
-            self.toggleCompletion(annoid, $(this).hasClass('mark-done') ? 'mark-done' : 'mark-undone', 'manual');
+            const annoid = $toggle.data('id');
+            try {
+                await self.toggleCompletion(annoid, action, 'manual');
+                if (self.isPreviewMode()) {
+                    restore();
+                }
+            } catch (error) {
+                restore();
+                self.notifyNotSaved(error);
+            }
         });
     }
 
@@ -1603,6 +1659,23 @@ export default class Base {
     }
 
     /**
+     * The button of a page in the chapter list, which says what its icons and colours show.
+     *
+     * @param {Object} annotation The annotation object to render.
+     * @returns {string} The HTML of the button.
+     */
+    renderChapterItemButton(annotation) {
+        // The new page is the current one before the list is drawn again.
+        const current = state.currentanno && state.currentanno.id == annotation.id ? 'aria-current="page"' : '';
+        const status = [
+            annotation.completed && annotation.hascompletion != 0 ? M.util.get_string('pagecompleted', 'mod_flexbook') : '',
+            annotation.locked ? M.util.get_string('pagelocked', 'mod_flexbook') : '',
+        ].filter(text => text).map(text => `<span class="visually-hidden">, ${text}</span>`).join('');
+        return `<button type="button" class="fb-chapter-item flex-grow-1 text-truncate" ${current}
+                      ${this.isClickable(annotation) ? '' : 'disabled'}>${annotation.formattedtitle}${status}</button>`;
+    }
+
+    /**
      * Renders an annotation item for the chapter/sidebar list.
      * @param {Object} annotation - The annotation object to render.
      * @returns {string} The HTML string for the chapter item.
@@ -1646,14 +1719,15 @@ export default class Base {
             ? `<span class="text-nowrap xp-pill">
                      ${xpLabel}<i class="bi bi-star iv-ml-1 fs-unset"></i></span>`
             : '';
+        // The list item takes the click, which the button's bubbles to.
         let html = `<li class="anno d-flex align-items-center justify-content-between small
                      p-2 ${annotation.completed ? "completed" : ""} ${classes}" data-id="${annotation.id}">
                      <span class="text-nowrap">
                      <i class="fs-unset bi ${annotation.completed ? "bi-check-circle-fill text-success" : 'bi-circle'}
-                      iv-mr-2 ${annotation.hascompletion == 0 ? "invisible" : ""}"></i>
+                      iv-mr-2 ${annotation.hascompletion == 0 ? "invisible" : ""}" aria-hidden="true"></i>
                      ${iconHtml}
                      </span>
-                     <span class="flex-grow-1 text-truncate">${annotation.formattedtitle}</span>
+                     ${this.renderChapterItemButton(annotation)}
                      ${annotation.hascompletion == 0 ? '' : xpHtml}</li>`;
         return html;
     }

@@ -484,10 +484,21 @@ class mod_flexbook_mod_form extends moodleform_mod {
                     $defaultvalues['reachend'] = 1;
                 }
                 if (!empty($settings->endscreentext)) {
+                    // The course's text with its files, copied into the draft the activity will be saved from.
+                    $draftitemid = file_get_submitted_draft_itemid('endscreentext');
+                    $endscreentext = file_prepare_draft_area(
+                        $draftitemid,
+                        context_course::instance($courseid)->id,
+                        'mod_flexbook',
+                        'endscreentext',
+                        0,
+                        ['subdirs' => 0],
+                        $settings->endscreentext
+                    );
                     $defaultvalues['endscreentext'] = [
-                        'text' => $settings->endscreentext,
+                        'text' => $endscreentext,
                         'format' => FORMAT_HTML,
-                        'itemid' => 0,
+                        'itemid' => $draftitemid,
                     ];
                 }
                 if (array_key_exists('type', $displayoptions)) {
@@ -518,6 +529,15 @@ class mod_flexbook_mod_form extends moodleform_mod {
         global $USER;
 
         $errors = parent::validation($data, $files);
+
+        // Completion percentage must be between 1 and 100.
+        $suffix = method_exists($this, 'get_suffix') ? $this->get_suffix() : '';
+        if (!empty($data['completionpercentageenabled' . $suffix])) {
+            $percentage = (int) ($data['completionpercentage' . $suffix] ?? 0);
+            if ($percentage < 1 || $percentage > 100) {
+                $errors['completionpercentagegroup' . $suffix] = get_string('completionpercentageerror', 'mod_interactivevideo');
+            }
+        }
 
         if (!empty($data['posterimage'])) {
             $usercontext = \context_user::instance($USER->id);

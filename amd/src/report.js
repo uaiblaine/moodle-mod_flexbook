@@ -510,6 +510,11 @@ const init = async(config) => {
                             return '-';
                         }
                     }
+                    // Some details carry no reportView, such as a game's progress entry. Every renderer
+                    // below, a content type's included, reads it as a string.
+                    if (typeof details.reportView !== 'string') {
+                        details.reportView = '';
+                    }
                     // Convert tooltip bs4 to bs5 for reportView.
                     if (isBS5) {
                         details.reportView = details.reportView.replace(/data-toggle="tooltip"/g, 'data-bs-toggle="tooltip"');

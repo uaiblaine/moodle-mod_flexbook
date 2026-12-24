@@ -323,7 +323,7 @@ final class restore_robustness_test extends \advanced_testcase {
 
     /**
      * A learner's two progress rows in a backup become one, the one that shows more progress, whichever comes first,
-     * and the logs of both belong to it; the row of a user the restore cannot map is left out.
+     * and the logs of both belong to it; the row, the logs and the files of a user the restore cannot map are left out.
      *
      * The backup is one a site took before (cmid, userid) was unique: its second row is given to the first's user.
      *
@@ -350,7 +350,7 @@ final class restore_robustness_test extends \advanced_testcase {
                     'xp' => $percentage,
                     'timecreated' => time(),
                 ]);
-                $DB->insert_record('flexbook_log', (object) [
+                $logid = $DB->insert_record('flexbook_log', (object) [
                     'userid' => $user->id,
                     'cmid' => $module->cmid,
                     'annotationid' => $item->id,
@@ -359,6 +359,14 @@ final class restore_robustness_test extends \advanced_testcase {
                     'timecreated' => time(),
                     'timemodified' => time(),
                 ]);
+                get_file_storage()->create_file_from_string([
+                    'contextid' => \context_module::instance($module->cmid)->id,
+                    'component' => 'mod_flexbook',
+                    'filearea' => 'attachments',
+                    'itemid' => $logid,
+                    'filepath' => '/',
+                    'filename' => "answer of {$percentage}.txt",
+                ], "answer of {$percentage}");
             }
             $backupid = $this->backup_course_with_users((int) $course->id);
             $paths = glob($CFG->backuptempdir . '/' . $backupid . '/activities/flexbook_*/flexbook.xml');
@@ -389,6 +397,18 @@ final class restore_robustness_test extends \advanced_testcase {
                 'text1, completionid'
             );
             $this->assertEquals(['log of 40' => $row->id, 'log of 80' => $row->id], $logs, $order);
+            // The unmapped user's answers stay out with their progress, files included.
+            $this->assertSame(2, $DB->count_records('flexbook_log', ['cmid' => $cm->id]), $order);
+            $files = get_file_storage()->get_area_files(
+                \context_module::instance($cm->id)->id,
+                'mod_flexbook',
+                'attachments',
+                false,
+                'filename',
+                false
+            );
+            $names = array_values(array_map(fn($file) => $file->get_filename(), $files));
+            $this->assertSame(['answer of 40.txt', 'answer of 80.txt'], $names, $order);
         }
     }
 
