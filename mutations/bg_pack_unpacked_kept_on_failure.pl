@@ -3,8 +3,11 @@
 BEGIN {
     $from = q~        } finally {
             $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
+            self::discard_drafts($videodrafts);
         }~;
-    $to = q~        }
+    $to = q~        } finally {
+            self::discard_drafts($videodrafts);
+        }
         $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);~;
 }
 s/\Q$from\E/$to/;

@@ -384,6 +384,10 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
         // As above: a course_modules.id, which is what every reader of this column looks up by.
         $data->cmid = $this->task->get_moduleid();
         $data->userid = $this->get_mappingid('user', $data->userid);
+        if (!$data->userid) {
+            // As above: nobody's answers, whose files would follow the mapping set below.
+            return;
+        }
         $data->annotationid = $this->get_mappingid('annotationitems', $data->annotationid);
         $oldcompletionid = $data->completionid;
         $data->completionid = $this->get_mappingid('completiondata', $oldcompletionid);

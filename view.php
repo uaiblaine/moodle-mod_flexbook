@@ -503,12 +503,15 @@ if (!empty($cm->customdata['posterimage'])) {
 // Items, as the content types let this viewer receive them.
 $items = mod_flexbook\util::get_items_for_viewer($cm->id, $modulecontext);
 
+// The HEX flags of embed.php: the textarea decodes any entity printed into it, which would break the JSON or turn
+// text an author wrote as an entity into markup.
+$jsonflags = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 $datafortemplate['containers'] = [
     ['id' => 'sequence', 'content' => $moduleinstance->sequence],
-    ['id' => 'doptions', 'content' => json_encode($moduleinstance->displayoptions)],
-    ['id' => 'annotations', 'content' => json_encode($items)],
-    ['id' => 'contenttypes', 'content' => json_encode($contentoptions)],
-    ['id' => 'progress', 'content' => json_encode($progress)],
+    ['id' => 'doptions', 'content' => json_encode($moduleinstance->displayoptions, $jsonflags)],
+    ['id' => 'annotations', 'content' => json_encode($items, $jsonflags)],
+    ['id' => 'contenttypes', 'content' => json_encode($contentoptions, $jsonflags)],
+    ['id' => 'progress', 'content' => json_encode($progress, $jsonflags)],
 ];
 $datafortemplate['moodleversion'] = $CFG->branch;
 

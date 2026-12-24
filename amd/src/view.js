@@ -1352,7 +1352,7 @@ const init = async config => {
             // eslint-disable-next-line promise/always-return
             }])[0].then(() => {
                 window.location.reload();
-            }).catch(error => window.console.error(error));
+            }).catch(Notification.exception);
         };
 
         const [title, question, deleteStr] = await getStrings([

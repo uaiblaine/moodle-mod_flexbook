@@ -220,15 +220,22 @@ class provider implements
         $alldata = [];
         $completiondata = $DB->get_recordset_sql($sql, $params);
         foreach ($completiondata as $data) {
+            $row = [
+                'userid' => $data->userid,
+                'timecreated' => transform::datetime($data->timecreated),
+            ];
+            // Not completed and not ended are absent, not dated 1 January 1970.
+            if (!empty($data->timecompleted)) {
+                $row['timecompleted'] = transform::datetime($data->timecompleted);
+            }
+            if (!empty($data->timeended)) {
+                $row['timeended'] = transform::datetime($data->timeended);
+            }
             $alldata[$data->contextid][] = (object)[
                 'contextid' => $data->contextid,
                 'component' => 'mod_flexbook',
                 'itemid' => $data->id,
-                'data' => [
-                    'userid' => $data->userid,
-                    'timecreated' => transform::datetime($data->timecreated),
-                    'timecompleted' => transform::datetime($data->timecompleted),
-                    'timeended' => transform::datetime($data->timeended),
+                'data' => $row + [
                     'xp' => $data->xp,
                     'completeditems' => $data->completeditems,
                     'completionpercentage' => $data->completionpercentage,

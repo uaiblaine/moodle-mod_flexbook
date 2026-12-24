@@ -191,6 +191,7 @@ $string['overridexperror'] = 'Não foi possível salvar o XP sobreposto. Tente n
 $string['overridexpsaved'] = 'XP atualizado.';
 $string['overwrite'] = 'Sobrescrever';
 $string['ownedlogitem'] = 'Esta interação mantém os próprios registros, então eles não podem ser salvos aqui pelo navegador.';
+$string['packtoolarge'] = 'O pacote do Flexbook é grande demais para importar: ele pode ter no máximo {$a->files} arquivos e {$a->size} depois de descompactado.';
 $string['pagecounter'] = 'Página';
 $string['panda'] = 'Panda';
 $string['parrot'] = 'Papagaio';

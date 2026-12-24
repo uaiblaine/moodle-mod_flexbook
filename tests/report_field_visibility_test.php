@@ -322,4 +322,38 @@ final class report_field_visibility_test extends \advanced_testcase {
         $this->assertSame(1, preg_match_all("/'sortable' => (.+)$/m", $source, $matches));
         $this->assertSame('\mod_flexbook\local\report_descriptor::sortable_columns($context),', trim($matches[1][0]));
     }
+
+    /**
+     * A custom field whose short name has capitals is formatted, as the server-side table formats it.
+     *
+     * A date: its stored value is a timestamp, which is what the table showed when the field was not found.
+     *
+     * @return void
+     */
+    public function test_a_custom_field_is_found_whatever_the_case_of_its_name(): void {
+        global $DB;
+        $field = $this->getDataGenerator()->create_custom_profile_field([
+            'datatype' => 'datetime',
+            'shortname' => 'StartDate',
+            'name' => 'Start date',
+            'visible' => PROFILE_VISIBLE_ALL,
+            'param1' => 2000,
+            'param2' => 2050,
+        ]);
+        set_config('reportfields', 'profile_field_StartDate', 'mod_flexbook');
+        $learnerid = (int) $DB->get_field('user', 'id', ['firstname' => 'Dora'], MUST_EXIST);
+        $DB->insert_record('user_info_data', (object) [
+            'userid' => $learnerid,
+            'fieldid' => $field->id,
+            'data' => '1700000000',
+            'dataformat' => 0,
+        ]);
+        $this->act_as_teacher();
+
+        $rows = \mod_flexbook\util::get_report_data_by_group($this->flexbook->cmid, 0, $this->flexbook->contextid);
+        $this->assertSame('1700000000', $rows[$learnerid]->profile_field_startdate, 'the control: the value is selected');
+        $fields = $rows[$learnerid]->customfields;
+        $this->assertSame([['startdate', 'datetime']], array_map(fn($info) => [$info['shortname'], $info['type']], $fields));
+        $this->assertStringContainsString('2023', $fields[0]['formatted']);
+    }
 }

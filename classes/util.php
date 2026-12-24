@@ -323,19 +323,78 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Whether the activity counts as completed for a learner, as the player decides it.
+     *
+     * Any recorded state other than incomplete, failed included; never where completion is not tracked.
+     *
+     * @param \stdClass|\cm_info $cm The course module.
+     * @param int $userid The learner.
+     * @return bool
+     */
+    private static function is_activity_completed($cm, int $userid): bool {
+        global $CFG;
+        require_once($CFG->libdir . '/completionlib.php');
+        $completion = new \completion_info(get_course($cm->course));
+        if (!$completion->is_enabled($cm)) {
+            return false;
+        }
+        if (self::uses_read_replica()) {
+            self::pin_tables_to_primary('course_modules_completion', 'course_modules_viewed');
+        }
+        return (int) $completion->get_data($cm, false, $userid)->completionstate !== COMPLETION_INCOMPLETE;
+    }
+
+    /**
+     * Whether an activity's stored options let learners delete their progress in one completion state.
+     *
+     * The settings form keeps the option twice, in the behaviour group for before completion and in the one for after
+     * it, and view.php draws the control from the group of the learner's state. No writer stores it outside them.
+     *
+     * @param array $displayoptions The stored display options.
+     * @param bool $completed Whether the activity counts as completed for the learner.
+     * @return bool
+     */
+    private static function state_allows_progress_deletion(array $displayoptions, bool $completed): bool {
+        $group = $displayoptions[$completed ? 'aftercompletionbehavior' : 'beforecompletionbehavior'] ?? null;
+        return is_array($group) && !empty($group['allowdeleteprogress']);
+    }
+
+    /**
+     * Whether a learner may delete all their progress in an activity now, as view.php offers it.
+     *
+     * @param \stdClass|\cm_info $cm The course module.
+     * @param int $userid The learner.
+     * @return bool
+     */
+    public static function own_progress_deletion_allowed($cm, int $userid): bool {
+        global $DB;
+        // From the primary: it decides a deletion.
+        $stored = self::read_from_primary(
+            fn() => $DB->get_field('flexbook', 'displayoptions', ['id' => $cm->instance]),
+            'flexbook'
+        );
+        return self::state_allows_progress_deletion(
+            json_decode((string) $stored, true) ?: [],
+            self::is_activity_completed($cm, $userid)
+        );
+    }
+
+    /**
      * Refuse a learner clearing one interaction's completion unless the activity offers it.
      *
      * The player offers the control from the interaction's own settings, on an interaction with
      * automatic completion: deletebeforecomplete while the activity is not yet complete for the
      * learner, deleteaftercomplete once it is (buildHeaderChrome() in amd/src/type/base.js). Hiding the
      * button is a client decision, so the same rule is applied here. An activity that lets learners
-     * delete all their progress (allowdeleteprogress) permits this subset of it too.
+     * delete all their progress in the state it is in for them (allowdeleteprogress, see
+     * {@see self::state_allows_progress_deletion()}) permits this subset of it too.
      *
      * deleteaftercomplete also offers the clear of an interaction the learner's row no longer lists as completed.
      * The player un-marks the interaction before it asks for the clear (deleteProgress() in amd/src/type/base.js),
      * and that un-mark can take the activity back to incomplete, where the rule above would read
      * deletebeforecomplete and refuse the clear the player offered. What is left to clear then is the detail and
-     * the log rows of a completion already withdrawn. The same reading accepts the clear of an interaction never
+     * the log rows of a completion already withdrawn. An allowdeleteprogress offered only after completion is read
+     * the same way. The same reading accepts the clear of an interaction never
      * completed, which is harmless: it has no completion, XP or grade to take away. The un-mark through the save
      * follows this rule too ({@see require_unmark_allowed()}), so the un-mark the player sends before its clear
      * is accepted wherever the clear is.
@@ -347,8 +406,7 @@ class util extends \interactivevideo_util {
      * @throws \moodle_exception nopermission when the activity does not offer it.
      */
     public static function require_own_item_deletion_allowed($cm, int $itemid, int $userid): void {
-        global $CFG, $DB;
-        require_once($CFG->libdir . '/completionlib.php');
+        global $DB;
 
         $context = \context_module::instance($cm->id);
         // From the primary: these rows decide a deletion, and a lagging replica could still offer it.
@@ -379,8 +437,13 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
 
-        $displayoptions = json_decode((string) $displayoptions, true);
-        if (!empty($displayoptions['allowdeleteprogress'])) {
+        $displayoptions = json_decode((string) $displayoptions, true) ?: [];
+        $completed = self::is_activity_completed($cm, $userid);
+        $stillcompleted = self::lists_completed_item($completedlists, $itemid);
+        if (
+            self::state_allows_progress_deletion($displayoptions, $completed)
+            || (!$stillcompleted && self::state_allows_progress_deletion($displayoptions, true))
+        ) {
             return;
         }
 
@@ -389,16 +452,6 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
 
-        // The player's isCompleted: any recorded state other than incomplete, failed included.
-        $completed = false;
-        $completion = new \completion_info(get_course($cm->course));
-        if ($completion->is_enabled($cm)) {
-            if (self::uses_read_replica()) {
-                self::pin_tables_to_primary('course_modules_completion', 'course_modules_viewed');
-            }
-            $state = $completion->get_data($cm, false, $userid);
-            $completed = (int) $state->completionstate !== COMPLETION_INCOMPLETE;
-        }
         $advanced = json_decode((string) $item->advanced, true);
         if (!is_array($advanced)) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
@@ -408,7 +461,6 @@ class util extends \interactivevideo_util {
             return;
         }
         // After the player's own un-mark: see the docblock.
-        $stillcompleted = self::lists_completed_item($completedlists, $itemid);
         if (empty($advanced['deleteaftercomplete']) || $stillcompleted) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
@@ -1308,7 +1360,8 @@ class util extends \interactivevideo_util {
      * @param int $afterid Insert after this existing item id, or 0 to append at the end.
      * @return array{items: array, sequence: string, rejected: int} The rejected count is the number of
      *         pack rows dropped because a value could not be stored (see pack_item_record()).
-     * @throws \moodle_exception The save guard's refusal of a video page's video (videonotuploaded,
+     * @throws \moodle_exception invalidpack for a file that is not a pack, packtoolarge for one over
+     *     {@see self::pack_limits()}, and the save guard's refusal of a video page's video (videonotuploaded,
      *     videonotacknowledged, videoblocked); nothing of the pack is written then.
      */
     public static function import_pack_from_draft($contextid, $instanceid, $module, $courseid, $draftitemid, $afterid = 0) {
@@ -1326,8 +1379,9 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('invaliduploadcontent', 'mod_flexbook');
         }
 
-        // Unpack the archive into the module context.
+        // Unpack the archive into the module context, once its own directory says it is a size worth unpacking.
         $packer = get_file_packer('application/zip');
+        self::require_pack_within_limits($file, $packer);
         $file->extract_to_storage($packer, $contextid, 'mod_flexbook', 'unpacked', $module, '/');
 
         $jsonfile = $fs->get_file($contextid, 'mod_flexbook', 'unpacked', $module, '/', 'items.json');
@@ -1587,6 +1641,47 @@ class util extends \interactivevideo_util {
         return ($row->type ?? null) === self::VIDEO_PAGE_TYPE
             && self::type_is_usable(self::VIDEO_PAGE_TYPE)
             && self::pack_item_record($row, $columns) !== null;
+    }
+
+    /**
+     * The most a pack may hold: entries, and bytes once unpacked.
+     *
+     * An export has no limit of its own and carries one entry per file of every page, long videos included, so the
+     * bounds are far above a real book. Media hardly compresses, so a pack that needs more than the fixed floor is
+     * itself large: the bytes follow its size, and only a small file that declares a huge content is refused.
+     *
+     * @param int $packsize The size of the uploaded file.
+     * @return int[] The entry limit, then the byte limit.
+     */
+    protected static function pack_limits(int $packsize): array {
+        return [5000, max(500 * 1024 * 1024, 10 * $packsize)];
+    }
+
+    /**
+     * Refuse a pack whose directory lists more entries, or more uncompressed bytes, than an import may write.
+     *
+     * The directory is read without unpacking anything, and core's packer refuses an entry longer than the size
+     * declared there, so nothing above the limit reaches the file storage.
+     *
+     * @param \stored_file $file The uploaded pack.
+     * @param \file_packer $packer The packer that would unpack it.
+     * @return void
+     * @throws \moodle_exception invalidpack when the directory cannot be read, packtoolarge over either limit.
+     */
+    protected static function require_pack_within_limits(\stored_file $file, \file_packer $packer): void {
+        [$maxentries, $maxbytes] = static::pack_limits((int) $file->get_filesize());
+        $entries = $file->list_files($packer);
+        if (!is_array($entries)) {
+            // Nothing is known about what unpacking would write, so nothing is unpacked.
+            throw new \moodle_exception('invalidpack', 'mod_flexbook');
+        }
+        $bytes = array_sum(array_map(fn($entry) => (int) ($entry->size ?? 0), $entries));
+        if (count($entries) > $maxentries || $bytes > $maxbytes) {
+            throw new \moodle_exception('packtoolarge', 'mod_flexbook', '', (object) [
+                'files' => $maxentries,
+                'size' => display_size($maxbytes),
+            ]);
+        }
     }
 
     /**
@@ -2702,7 +2797,8 @@ class util extends \interactivevideo_util {
      * timecompleted (milliseconds) is kept but never later than now, and any other one is dropped, never replaced:
      * the merge of a learner's duplicate rows lets a live detail beat a clear only on a timecompleted later than
      * the clear's ({@see completion_reconciler::merge_rows()}), so a time in the future would outlive every clear.
-     * deleted and timedeleted go: the tombstone of an un-mark is the server's to write.
+     * deleted and timedeleted go: the tombstone of an un-mark is the server's to write. A reportView that is not text
+     * goes too: every reader of the report treats it as a string.
      *
      * @param mixed $detail The decoded posted detail.
      * @param int $nowms The current time in milliseconds.
@@ -2729,6 +2825,9 @@ class util extends \interactivevideo_util {
             }
         }
         unset($detail->deleted, $detail->timedeleted);
+        if (isset($detail->reportView) && !is_string($detail->reportView)) {
+            unset($detail->reportView);
+        }
         return $detail;
     }
 
@@ -3174,44 +3273,23 @@ class util extends \interactivevideo_util {
             $context
         );
 
-        // Fetch custom field metadata once to avoid N+1 queries.
-        $customfieldmetadata = [];
-        if (!empty($extrafields)) {
-            $customfieldshortnames = [];
-            foreach ($extrafields as $field) {
-                if (strpos($field, 'profile_field_') === 0) {
-                    $customfieldshortnames[] = str_replace('profile_field_', '', $field);
-                }
-            }
-            if (!empty($customfieldshortnames)) {
-                [$insql, $inparams] = $DB->get_in_or_equal($customfieldshortnames, SQL_PARAMS_NAMED);
-                $customfieldmetadata = $DB->get_records_select(
-                    'user_info_field',
-                    "shortname $insql",
-                    $inparams,
-                    '',
-                    'shortname, datatype as type, id'
-                );
-                $customfieldmetadata = array_change_key_case($customfieldmetadata, CASE_LOWER);
-            }
-        }
-
         // Pre-instantiate field objects and prepare mapping to avoid overhead inside the student loop.
         $fieldobjects = [];
         $customfieldmap = [];
         foreach ($extrafields as $field) {
             if (strpos($field, 'profile_field_') === 0) {
                 $shortname = str_replace('profile_field_', '', $field);
-                $metadata = $customfieldmetadata[$shortname] ?? null;
+                // The setting is lower-cased; the field is found as core finds it, ignoring case.
+                $metadata = profile_get_custom_field_data_by_shortname($shortname, false);
                 if ($metadata) {
                     if (!isset($fieldobjects[$metadata->id])) {
-                        require_once($CFG->dirroot . '/user/profile/field/' . $metadata->type . '/field.class.php');
-                        $classname = 'profile_field_' . $metadata->type;
+                        require_once($CFG->dirroot . '/user/profile/field/' . $metadata->datatype . '/field.class.php');
+                        $classname = 'profile_field_' . $metadata->datatype;
                         $fieldobjects[$metadata->id] = new $classname($metadata->id);
                     }
                     $customfieldmap[$field] = [
                         'shortname' => $shortname,
-                        'type' => $metadata->type,
+                        'type' => $metadata->datatype,
                         'id' => $metadata->id,
                         'lowercased' => strtolower($field),
                     ];
@@ -3863,7 +3941,8 @@ class util extends \interactivevideo_util {
                 function ($entry) use ($itemid, $itemmax, $newxp, $reportview, &$found, &$updateditemdetail, &$olditemxp) {
                     $decoded = json_decode($entry);
                     if ($decoded && isset($decoded->id) && $decoded->id == $itemid && empty($decoded->deleted)) {
-                        $olditemxp = isset($decoded->xp) ? (float) $decoded->xp : 0;
+                        // A detail that carries none was credited the interaction's worth.
+                        $olditemxp = isset($decoded->xp) ? (float) $decoded->xp : $itemmax;
                         $decoded->xp = $newxp;
                         $decoded->percent = $itemmax > 0 ? ($newxp / $itemmax) : 0;
                         $decoded->xpOverridden = true;
@@ -3901,9 +3980,9 @@ class util extends \interactivevideo_util {
 
             $record->completiondetails = json_encode(array_values($rawdetails));
 
-            // Re-sum earned XP from the updated, non-deleted, completed details.
+            // Re-sum earned XP from the updated, non-deleted, completed details, by the rule of the save.
             $decodeddetails = array_map(fn($entry) => json_decode($entry), $rawdetails);
-            $earned = \mod_interactivevideo\report_helper::sum_earned_xp($decodeddetails, $completeditems);
+            $earned = self::sum_completed_xp($decodeddetails, $completeditems, $itemmaxmap);
             $record->xp = $earned;
 
             self::write_owned_completion_fields($record, ['completiondetails', 'xp']);
@@ -4033,6 +4112,12 @@ class util extends \interactivevideo_util {
             $writtenid = 0;
             if ($existingrecord) {
                 $record->id = $existingrecord->id;
+                // The row keeps its own creation time: only the modification is new.
+                $record->timecreated = $existingrecord->timecreated;
+                $record->formattedtimecreated = userdate(
+                    $record->timecreated,
+                    get_string('strftimedatetime', 'langconfig')
+                );
                 $DB->update_record('flexbook_log', $record);
                 $writtenid = (int) $record->id;
             } else if ($lock) {
@@ -4179,8 +4264,10 @@ class util extends \interactivevideo_util {
             $where .= " AND char1 = :type";
             $params['type'] = $type;
         }
+        // The newest save first, as newest_log() picks it: a content type resumes from the first row, and a replace
+        // moves timemodified alone.
         $sql = "SELECT * FROM {flexbook_log} WHERE {$where} ORDER BY
-        timecreated DESC";
+        timemodified DESC, id DESC";
         /* A read of one user's logs is a resume, and what they submitted a moment ago has to be there or
            the content type redraws it unanswered — and the next save starts from that. That holds for a
            teacher saving on the learner's behalf as much as for the learner. Only a read across several

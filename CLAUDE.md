@@ -204,9 +204,25 @@ load at all** — see the dependency gotcha below.
   (Interactive Video's `learner_results::serialise()`) and writes the three from it.
   A new writer of a completion row calls it after its commit, with no completion lock
   held; `learner_results_test::test_the_writers_of_a_grade_are_the_ones_known` fails on
-  a `grade_update()` elsewhere. `flexbook_update_grades()` is outside it: it writes
-  back the grades it read from the gradebook, so a save during a change of the
-  activity's settings can still be overwritten by the older one.
+  a `grade_update()` elsewhere. `flexbook_update_grades()`, core's door to the grades,
+  computes them all from the stored XP and writes them outside the lock;
+  `flexbook_settle_grades()` then derives again the learners whose progress moved
+  meanwhile. It is not called on a settings save: an interaction added or removed
+  must not move a grade until its learner's next save, so only switching grading on
+  queues it (`\mod_flexbook\task\backfill_grades`). Upstream calls it on every save
+  and reads the grades back from the gradebook: keep ours on a sync.
+
+- **`allowdeleteprogress` lives in two groups and nowhere else.** The form stores it in
+  `beforecompletionbehavior` and `aftercompletionbehavior`; `view.php` flattens the group
+  of the learner's state in memory only. The server asks
+  `util::own_progress_deletion_allowed()` or, for one interaction,
+  `require_own_item_deletion_allowed()`, which also accepts the clear that follows the
+  learner's own un-mark. A top-level key in a test fixture is a state no form writes.
+
+- **Every JSON block printed into `data_containers` is encoded with `$jsonflags`** (the HEX
+  flags): the template prints it raw into a textarea, which decodes entities. Upstream has
+  no flags in `view.php`, `interactions.php` and `report.php`;
+  `page_payload_test` fails when a sync brings a bare one back.
 
 - **One progress row per (cmid, userid), unique in the database since 2026122300**,
   as in Interactive Video (its `CLAUDE.md` says how the upgrade step works and why).

@@ -176,7 +176,7 @@ final class security_audit_external_test extends \advanced_testcase {
 
         [$offered, $offeredrecord] = $seed($book([]), ['deletebeforecomplete' => 1]);
         [$closed, $closedrecord] = $seed($book([]), ['deletebeforecomplete' => 0, 'deleteaftercomplete' => 1]);
-        $allbook = $book(['allowdeleteprogress' => 1]);
+        $allbook = $book(['beforecompletionbehavior' => ['allowdeleteprogress' => 1]]);
         [$wholeprogress, $wholerecord] = $seed($allbook, []);
         // The player offers no delete control on a manually tracked interaction, whatever it says.
         [$manual, $manualrecord] = $seed($book([]), ['deletebeforecomplete' => 1], 'manual');

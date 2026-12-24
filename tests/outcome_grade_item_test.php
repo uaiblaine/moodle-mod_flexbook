@@ -36,10 +36,11 @@ require_once($CFG->libdir . '/gradelib.php');
  * than one match, so a lookup that omits itemnumber used to fail outright on every XP-driven grade
  * write from the moment an outcome was attached: the learner's save, the learner clearing one
  * interaction, and the teacher's override. The module's gradebook callback had the same hole in
- * SQL: flexbook_get_user_grades() joined {grade_grades} to every item of the instance, so a learner
- * graded on the outcome came back twice under one userid key, and whichever row won was fed back
- * into the module grade. Upstream 1.3.1 pins the override lookup and the SQL; this fork pins the two
- * write paths it added on top (the learner's save and the undo). These tests keep all four pinned.
+ * SQL, until it computed the grades from the progress: flexbook_get_user_grades() joined
+ * {grade_grades} to every item of the instance, so a learner graded on the outcome came back twice
+ * under one userid key, and whichever row won was fed back into the module grade. Upstream 1.3.1 pins
+ * the override lookup and the SQL; this fork pins the two write paths it added on top (the learner's
+ * save and the undo). These tests keep all four pinned.
  *
  * Each scenario first proves the collision is really there — two grade items on the instance, and
  * the learner graded on the outcome — so that it cannot pass by never having created the sibling.

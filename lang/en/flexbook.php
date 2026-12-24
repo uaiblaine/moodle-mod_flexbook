@@ -191,6 +191,7 @@ $string['overridexperror'] = 'Could not save the overridden XP. Please try again
 $string['overridexpsaved'] = 'XP updated.';
 $string['overwrite'] = 'Overwrite';
 $string['ownedlogitem'] = 'This interaction keeps its own records, so they cannot be saved here from the browser.';
+$string['packtoolarge'] = 'The Flexbook pack is too large to import: it may hold at most {$a->files} files and {$a->size} once unpacked.';
 $string['pagecounter'] = 'Page';
 $string['panda'] = 'Panda';
 $string['parrot'] = 'Parrot';

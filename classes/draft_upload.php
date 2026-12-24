@@ -78,6 +78,7 @@ class draft_upload {
      * @param string $filename Name already cleaned with PARAM_FILE.
      * @return array Keys itemid (int), url (string, names the stored file) and filename (string, the stored name).
      * @throws \moodle_exception When the caller may not edit, the context is not a Flexbook, or the file is empty or too large.
+     * @throws \core\antivirus\scanner_exception When the site's antivirus finds a threat or cannot scan the file.
      */
     protected static function store_file(
         int $contextid,
@@ -111,6 +112,9 @@ class draft_upload {
         if ($maxbytes > 0 && $filesize > $maxbytes) {
             throw new \moodle_exception('uploadfiletoolarge', 'mod_flexbook', '', display_size($maxbytes));
         }
+
+        // As core scans every upload it receives; the file storage does not. An infected file is deleted.
+        \core\antivirus\manager::scan_file($pathname, $filename, true);
 
         $itemid = $draftitemid > 0 ? $draftitemid : file_get_unused_draft_itemid();
 

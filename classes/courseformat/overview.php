@@ -35,8 +35,11 @@ class overview extends \core_courseformat\activityoverviewbase {
     /** @var array The flexbook items. */
     private array $items;
 
-    /** @var int The total number of students. */
+    /** @var int The total number of students the viewer may count. */
     private int $allstudents;
+
+    /** @var int[]|null The groups the counts are narrowed to, null for the whole activity. */
+    private ?array $groupids;
 
     /** @var \core\output\renderer_helper The renderer helper. */
     protected $rendererhelper;
@@ -53,9 +56,62 @@ class overview extends \core_courseformat\activityoverviewbase {
     ) {
         parent::__construct($cm);
         $this->rendererhelper = $rendererhelper;
-        $this->allstudents = count_enrolled_users($cm->context);
+
+        $this->groupids = $this->narrowed_groups();
+        if ($this->groupids === null) {
+            $this->allstudents = count_enrolled_users($cm->context);
+        } else {
+            // An empty list to count_enrolled_users() means every group, so a viewer in no group is answered here.
+            $this->allstudents = $this->groupids ? count_enrolled_users($cm->context, '', $this->groupids) : 0;
+        }
 
         $this->items = \mod_flexbook\util::get_cached_items($cm->id);
+    }
+
+    /**
+     * The groups a viewer holding viewreport may count, or null when they may count everyone.
+     *
+     * Under separate groups a viewer without moodle/site:accessallgroups sees only the learners of the
+     * groups they may use in the activity, as the report does ({@see \mod_flexbook\util::resolve_report_group()}),
+     * and a viewer in no group sees nobody. Visible groups and no groups restrict nothing.
+     *
+     * @return int[]|null Group ids, possibly none; null for no restriction.
+     */
+    private function narrowed_groups(): ?array {
+        if (
+            groups_get_activity_groupmode($this->cm) != SEPARATEGROUPS
+            || has_capability('moodle/site:accessallgroups', $this->cm->context)
+        ) {
+            return null;
+        }
+        return array_map('intval', array_keys(groups_get_activity_allowed_groups($this->cm)));
+    }
+
+    /**
+     * Count the distinct enrolled users with a completion row whose given time column is set.
+     *
+     * The population is the one the denominator counts, {@see count_enrolled_users()} with the same
+     * group list and every enrolment state. It is not the report's gradebook-role population, and a
+     * leftover row of a user no longer enrolled is not counted.
+     *
+     * @param string $column One of timecreated, timecompleted or timeended.
+     * @return int
+     */
+    private function count_learners(string $column): int {
+        global $DB;
+
+        if ($this->groupids === null) {
+            [$enrolledsql, $params] = get_enrolled_sql($this->cm->context);
+        } else if (!$this->groupids) {
+            return 0;
+        } else {
+            [$enrolledsql, $params] = get_enrolled_sql($this->cm->context, '', $this->groupids);
+        }
+        // The course module id: flexbook_completion.cmid holds it, unlike the sibling's column of that name.
+        $params['cmid'] = $this->cm->id;
+        $sql = "SELECT COUNT(DISTINCT c.userid) FROM {flexbook_completion} c
+                WHERE c.cmid = :cmid AND c.$column > 0 AND c.userid IN ($enrolledsql)";
+        return (int) $DB->count_records_sql($sql, $params);
     }
 
     #[\Override]
@@ -178,11 +234,7 @@ class overview extends \core_courseformat\activityoverviewbase {
             return null;
         }
 
-        global $DB;
-
-        $sql = "SELECT COUNT(DISTINCT c.userid) FROM {flexbook_completion} c
-                WHERE c.cmid = :cmid AND c.timecreated > 0";
-        $started = $DB->count_records_sql($sql, ['cmid' => $this->cm->id]);
+        $started = $this->count_learners('timecreated');
 
         return new overviewitem(
             get_string('studentsstarted', 'mod_flexbook'),
@@ -209,10 +261,7 @@ class overview extends \core_courseformat\activityoverviewbase {
             );
         }
 
-        global $DB;
-        $sql = "SELECT COUNT(DISTINCT c.userid) FROM {flexbook_completion} c
-                WHERE c.cmid = :cmid AND c.timecompleted > 0";
-        $completed = $DB->count_records_sql($sql, ['cmid' => $this->cm->id]);
+        $completed = $this->count_learners('timecompleted');
 
         return new overviewitem(
             get_string('studentscompleted', 'mod_flexbook'),
@@ -231,10 +280,7 @@ class overview extends \core_courseformat\activityoverviewbase {
             return null;
         }
 
-        global $DB;
-        $sql = "SELECT COUNT(DISTINCT c.userid) FROM {flexbook_completion} c
-                WHERE c.cmid = :cmid AND c.timeended > 0";
-        $ended = $DB->count_records_sql($sql, ['cmid' => $this->cm->id]);
+        $ended = $this->count_learners('timeended');
 
         return new overviewitem(
             get_string('studentsended', 'mod_flexbook'),

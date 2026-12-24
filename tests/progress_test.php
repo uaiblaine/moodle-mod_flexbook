@@ -43,6 +43,7 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/unavailable_lock_fact
 #[CoversMethod(\mod_flexbook\util::class, 'get_progress')]
 #[CoversMethod(\mod_flexbook\util::class, 'get_or_create_progress')]
 #[CoversMethod(\mod_flexbook\util::class, 'save_log')]
+#[CoversMethod(\mod_flexbook\util::class, 'get_logs_by_userids')]
 #[CoversMethod(\mod_flexbook\util::class, 'write_owned_completion_fields')]
 #[CoversMethod(\mod_flexbook\util::class, 'delete_progress_by_id')]
 #[CoversMethod(\mod_flexbook\util::class, 'delete_completion_data')]
@@ -928,5 +929,123 @@ final class progress_test extends \advanced_testcase {
             $view,
             'the instance id addresses another activity whenever it collides with a course module id'
         );
+    }
+
+    /**
+     * A posted detail keeps its summary only when it is text, which every reader of the report takes it for.
+     *
+     * @return void
+     */
+    public function test_save_progress_drops_a_summary_that_is_not_text(): void {
+        global $DB;
+        $item = $this->create_item($this->flexbook, ['xp' => 10]);
+        $cases = [[7, false], [['a' => 1], false], [true, false], ['<i class="bi"></i>', true]];
+        foreach ($cases as [$summary, $kept]) {
+            $detail = ['reportView' => $summary] + json_decode($this->completion_details($item->id), true);
+            util::save_progress(
+                $this->flexbook->cmid,
+                $this->learner->id,
+                '[]',
+                json_encode($detail),
+                true,
+                'richtext',
+                '',
+                0,
+                0,
+                0,
+                0,
+                10,
+                false,
+                $this->flexbook->courseid
+            );
+            $stored = $DB->get_field('flexbook_completion', 'completiondetails', ['userid' => $this->learner->id], MUST_EXIST);
+            $stored = json_decode(json_decode($stored)[0], true);
+            $this->assertEquals($item->id, $stored['id'], 'the control: the detail was stored');
+            $this->assertSame($kept ? $summary : null, $stored['reportView'] ?? null);
+        }
+    }
+
+    /**
+     * A teacher's override of one interaction leaves the worth of a legacy completion beside it.
+     *
+     * @return void
+     */
+    public function test_an_override_keeps_a_legacy_completion(): void {
+        global $DB;
+        $legacy = $this->create_item($this->flexbook, ['xp' => 10]);
+        $fresh = $this->create_item($this->flexbook, ['xp' => 10]);
+        $progress = util::get_or_create_progress($this->flexbook->cmid, $this->learner->id, $this->flexbook->courseid);
+        $DB->update_record('flexbook_completion', (object) [
+            'id' => $progress->id,
+            'completeditems' => json_encode([(string) $legacy->id, (string) $fresh->id]),
+            'completiondetails' => json_encode([
+                json_encode(['id' => $legacy->id, 'percent' => 1]),
+                json_encode(['id' => $fresh->id, 'percent' => 1, 'xp' => 10]),
+            ]),
+            'xp' => 20,
+        ]);
+        $this->setAdminUser();
+
+        $answer = json_decode(util::override_completion_xp(
+            $progress->id,
+            $fresh->id,
+            $this->learner->id,
+            $this->flexbook->contextid,
+            8
+        ), true);
+
+        $this->assertArrayNotHasKey('error', $answer);
+        $this->assertEquals(8, $answer['itemxp'], 'the control: the override took');
+        $this->assertEquals(18, $answer['xp']);
+        $this->assertEquals(18, $DB->get_field('flexbook_completion', 'xp', ['id' => $progress->id]));
+
+        // Overriding the legacy one, the event tells what it was worth until then.
+        $sink = $this->redirectEvents();
+        util::override_completion_xp($progress->id, $legacy->id, $this->learner->id, $this->flexbook->contextid, 5);
+        $events = array_filter($sink->get_events(), fn($event) => $event instanceof event\xp_overridden);
+        $sink->close();
+        $this->assertCount(1, $events);
+        $this->assertEquals(['itemid' => (int) $legacy->id, 'oldxp' => 10, 'newxp' => 5], reset($events)->other);
+        $this->assertEquals(13, $DB->get_field('flexbook_completion', 'xp', ['id' => $progress->id]));
+    }
+
+    /**
+     * A replaced log keeps the time it was made, and is still the one a content type resumes from.
+     *
+     * @return void
+     */
+    public function test_a_replaced_log_keeps_its_creation_time(): void {
+        global $DB;
+        $item = $this->create_item($this->flexbook);
+        $save = fn(string $text, int $replace) => util::save_log(
+            $this->learner->id,
+            $item->id,
+            $this->flexbook->cmid,
+            json_encode(['text1' => $text]),
+            $this->flexbook->contextid,
+            $replace
+        );
+        $replaced = $save('first', 0);
+        $other = $save('second', 0);
+        $made = time() - WEEKSECS;
+        // The row a replace picks is the last modified, here the one made first.
+        $DB->update_record('flexbook_log', (object) ['id' => $replaced->id, 'timecreated' => $made, 'timemodified' => $made + 20]);
+        $DB->update_record('flexbook_log', (object) [
+            'id' => $other->id,
+            'timecreated' => $made + 10,
+            'timemodified' => $made + 10,
+        ]);
+
+        $answer = $save('newer', 1);
+
+        $this->assertEquals($replaced->id, $answer->id, 'the control: the newest row was replaced');
+        $stored = $DB->get_record('flexbook_log', ['id' => $replaced->id], '*', MUST_EXIST);
+        $this->assertEquals($made, $stored->timecreated);
+        $this->assertGreaterThan($made + 20, $stored->timemodified);
+        $this->assertSame('newer', $stored->text1);
+        $this->assertSame(userdate($made, get_string('strftimedatetime', 'langconfig')), $answer->formattedtimecreated);
+
+        $logs = util::get_logs_by_userids([$this->learner->id], $item->id, $this->flexbook->contextid, '', $this->flexbook->cmid);
+        $this->assertEquals([$replaced->id, $other->id], array_column($logs, 'id'));
     }
 }

@@ -826,7 +826,12 @@ final class clear_and_unmark_test extends \advanced_testcase {
             'before completion, activity complete' => [$before, true, COMPLETION_COMPLETE, [], false],
             'after completion, activity complete' => [$after, true, COMPLETION_COMPLETE, [], true],
             'after completion, activity incomplete' => [$after, true, COMPLETION_INCOMPLETE, [], false],
-            'activity lets learners delete progress' => [$auto, true, COMPLETION_INCOMPLETE, ['allowdeleteprogress' => 1], true],
+            'progress deletable before completion' => [
+                $auto, true, COMPLETION_INCOMPLETE, ['beforecompletionbehavior' => ['allowdeleteprogress' => 1]], true,
+            ],
+            'progress deletable after completion only' => [
+                $auto, true, COMPLETION_INCOMPLETE, ['aftercompletionbehavior' => ['allowdeleteprogress' => 1]], false,
+            ],
         ];
         $seeded = [];
         foreach ($cases as $case => [$item, $listed, $state, $options]) {

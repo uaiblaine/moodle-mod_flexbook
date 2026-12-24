@@ -420,7 +420,7 @@ final class learner_results_test extends \advanced_testcase {
             'classes/local/learner_results.php' => ['push_grade_from_xp' => 1, 'rate_user' => 1],
             // The body of push_grade_from_xp().
             'classes/util.php' => ['grade_update' => 1],
-            // The grade item and its deletion, and flexbook_update_grades(), which writes back the grades it read.
+            // The grade item, also with the grades of flexbook_update_grades(), and its deletion.
             'lib.php' => ['grade_update' => 2],
         ], $found);
     }

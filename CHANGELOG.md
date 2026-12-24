@@ -4,6 +4,40 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed (version `2026122302`)
+
+- **A page whose text holds an entity no longer empties the book.** The player, the editor and the report print their data
+  into a textarea, which decodes entities: a stored `&quot;` left the book, the editor's list and the report with no pages,
+  and a stored `&lt;div&gt;` came back to the editor as markup and was saved in place of the author's text. Every JSON block
+  of the three pages is now encoded as `embed.php` encodes its own. Text already saved back as markup is not repaired.
+- **"Allow deleting own progress data" works.** The form stores the option for before and for after completion, and the
+  server read it in a third place that nothing writes, so the reset button always ended in a refusal the learner was not
+  told about. The server now reads the group of the learner's completion state, as the page does, and a refusal is shown.
+- **The gradebook is answered from the learners' progress.** The activity handed the gradebook the grades the gradebook
+  already held, so work done before grading was switched on, or while the grade item was locked, was never graded.
+  Switching grading on queues an ad hoc task (`\mod_flexbook\task\backfill_grades`) that grades the existing progress;
+  unlocking brings the grades up to date. Any other settings save leaves the grades alone.
+- One completion detail with no text summary no longer stops the whole report from loading, and a posted summary that is
+  not text is not stored.
+- Files that arrive through the plugin's own upload doors (a file dropped on the editor, `mod_flexbook_upload_file` and a
+  learner's recording) pass the site's antivirus before they are stored.
+- The course overview counts, under separate groups, only the learners of the viewer's groups, and never people who are no
+  longer enrolled.
+- A pack is refused before it is unpacked when its directory cannot be read, or lists more than 5,000 files or more than
+  500 MB (ten times the pack's own size, for a larger pack).
+- A teacher's XP override no longer drops the XP of the learner's other interactions whose detail carries none.
+- A new activity takes the images of the course's default end screen with its text. Activities already created from it keep
+  the broken image: saving the end screen again with the image repairs one.
+- A restore leaves out the answers and files of a user it cannot map, as it does their progress.
+- The privacy export no longer dates a completion or an end never reached as 1 January 1970.
+- The report formats a custom profile field whose short name has capitals on PostgreSQL too (a date was shown as a number).
+- A replaced log keeps the time it was made. Logs are returned by their last save, so a content type still resumes from the
+  newest answer.
+
+### Changed (version `2026122302`)
+
+- `mod/flexbook:viewreport` declares the personal data risk, which the permissions page shows. No role changes.
+
 ### Removed (version `2026122301`)
 
 - **The nightly search for duplicate progress rows.** Since `2026122300` the database refuses a learner's second row in

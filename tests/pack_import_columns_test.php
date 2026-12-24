@@ -35,6 +35,8 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/unavailable_lock_fact
  */
 #[CoversMethod(\mod_flexbook\util::class, 'import_pack_from_draft')]
 #[CoversMethod(\mod_flexbook\util::class, 'pack_item_record')]
+#[CoversMethod(\mod_flexbook\util::class, 'pack_limits')]
+#[CoversMethod(\mod_flexbook\util::class, 'require_pack_within_limits')]
 final class pack_import_columns_test extends \advanced_testcase {
     use flexbook_fixture;
 
@@ -280,5 +282,92 @@ final class pack_import_columns_test extends \advanced_testcase {
         $this->assertCount(2, $result['items']);
         $this->assertSame(1, $DB->count_records('contentbank_content', ['contextid' => $coursecontextid]));
         $this->assertFalse($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'content'));
+    }
+
+    /**
+     * A pack over either limit, or one whose directory cannot be read, is refused before anything is unpacked.
+     *
+     * @return void
+     */
+    public function test_a_pack_over_the_limits_is_refused_before_unpacking(): void {
+        global $DB, $USER;
+        $flexbook = $this->create_flexbook();
+        $usercontextid = \context_user::instance($USER->id)->id;
+        $draft = function (array $extra) use ($usercontextid): int {
+            $draftitemid = file_get_unused_draft_itemid();
+            $pack = json_encode(['format' => 'flexbook', 'version' => 1, 'items' => [$this->row()]]);
+            (new \zip_packer())->archive_to_storage(
+                ['items.json' => [$pack]] + $extra,
+                $usercontextid,
+                'user',
+                'draft',
+                $draftitemid,
+                '/',
+                'pack.fbz'
+            );
+            return $draftitemid;
+        };
+        $broken = file_get_unused_draft_itemid();
+        get_file_storage()->create_file_from_string([
+            'contextid' => $usercontextid,
+            'component' => 'user',
+            'filearea' => 'draft',
+            'itemid' => $broken,
+            'filepath' => '/',
+            'filename' => 'pack.fbz',
+        ], 'no archive');
+        // Three entries and a thousand bytes, instead of what a real book needs.
+        $limited = new class extends util {
+            /**
+             * Limits a test pack can go over.
+             *
+             * @param int $packsize The size of the pack.
+             * @return int[]
+             */
+            protected static function pack_limits(int $packsize): array {
+                return [3, 1000];
+            }
+        };
+        $import = fn(int $draftitemid) => $limited::import_pack_from_draft(
+            $flexbook->contextid,
+            $flexbook->id,
+            $flexbook->cmid,
+            $flexbook->courseid,
+            $draftitemid
+        );
+        // Compresses to a few bytes, so only its declared size gives it away.
+        $large = ['large.txt' => [str_repeat('a', 1001)]];
+        $many = ['a.txt' => ['a'], 'b.txt' => ['b'], 'c.txt' => ['c']];
+        $cases = [[$draft($large), 'packtoolarge'], [$draft($many), 'packtoolarge'], [$broken, 'invalidpack']];
+        foreach ($cases as [$draftitemid, $code]) {
+            // Written last, so a file left by the refusal is told from one that was there.
+            $before = (int) $DB->get_field_sql('SELECT MAX(id) FROM {files}');
+            try {
+                $import($draftitemid);
+                $this->fail("Imported a pack that should be refused with {$code}");
+            } catch (\moodle_exception $e) {
+                $this->assertSame($code, $e->errorcode);
+            }
+            $this->assertSame($before, (int) $DB->get_field_sql('SELECT MAX(id) FROM {files}'), 'nothing was unpacked');
+        }
+        $this->resetDebugging();
+        $this->assertSame(0, $DB->count_records('flexbook_items'));
+
+        $result = $import($draft(['a.txt' => ['a'], 'b.txt' => ['b']]));
+        $this->assertCount(1, $result['items'], 'the control: a pack at the limit');
+    }
+
+    /**
+     * The limits leave room for a book of many files and for a long video.
+     *
+     * @return void
+     */
+    public function test_the_limits_follow_the_size_of_the_pack(): void {
+        $limits = new \ReflectionMethod(util::class, 'pack_limits');
+        [$entries, $small] = $limits->invoke(null, 1000);
+        $this->assertGreaterThanOrEqual(5000, $entries);
+        $this->assertSame(500 * 1024 * 1024, $small);
+        // A video does not compress: a pack of 2 GB unpacks to about as much.
+        $this->assertGreaterThan(2 * 1024 ** 3, $limits->invoke(null, 2 * 1024 ** 3)[1]);
     }
 }
