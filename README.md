@@ -115,7 +115,8 @@ named for it happens.
   `posterimage` of the activity; `content`, `itext1`-`itext3`, `asset` and `public` of each
   interaction; and, for each learner's answer, `attachments` and `text1`-`text3` (uploads, images
   in typed answers, recordings). The course-level end screen default keeps its images in the
-  course context under `endscreentext`. Learners' files are removed with the `flexbook_log` row
+  course context under `endscreentext`. A `.fbz` pack is unpacked in a draft area of the person
+  importing it, which is emptied when the import ends. Learners' files are removed with the `flexbook_log` row
   that owns them.
 - **Gradebook**: the activity grade, computed from the learner's XP, and the outcome ratings
   computed from interaction scores, written through `grade_update()`. Core's gradebook keeps and

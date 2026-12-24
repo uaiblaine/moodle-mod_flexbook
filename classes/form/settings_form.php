@@ -421,7 +421,12 @@ class settings_form extends \core_form\dynamic_form {
      * @return array
      */
     public function validation($data, $files) {
-        return [];
+        $errors = [];
+        // Empty or 0 asks for no percentage; more than 100 could never be reached.
+        if ((int) ($data['completionpercentage'] ?? 0) > 100) {
+            $errors['completionpercentage'] = get_string('completionpercentageerror', 'mod_interactivevideo');
+        }
+        return $errors;
     }
 
     /**

@@ -885,18 +885,18 @@ class actions extends external_api {
         // The owners, kept before the rows go: afterwards there is nothing left to attribute to.
         $owners = $completions;
 
-        if (count($ids) == 1) {
-            util::delete_progress_by_id($context->id, $ids[0], $cm->course, $cm->id);
-        } else {
-            util::delete_progress_by_ids($context->id, $ids, $cm->course, $cm->id);
-        }
-
-        foreach ($owners as $owner) {
+        // With each row, not after the last: a batch that stops half way has deleted what it had deleted.
+        $ondeleted = function (int $id) use ($owners, $context): void {
             \mod_flexbook\event\progress_deleted::create([
-                'objectid' => (int) $owner->id,
+                'objectid' => $id,
                 'context' => $context,
-                'relateduserid' => (int) $owner->userid,
+                'relateduserid' => (int) $owners[$id]->userid,
             ])->trigger();
+        };
+        if (count($ids) == 1) {
+            util::delete_progress_by_id($context->id, $ids[0], $cm->course, $cm->id, $ondeleted);
+        } else {
+            util::delete_progress_by_ids($context->id, $ids, $cm->course, $cm->id, $ondeleted);
         }
 
         return ['status' => 'success', 'data' => 'deleted'];

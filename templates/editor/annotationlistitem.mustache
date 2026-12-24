@@ -59,9 +59,12 @@
                             min="0"
                             data-field="xp"
                             class="form-control form-control-sm d-none">
-                    <button class="border-0 more-actions btn btn-sm"
-                            title="{{#str}}actions, mod_flexbook{{/str}}">
-                        <i class="bi bi-three-dots-vertical"></i>
+                    <button type="button"
+                            class="border-0 more-actions btn btn-sm"
+                            aria-expanded="false"
+                            title="{{#str}}actions, mod_flexbook{{/str}}"
+                            aria-label="{{#str}}actions, mod_flexbook{{/str}}">
+                        <i class="bi bi-three-dots-vertical" aria-hidden="true"></i>
                     </button>
                 </div>
             </div>
@@ -69,25 +72,38 @@
     </tr>
 </table>
 <div class="more-actions-menu dropdown-menu dropdown-menu-right d-none">
-    <div class="dropdown-item cursor-pointer edit">
-        <i class="iv-mr-2 bi bi-pencil-square"></i>
+    <button type="button" class="dropdown-item edit">
+        <i class="iv-mr-2 bi bi-pencil-square" aria-hidden="true"></i>
             <span>{{#str}}edit, mod_interactivevideo{{/str}}</span>
-    </div>
-    <div class="dropdown-item cursor-pointer copy">
-        <i class="iv-mr-2 bi bi-copy"></i>
+    </button>
+    <button type="button" class="dropdown-item copy">
+        <i class="iv-mr-2 bi bi-copy" aria-hidden="true"></i>
         <span>{{#str}}clone, mod_interactivevideo{{/str}}</span>
-    </div>
-    <div class="dropdown-item cursor-pointer delete">
-        <i class="iv-mr-2 bi bi-trash3-fill text-danger"></i>
+    </button>
+    <button type="button" class="dropdown-item delete">
+        <i class="iv-mr-2 bi bi-trash3-fill text-danger" aria-hidden="true"></i>
         <span>{{#str}}delete, mod_interactivevideo{{/str}}</span>
-    </div>
+    </button>
+    <button type="button" class="dropdown-item toggleselect">
+        <i class="iv-mr-2 bi bi-check2-square" aria-hidden="true"></i>
+        <span class="select-label">{{#str}}select, core{{/str}}</span>
+        <span class="deselect-label d-none">{{#str}}deselectpage, mod_flexbook{{/str}}</span>
+    </button>
+    <button type="button" class="dropdown-item moveup">
+        <i class="iv-mr-2 bi bi-arrow-up" aria-hidden="true"></i>
+        <span>{{#str}}moveup, core{{/str}}</span>
+    </button>
+    <button type="button" class="dropdown-item movedown">
+        <i class="iv-mr-2 bi bi-arrow-down" aria-hidden="true"></i>
+        <span>{{#str}}movedown, core{{/str}}</span>
+    </button>
     <div class="dropdown-divider"></div>
-    <div class="dropdown-item cursor-pointer insertbefore">
-        <i class="iv-mr-2 bi bi-plus-lg"></i>
+    <button type="button" class="dropdown-item insertbefore">
+        <i class="iv-mr-2 bi bi-plus-lg" aria-hidden="true"></i>
         <span>{{#str}}insertbefore, mod_flexbook{{/str}}</span>
-    </div>
-    <div class="dropdown-item cursor-pointer insertafter">
-        <i class="iv-mr-2 bi bi-plus-lg"></i>
+    </button>
+    <button type="button" class="dropdown-item insertafter">
+        <i class="iv-mr-2 bi bi-plus-lg" aria-hidden="true"></i>
         <span>{{#str}}insertafter, mod_flexbook{{/str}}</span>
-    </div>
+    </button>
 </div>

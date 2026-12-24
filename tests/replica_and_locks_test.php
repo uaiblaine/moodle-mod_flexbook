@@ -122,7 +122,7 @@ final class replica_and_locks_test extends \advanced_testcase {
     public function test_every_deciding_read_is_routed_to_the_primary(): void {
         $util = file_get_contents(__DIR__ . '/../classes/util.php');
         $this->assertSame(
-            21,
+            20,
             substr_count($util, 'self::read_from_primary('),
             'a deciding read in util.php is no longer routed to the primary, or one was added'
         );
@@ -134,7 +134,6 @@ final class replica_and_locks_test extends \advanced_testcase {
             'delete_item' => 1,
             'delete_completion_row' => 2,
             'delete_user_data_for_cm' => 1,
-            'delete_progress_by_id' => 1,
             'delete_progress_by_ids' => 1,
             'delete_interaction_logs' => 1,
             'delete_completion_data' => 1,
@@ -248,7 +247,10 @@ final class replica_and_locks_test extends \advanced_testcase {
             $this->assertStringNotContainsString("update_record('flexbook',", $source);
         }
         $this->assertStringContainsString('self::modify_sequence(', $this->body($util, 'append_to_sequence'));
-        $this->assertStringContainsString('self::modify_sequence(', $this->body($util, 'create_instance'));
+        $this->assertStringContainsString('self::modify_sequence(', $this->body($util, 'place_new_item'));
+        foreach (['create_instance', 'copy_item'] as $function) {
+            $this->assertStringContainsString('self::place_new_item(', $this->body($util, $function));
+        }
         $this->assertStringContainsString('util::modify_sequence(', $this->body($actions, 'update_sequence'));
         $this->assertSame(1, substr_count($util, "set_field('flexbook', 'sequence',"));
         $this->assertSame(0, substr_count($actions, "set_field('flexbook', 'sequence',"));

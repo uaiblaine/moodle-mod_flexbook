@@ -31,6 +31,8 @@ const $body = $('body');
 let $wrapper = $('#wrapper');
 let currentAnnotationId = null;
 let isOpen = false;
+// Raised each time the panel goes, so a render still waiting for the server knows it was overtaken.
+let renderToken = 0;
 
 /**
  * Whether instructions should be available for this annotation.
@@ -113,6 +115,7 @@ const togglePanel = () => {
  * Remove the instructions sidebar and reset state.
  */
 export const destroy = () => {
+    renderToken++;
     $(document).off('click.fb-instructions');
     $('#instructions-sidebar').off('.fb-instructions').remove();
     $body.removeClass('hassidebar');
@@ -134,6 +137,10 @@ export const render = async(annotation) => {
         return;
     }
 
+    // Named before the first wait: the late close of the page left behind must not cancel this one (see init()).
+    currentAnnotationId = annotation.id;
+    const token = renderToken;
+
     const advanced = safeParse(annotation.advanced, {});
     const instructions = (advanced.instructions || '').trim();
     const format = advanced.instructionsformat == FORMAT_MOODLE ? FORMAT_MOODLE : FORMAT_HTML;
@@ -142,6 +149,9 @@ export const render = async(annotation) => {
         getString('instructions', 'mod_flexbook'),
         getString('close', 'mod_interactivevideo'),
     ]);
+    if (token !== renderToken) {
+        return;
+    }
 
     const $mount = getMount();
     const $sidebar = $(`
@@ -172,8 +182,6 @@ export const render = async(annotation) => {
     if (bodyEl) {
         notifyFilterContentUpdated(bodyEl);
     }
-
-    currentAnnotationId = annotation.id;
 
     $(document).on('click.fb-instructions', '#instructions-toggle', function(e) {
         e.preventDefault();

@@ -537,12 +537,14 @@ $datafortemplate['startscreenempty'] = !$new && empty($cover['intro']) && !$cove
 
 echo $OUTPUT->render_from_template('mod_flexbook/canvas/player', $datafortemplate);
 
+// Read synchronously while the chapter list is drawn.
+$PAGE->requires->strings_for_js(['pagecompleted', 'pagelocked'], 'mod_flexbook');
 $PAGE->requires->js_call_amd('mod_flexbook/view', 'init', [[
     'cmid' => $cm->id, // Course module id from coursemodule table.
     'flexbook' => $cm->instance, // Activity id from flexbook table.
     'courseid' => $course->id,
     'userid' => $preview ? 1 : $USER->id, // User id.
-    'completionpercentage' => $moduleinstance->completionpercentage, // Completion condition percentage.
+    'completionpercentage' => \mod_flexbook\util::reachable_threshold($moduleinstance->completionpercentage),
     'gradeiteminstance' => $gradeitem ? $gradeitem->iteminstance : 0, // Grade item instance from grade_items table.
     'grademax' => $gradeitem ? $gradeitem->grademax : 0, // Grade item maximum grade, which is set in mod_form.
     'extendedcompletion' => $moduleinstance->extendedcompletion, // Extended completion settings.

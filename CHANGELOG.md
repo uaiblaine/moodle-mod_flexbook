@@ -33,6 +33,47 @@ All notable changes to this project will be documented in this file.
 - The report formats a custom profile field whose short name has capitals on PostgreSQL too (a date was shown as a number).
 - A replaced log keeps the time it was made. Logs are returned by their last save, so a content type still resumes from the
   newest answer.
+- **Links to pages of the site work in a copy.** A duplicate, a restore and a course copy left the links in the pages, the
+  end screen, the learners' answers and the course defaults as unreadable codes. Copies made before keep them: edit the
+  link, or make the copy again.
+- **A page is in the book from the moment it is added.** Its place was written by a second request of the browser. When that
+  one never came, learners did not see the page and it still counted towards their completion. Adding, duplicating and
+  pasting write it at once, and when they cannot, nothing is left of the page. The player shows a page the order misses,
+  as the editor does, so a book that has one can be completed again.
+- **A page that is gone no longer sends the learner to the first page.** When the page named by "Jump to", "Back to",
+  "Jump to on passing grade" or "Jump to on failing grade" was deleted, or is hidden after completion, the learner goes to
+  the page next to the current one. A pasted or imported page whose target was not brought along loses that setting.
+- **Escaped text survives an export and an import.** Importing a pack turned a written `&lt;h1&gt;` into a heading. Exports
+  are now marked as version 2 and read as they are. A pack exported before is read as it is too when it holds any markup;
+  one with none is still read as the first version wrote it.
+- **The XP of a page deleted, no longer tracked or worth less since counts at today's worth.** It counted in full against a
+  smaller total, so a grade could reach the maximum with pages undone. A stored XP and its grade are computed again at the
+  learner's next save, clear or XP override, and can then be lower.
+- A learner whose stored reading data was an empty list (after a clear or a restore) keeps their reading position, time
+  spent and end of the book again.
+- The arrow keys, S, F and C are left to whoever is typing or using a list, a slider, tabs or a menu, and to the browser when
+  Alt, Ctrl or Command is held.
+- A completion that could not be saved gives the button back and tells the learner. One that comes from viewing the page is
+  sent again up to twice before it says so.
+- Deleting the progress of several learners settles each one's grade, outcomes, completion and log entry before the next.
+  When the deletion stopped half way, the learners already deleted kept their grade.
+- The minimum completion percentage is refused above 100 in the activity and in the course defaults. A higher number that is
+  already stored asks for 100. Activity completion follows at the learner's next save.
+- Two packs imported into one activity at the same time no longer mix or delete each other's files.
+- A list of pages read just before an edit can no longer stay in the cache after it.
+- Instructions that arrive after the learner left their page no longer open over the next one.
+- Sharing a link no longer says it was copied when it was not.
+- The complete activity report no longer escapes the title of the last page viewed twice.
+- The icon of an activity with a primary content type can be cached by the browser.
+
+### Accessibility (version `2026122302`)
+
+- The pages of the chapter list are buttons, and say which one is current, completed or locked. The button of the list says
+  whether it is open. (The chapter headings and their arrows are drawn by Interactive Video's chapter plugin.)
+- The menu of a page in the editor works from the keyboard, and has new entries to move the page up or down and to select it
+  for the bulk actions. As after a drag, the new order is kept with _Save_.
+- The previous button has a name, the completion button is named by what it does now, and the XP counter is read with its
+  figures.
 
 ### Changed (version `2026122302`)
 

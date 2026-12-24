@@ -108,11 +108,13 @@ class restore_flexbook_course_settings extends restore_activity_structure_step {
         }
 
         $data = (object) $data;
+        $oldrowid = $data->id;
         $oldid = $data->courseid;
         $data->courseid = $this->get_courseid();
         $data->timecreated = time();
         $data->timemodified = time();
-        $DB->insert_record('flexbook_settings', $data);
+        // The row's own mapping, which the link decoder joins on; the one below is keyed by course and only a guard.
+        $this->set_mapping('flexbooksettingrow', $oldrowid, $DB->insert_record('flexbook_settings', $data));
         $this->set_mapping('flexbooksetting', $oldid, $data->courseid);
     }
 
@@ -147,9 +149,19 @@ class restore_flexbook_course_settings extends restore_activity_structure_step {
         }
 
         $data = (object) $data;
+        $oldrowid = $data->id;
         $data->courseid = $this->get_courseid();
         $data->timecreated = time();
         $data->timemodified = time();
-        $DB->insert_record('flexbook_defaults', $data);
+        $this->set_mapping('flexbookdefaultrow', $oldrowid, $DB->insert_record('flexbook_defaults', $data));
+    }
+
+    /**
+     * Forget the settings cached before the links in them were decoded.
+     *
+     * @return void
+     */
+    protected function after_restore() {
+        \cache::make('mod_flexbook', 'fb_settings')->delete($this->get_courseid());
     }
 }

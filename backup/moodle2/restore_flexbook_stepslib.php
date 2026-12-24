@@ -362,7 +362,8 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
                     $newdetails[$newitemid] = $value;
                 }
             }
-            $data->details = json_encode($newdetails);
+            // An object, or the player reads an empty map as a list.
+            $data->details = json_encode((object) $newdetails);
         }
 
         $this->normalize_numeric_fields($data, 'flexbook_completion');
@@ -538,5 +539,14 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
         $this->add_related_files('mod_flexbook', 'text2', 'logdata');
         $this->add_related_files('mod_flexbook', 'text3', 'logdata');
         $this->add_related_files('mod_flexbook', 'attachments', 'logdata');
+    }
+
+    /**
+     * Forget a list of interactions read before the links in them were decoded.
+     *
+     * @return void
+     */
+    protected function after_restore() {
+        \mod_flexbook\util::invalidate_items_cache($this->task->get_moduleid());
     }
 }

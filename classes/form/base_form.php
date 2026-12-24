@@ -522,14 +522,21 @@ class base_form extends \core_form\dynamic_form {
     /**
      * Process data before returning to front end.
      *
+     * A new interaction gets its place in the book here.
+     *
      * @param \stdClass $fromform
      * @return \stdClass
+     * @throws \moodle_exception When the order cannot be written; the new interaction is deleted then.
      */
     public function data_post_processing($fromform) {
         global $DB;
         // We don't want to use $fromform because they are a bunch of other fields.
         $fromform = $DB->get_record('flexbook_items', ['id' => $fromform->id]);
 
+        if ($this->targetitem === null) {
+            // Here and not beside the insert: most content types insert for themselves, and every one ends here.
+            \mod_flexbook\util::place_new_item($fromform);
+        }
         // Delete the cache, so it will be updated.
         \mod_flexbook\util::invalidate_items_cache($fromform->cmid);
 

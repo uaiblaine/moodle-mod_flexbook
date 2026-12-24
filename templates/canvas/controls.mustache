@@ -48,34 +48,35 @@
                         type="button"
                         class="btn btn-dark btn-rounded iv-font-weight-bold text-uppercase"
                         aria-label="{{#str}}togglechapter, mod_interactivevideo{{/str}}"
+                        aria-expanded="false"
                         title="{{#str}}togglechapter, mod_interactivevideo{{/str}}">
                     <i class="bi bi-collection" aria-hidden="true"></i>
                 </button>
             </div>
         {{/displayoptions.chaptertoggle}}
         {{#displayoptions.xpcounter}}
-        <button id="xpcounter"
+        <div id="xpcounter"
                     data{{bs}}-toggle="tooltip" data{{bs}}-container="#wrapper"
                       data{{bs}}-trigger="hover"
                       data{{bs}}-title="{{#str}}xp, mod_interactivevideo{{/str}}"
-                        type="button"
                         class="btn {{#displayoptions.kidtheme}}btn-success{{/displayoptions.kidtheme}} {{^displayoptions.kidtheme}}btn-dark{{/displayoptions.kidtheme}} btn-rounded iv-font-weight-bold text-uppercase mx-1 no-pointer"
-                        aria-label="{{#str}}xp, mod_interactivevideo{{/str}}"
                         title="{{#str}}xp, mod_interactivevideo{{/str}}">
                     <i class="bi bi-star iv-mr-2" aria-hidden="true"></i>
+                    <span class="visually-hidden">{{#str}}xp, mod_interactivevideo{{/str}}</span>
                     <span id="xpearned">0</span>/<span id="xptotal">0</span>
-                </button>
+                </div>
         {{/displayoptions.xpcounter}}
     </div>
     <div class="col-4 control-center d-flex align-items-center justify-content-center px-0">
     {{#displayoptions.interactionnavigation}}
         <div class="btn-group btn-rounded" id="anno-nav">
-            <button id="prevanno" data{{bs}}-toggle="tooltip" data{{bs}}-container="#wrapper"
+            <button id="prevanno" type="button" data{{bs}}-toggle="tooltip" data{{bs}}-container="#wrapper"
                 data{{bs}}-trigger="hover"
                 data{{bs}}-title="{{#str}}previousanno, mod_flexbook{{/str}}"
+                aria-label="{{#str}}previousanno, mod_flexbook{{/str}}"
                     class="btn btn-dark btn-rounded iv-font-weight-bold text-uppercase">
-                <i class="bi bi-chevron-left dir-rtl-hide"></i>
-                <i class="bi bi-chevron-right dir-ltr-hide"></i>
+                <i class="bi bi-chevron-left dir-rtl-hide" aria-hidden="true"></i>
+                <i class="bi bi-chevron-right dir-ltr-hide" aria-hidden="true"></i>
             </button>
             {{#displayoptions.interactioncounter}}
             <button id="currentanno" data{{bs}}-toggle="tooltip" data{{bs}}-container="#wrapper"

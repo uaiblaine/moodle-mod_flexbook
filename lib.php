@@ -702,7 +702,8 @@ function flexbook_get_coursemodule_info($coursemodule) {
     }
 
     if ($coursemodule->completion == COMPLETION_TRACKING_AUTOMATIC) {
-        $result->customdata['customcompletionrules']['completionpercentage'] = $interactive->completionpercentage;
+        $result->customdata['customcompletionrules']['completionpercentage']
+            = \mod_flexbook\util::reachable_threshold($interactive->completionpercentage);
         // Add extended completion.
         $result->customdata['extendedcompletion'] = $interactive->extendedcompletion ?? '[]';
         foreach ((array) json_decode((string) $result->customdata['extendedcompletion']) as $rule => $value) {
@@ -774,9 +775,11 @@ function flexbook_cm_info_dynamic(cm_info $cm) {
         // Resolve the icon URL from the plugin's component.
         // Accessing $PAGE or $OUTPUT will cause an error, so avoid them.
         $component = $prop['component'] ?? $pluginname;
+        // The revision is what lets the image be cached: without one every request boots Moodle.
         $iconurl = new moodle_url('/theme/image.php', [
             'theme' => get_config('core', 'theme'),
             'component' => $component,
+            'rev' => theme_get_revision(),
             'image' => 'cicon',
         ]);
         $cm->set_icon_url($iconurl);
@@ -1223,6 +1226,7 @@ function flexbook_user_complete($course, $user, $mod, $flexbook) {
 
     $lastviewed = '-';
     if (!empty($completion->lastviewedtitle)) {
+        // Escaped here once: the other values are language strings.
         $lastviewed = format_string($completion->lastviewedtitle);
     } else if (!empty($completion->timeended)) {
         $lastviewed = get_string('endscreen', 'mod_flexbook');
@@ -1252,7 +1256,8 @@ function flexbook_user_complete($course, $user, $mod, $flexbook) {
     echo '<tr>';
     echo '<th>' . get_string('timestarted', 'mod_flexbook') . '</th>';
     echo '<th>' . get_string('completionpercentage', 'mod_flexbook')
-        . ($flexbook->completionpercentage ? ' (' . (int) $flexbook->completionpercentage . '%)' : '') . '</th>';
+        . ($flexbook->completionpercentage
+            ? ' (' . \mod_flexbook\util::reachable_threshold($flexbook->completionpercentage) . '%)' : '') . '</th>';
     echo '<th>' . get_string('xp', 'mod_flexbook') . '</th>';
     echo '<th>' . get_string('timecompleted', 'mod_flexbook') . '</th>';
     echo '<th>' . get_string('reachedend', 'mod_flexbook') . '</th>';
@@ -1268,7 +1273,7 @@ function flexbook_user_complete($course, $user, $mod, $flexbook) {
     echo '<td>' . format_float((float) $completion->xp, 2, true, true) . '</td>';
     echo '<td>' . $formatdate($completion->timecompleted) . '</td>';
     echo '<td>' . (!empty($completion->timeended) ? get_string('yes') : get_string('no')) . '</td>';
-    echo '<td>' . s($lastviewed) . '</td>';
+    echo '<td>' . $lastviewed . '</td>';
     echo '<td>' . $formattedduration($totaltimespent) . '</td>';
     echo '<td>' . (int) $totalviews . '</td>';
     echo '</tr>';

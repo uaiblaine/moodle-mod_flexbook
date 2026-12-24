@@ -254,7 +254,10 @@ load at all** — see the dependency gotcha below.
   (stored 10 plus a fresh 10 recomputes to 10, which is not lower, so 10 is kept), and it does not
   apply at all on an un-mark, where the same under-count writes zero. Both directions must recompute
   under the same rule. `report_helper::sum_earned_xp()` is the shared helper that under-counts; do
-  not call it from the save path.
+  not call it from the save path. An interaction that is not in `items` any more (deleted, no longer
+  tracked) adds nothing and a detail adds at most today's worth, because the total it is divided by is
+  today's; a deactivated type stays in `items` and keeps its XP. Interactive Video keeps the stored XP
+  whole and takes the lost part out of the grade alone (`gradable_xp()`): do not mix the two rules.
 
 - **`util::quick_edit()` writes a column name into the statement.**
   `$DB->set_field()` interpolates the column rather than binding it, so the
@@ -280,6 +283,24 @@ load at all** — see the dependency gotcha below.
   Duplicate, paste (`copy_item_files()`) and restore still copy site files
   unguarded; that is the exemption's premise, not an oversight to copy.
 
+- **A new row of `flexbook_items` gets its place in `flexbook.sequence` in the same request**, through
+  `util::place_new_item()`, which deletes the row when the order cannot be written. The forms do it in
+  `base_form::data_post_processing()`, where every content type's save ends, those that insert for
+  themselves included. A row inserted elsewhere, or by a request that died, is still shown: `view.js` puts
+  what the order misses last, as `sortForEditList()` does for the editor, because completion counts it.
+  `import_items()` and `import_pack_from_draft()` write rows in a transaction and the order after it
+  (core forbids a lock inside one); `undo_import()` is what both leave behind on a failure.
+
+- **A pack is unpacked in a draft area of its own** (`$unpackedid`), never in a place two imports share.
+  `util::PACK_VERSION` 2 says the text is as stored; upstream unescapes `&lt;` and `&gt;` in every pack, and
+  `decode_pack()` does it only for what its version 1.1 wrote. Keep ours on a sync.
+
+- **The map in `flexbook_completion.details` is written as an object** (`json_encode((object) ...)`): PHP
+  writes an empty one as a list, which the player would fill as an array.
+
+- **A completion percentage is read through `util::reachable_threshold()`.** The forms refuse more than
+  100, but a restore and core's bulk completion forms do not ask them.
+
 - **`mod_flexbook/enablecontenttypes` has exactly one reader:**
   `installed_contenttypes::get_enabled()`, which falls back to every installed
   type when the setting is unset or empty. Do not read the config directly —
@@ -296,7 +317,10 @@ load at all** — see the dependency gotcha below.
   forms without passing through `classes/form/base_form.php` and have to be
   able to call it. `util::save_progress()` re-reads and re-invalidates once
   before refusing an unknown interaction id, so a stale cache cannot tell a
-  learner their answer is not a real one.
+  learner their answer is not a real one. The entry carries the mark the last
+  `invalidate_items_cache()` left (`mark_<cmid>`, read before the rows), so a list
+  read before a write and stored after it is a miss; a bare `delete()` of the key
+  still empties it, without that protection.
 
 - **`flexbook_output_fragment_getcontent()` takes only the interaction id from
   the request.** The handler class comes from the row's own `type` through the

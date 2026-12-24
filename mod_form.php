@@ -530,6 +530,15 @@ class mod_flexbook_mod_form extends moodleform_mod {
 
         $errors = parent::validation($data, $files);
 
+        // Completion percentage must be between 1 and 100.
+        $suffix = method_exists($this, 'get_suffix') ? $this->get_suffix() : '';
+        if (!empty($data['completionpercentageenabled' . $suffix])) {
+            $percentage = (int) ($data['completionpercentage' . $suffix] ?? 0);
+            if ($percentage < 1 || $percentage > 100) {
+                $errors['completionpercentagegroup' . $suffix] = get_string('completionpercentageerror', 'mod_interactivevideo');
+            }
+        }
+
         if (!empty($data['posterimage'])) {
             $usercontext = \context_user::instance($USER->id);
             $fs = get_file_storage();

@@ -709,8 +709,8 @@
     display: none !important;
 }
 
-.path-mod-flexbook #message #title.hide-header #completiontoggle span,
-.path-mod-flexbook.kidtheme #message #title #completiontoggle span {
+.path-mod-flexbook #message #title.hide-header #completiontoggle span:not(.visually-hidden),
+.path-mod-flexbook.kidtheme #message #title #completiontoggle span:not(.visually-hidden) {
     display: none !important;
 }
 
@@ -1157,6 +1157,15 @@
 .path-mod-flexbook.kidtheme #interactivevideo-container.chapter-open #closechapter {
     z-index: 10;
     pointer-events: auto;
+}
+
+.path-mod-flexbook li.anno .fb-chapter-item {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
 }
 
 .path-mod-flexbook.kidtheme #chapter-container-left.fb [data-region="chapterlists"] {

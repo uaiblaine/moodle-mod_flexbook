@@ -18,6 +18,7 @@ defined('MOODLE_INTERNAL') || die();
 
 require_once($CFG->dirroot . '/mod/flexbook/backup/moodle2/restore_flexbook_stepslib.php');
 require_once($CFG->dirroot . '/mod/flexbook/backup/moodle2/restore_flexbook_course_settings.php');
+require_once($CFG->dirroot . '/mod/flexbook/backup/moodle2/restore_flexbook_decode_content.class.php');
 
 /**
  * Restore task that provides all the settings and steps to perform one complete restore of the activity
@@ -72,7 +73,19 @@ class restore_flexbook_activity_task extends restore_activity_task {
     public static function define_decode_contents() {
         $contents = [];
 
-        $contents[] = new restore_decode_content('flexbook', ['intro'], 'flexbook');
+        $contents[] = new restore_decode_content('flexbook', ['intro', 'endscreentext'], 'flexbook');
+        $contents[] = new restore_flexbook_decode_content(
+            'flexbook_items',
+            ['content', 'advanced', 'text1', 'text2', 'text3', 'iframeurl', 'char1', 'char2', 'char3'],
+            'annotationitems'
+        );
+        $contents[] = new restore_decode_content('flexbook_settings', ['endscreentext'], 'flexbooksettingrow');
+        $contents[] = new restore_flexbook_decode_content(
+            'flexbook_defaults',
+            ['content', 'advanced', 'text1', 'text2', 'text3', 'char1', 'char2', 'char3'],
+            'flexbookdefaultrow'
+        );
+        $contents[] = new restore_decode_content('flexbook_log', ['text1', 'text2', 'text3'], 'logdata');
 
         return $contents;
     }
