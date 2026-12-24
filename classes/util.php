@@ -818,8 +818,9 @@ class util extends \interactivevideo_util {
      * What is measured against today's interactions counts today's worth: a completed interaction that was since
      * deleted, or no longer tracks completion, adds nothing, and one whose XP was lowered adds the learner's share of its
      * new worth, half the answers staying half. The share is the detail's percent, as in the player; its rules are
-     * {@see \mod_interactivevideo\report_helper::gradable_xp()}'s, the rounding of old quiz details included. The total
-     * they are divided by leaves the same XP out.
+     * {@see \mod_interactivevideo\report_helper::gradable_xp()}'s, the rounding of old quiz details included. XP a teacher
+     * set was never rounded beside its percent, so it follows {@see self::teachers_xp_today()}. The total they are divided
+     * by leaves the same XP out.
      *
      * @param array $details The decoded per-interaction completion details.
      * @param array $completeditems The ids the learner has completed.
@@ -843,7 +844,11 @@ class util extends \interactivevideo_util {
                 continue;
             }
             $xp = (float) $detail->xp;
-            $counted = \mod_interactivevideo\report_helper::gradable_xp($xp, [$detail], [$id], [$id => $worth]);
+            if (!empty($detail->xpOverridden)) {
+                $counted = self::teachers_xp_today($xp, self::share_of_worth($detail), $worth);
+            } else {
+                $counted = \mod_interactivevideo\report_helper::gradable_xp($xp, [$detail], [$id], [$id => $worth]);
+            }
             // XP rounded up may exceed a worth that is no whole number.
             $earned += min($counted, $worth);
         }
@@ -3054,18 +3059,12 @@ class util extends \interactivevideo_util {
      * @param \stdClass $detail The completion detail.
      * @param float $max The XP the interaction is configured to be worth.
      * @param float|null $xp The XP the detail gets, bounded as well; null keeps the one it carries.
-     * @param float|null $share The most the percent may say, for XP kept from when the interaction was worth more.
      * @return \stdClass The constrained detail.
      */
-    private static function clamp_completion_detail(
-        \stdClass $detail,
-        float $max,
-        ?float $xp = null,
-        ?float $share = null
-    ): \stdClass {
+    private static function clamp_completion_detail(\stdClass $detail, float $max, ?float $xp = null): \stdClass {
         $originalxp = isset($detail->xp) ? (float) $detail->xp : 0.0;
         $detail->xp = min(max($xp ?? $originalxp, 0.0), $max);
-        $detail->percent = min($max > 0 ? ($detail->xp / $max) : 0, $share ?? INF);
+        $detail->percent = $max > 0 ? ($detail->xp / $max) : 0;
         if ($detail->xp !== $originalxp && isset($detail->reportView)) {
             $detail->reportView = \mod_interactivevideo\report_helper::patch_report_view_xp($detail->reportView, $detail->xp);
         }
@@ -3173,10 +3172,11 @@ class util extends \interactivevideo_util {
             );
             if ($markdone) {
                 /* The teacher's XP stands whatever the save carries, higher or lower, and after the learner withdrew
-                   the interaction and did it again. Only a grader's replacing write or the teacher changes it. It
-                   stays the share it was of the interaction's worth, so 8 of 10 never read as all of a lowered 5. */
+                   the interaction and did it again. Only a grader's replacing write or the teacher changes it. The
+                   detail gets the XP that counts, so the report's cell and the total say the same. */
                 if (!$replace && $overriddenxp !== null) {
-                    $completion = self::clamp_completion_detail($completion, $itemmax, $overriddenxp, $keptshare);
+                    $keptxp = self::teachers_xp_today($overriddenxp, $keptshare, $itemmax);
+                    $completion = self::clamp_completion_detail($completion, $itemmax, $keptxp);
                     $completion->xpOverridden = true;
                 }
                 $cdetails[] = json_encode($completion);
@@ -4041,6 +4041,21 @@ class util extends \interactivevideo_util {
     private static function share_of_worth(\stdClass $detail): ?float {
         $share = empty($detail->deleted) ? ($detail->percent ?? null) : ($detail->overriddenPercent ?? null);
         return is_numeric($share) ? (float) $share : null;
+    }
+
+    /**
+     * What the XP a teacher gave an interaction counts for now.
+     *
+     * It stays the share it was of the interaction's worth, so 9 of 10 never reads as all of a lowered 5, and a raised
+     * worth does not raise it. In hundredths, as the XP columns hold it and the player shows it.
+     *
+     * @param float $xp The XP the teacher gave.
+     * @param float|null $share The share it was of the worth then, or null when the detail does not say.
+     * @param float $worth The XP the interaction is worth now.
+     * @return float
+     */
+    private static function teachers_xp_today(float $xp, ?float $share, float $worth): float {
+        return min($xp, round(($share ?? 1.0) * $worth, 2));
     }
 
     /**

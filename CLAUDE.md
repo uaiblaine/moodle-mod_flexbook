@@ -275,7 +275,9 @@ load at all** — see the dependency gotcha below.
 - **The XP a teacher sets stands until a grader's `$replace` or the teacher changes it.** A live detail marks it with
   `xpOverridden`; the tombstone of the learner's own un-mark or clear keeps it as `overriddenXp`, and `commit_item_completion()`
   gives it back at the next completion. The share it was of the worth then is kept beside it (`percent`, `overriddenPercent` in
-  a tombstone), so 8 of 10 never reads as all of a lowered 5. The keys are the server's: `clean_posted_completion_detail()`
+  a tombstone), and `teachers_xp_today()` alone says what the XP counts for once the worth changed: the save stores its answer
+  in the detail and `sum_completed_xp()` counts by it. Do not send that XP through `gradable_xp()`, whose allowance for the
+  rounding of old quizzes reads 1 of 2 as all of a lowered 1. The keys are the server's: `clean_posted_completion_detail()`
   drops a posted one.
 
 - **`navigateToInteraction()` sets `state.direction` from its argument when its turn comes**, because the animation of the page

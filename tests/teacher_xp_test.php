@@ -17,6 +17,7 @@
 namespace mod_flexbook;
 
 use PHPUnit\Framework\Attributes\CoversMethod;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -294,7 +295,7 @@ final class teacher_xp_test extends \advanced_testcase {
     }
 
     /**
-     * What a withdrawn interaction keeps of the teacher's XP never exceeds what it is worth by then.
+     * What a withdrawn interaction keeps of the teacher's XP never exceeds its share of what it is worth by then.
      */
     public function test_the_kept_xp_is_bounded_by_the_interactions_worth(): void {
         global $DB;
@@ -307,8 +308,97 @@ final class teacher_xp_test extends \advanced_testcase {
         util::invalidate_items_cache($this->instance->cmid);
 
         $this->save($item, 5);
-        $this->assertEquals(5, $this->detail($item)->xp);
+        $this->assertEquals(4, $this->detail($item)->xp);
         $this->assertTrue($this->detail($item)->xpOverridden, 'control: the kept XP was applied');
+    }
+
+    /**
+     * A teacher's XP counts for its share of the worth by then, and the detail says the XP that counts.
+     *
+     * @param float $worth What the page is worth when the teacher grades it.
+     * @param float $given The XP the teacher gives.
+     * @param float $later What the page is worth afterwards.
+     * @param float $counted The XP that counts then.
+     */
+    #[DataProvider('changed_worth_provider')]
+    public function test_the_teachers_xp_never_rounds_up_to_the_worth(
+        float $worth,
+        float $given,
+        float $later,
+        float $counted
+    ): void {
+        global $DB;
+        $item = $this->item(['xp' => $worth, 'completiontracking' => 'manual']);
+        $other = $this->item();
+        $posted = ['reportView' => '##now|1:00|' . $worth];
+        $this->save($item, $worth, true, $posted);
+        $this->override($item, $given);
+        $this->assertSame($given, (float) $this->row()->xp, 'control: what the teacher gave');
+        $DB->set_field('flexbook_items', 'xp', $later, ['id' => $item->id]);
+        util::invalidate_items_cache($this->instance->cmid);
+
+        $this->save($other, 0);
+        $this->assertSame($counted, (float) $this->row()->xp, 'another page saved');
+
+        $expect = function (string $when) use ($item, $counted): void {
+            $detail = $this->detail($item);
+            $this->assertSame($counted, (float) $this->row()->xp, $when);
+            $this->assertSame($counted, (float) $detail->xp, $when . ': the detail');
+            $this->assertSame('##now|1:00|' . $counted, $detail->reportView, $when . ': the report');
+            $this->assertTrue($detail->xpOverridden, $when);
+        };
+        $this->save($item, $later, true, $posted);
+        $expect('saved again');
+        $this->save($item, $later, true, $posted);
+        $expect('and once more');
+
+        $this->save($item, 0, false);
+        $this->assertSame(0.0, (float) $this->row()->xp, 'control: taken back');
+        $this->save($item, $later, true, $posted);
+        $expect('taken back and done again');
+
+        util::delete_completion_data($this->row()->id, $item->id, $this->student->id, $this->context->id);
+        $this->assertSame(0.0, (float) $this->row()->xp, 'control: cleared');
+        $this->save($item, $later, true, $posted);
+        $expect('cleared and done again');
+
+        $this->override($item, $later);
+        $this->assertSame($later, (float) $this->row()->xp, 'control: the teacher gives all of it');
+    }
+
+    /**
+     * Worths and XP a teacher gave, and what they count for once the worth changed.
+     *
+     * @return array
+     */
+    public static function changed_worth_provider(): array {
+        return [
+            '9 of 10, lowered to 5' => [10, 9, 5, 4.5],
+            '5 of 10, lowered to 1' => [10, 5, 1, 0.5],
+            '3 of 4, lowered to 2' => [4, 3, 2, 1.5],
+            '1 of 2, lowered to 1' => [2, 1, 1, 0.5],
+            'a share with no end' => [3, 2, 1, 0.67],
+            'a share no float holds' => [22, 15, 22, 15],
+            'raised' => [10, 8, 20, 8],
+        ];
+    }
+
+    /**
+     * The XP kept by a clear of the version that did not keep the share is bounded by the worth alone.
+     */
+    public function test_kept_xp_without_a_share_is_bounded_by_the_worth(): void {
+        global $DB;
+        $item = $this->item();
+        $this->save($item, 10);
+        $keep = fn(int $xp) => $DB->set_field('flexbook_completion', 'completiondetails', json_encode([
+            json_encode(['id' => (int) $item->id, 'deleted' => true, 'overriddenXp' => $xp]),
+        ]), ['id' => $this->row()->id]);
+        $keep(4);
+        $this->save($item, 10);
+        $this->assertEquals(4, $this->detail($item)->xp);
+        $keep(12);
+        $this->save($item, 1);
+        $this->assertEquals(10, $this->detail($item)->xp);
     }
 
     /**

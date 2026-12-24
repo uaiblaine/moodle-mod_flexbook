@@ -1,9 +1,7 @@
-# L10_kept_xp_unbounded: the kept XP exceeds what the page is worth by then.
+# L10_kept_xp_unbounded: the learner's next save stores more of the teacher's XP than counts.
 # Literal text on both sides: \Q quotes the pattern and the replacement is a variable.
 BEGIN {
-    $from = q~                ? min(max((float) $detail->overriddenXp, 0.0), $max)
-~;
-    $to = q~                ? (float) $detail->overriddenXp
-~;
+    $from = q~($completion, $itemmax, $keptxp);~;
+    $to = q~($completion, $itemmax, $overriddenxp);~;
 }
 s/\Q$from\E/$to/;
