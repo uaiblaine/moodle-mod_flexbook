@@ -24,7 +24,10 @@
 
 namespace mod_flexbook\local;
 
+use mod_interactivevideo\local\report_field_visibility;
 use mod_interactivevideo\local\report_module;
+use mod_interactivevideo\local\report_page;
+use mod_interactivevideo\local\report_rows;
 
 /**
  * The descriptor mod_flexbook hands the shared report classes (report_page, report_rows, report_export).
@@ -56,5 +59,21 @@ final class report_descriptor {
             'cmid',
             '/mod/flexbook/report_export.php'
         );
+    }
+
+    /**
+     * The columns the server-side table may sort by for the current viewer.
+     *
+     * Only the report fields the viewer may see ({@see report_field_visibility}), so the list report.php
+     * hands the page names no column the header and the rows leave out. The page service sorts by the same
+     * set ({@see \mod_interactivevideo\local\report_page::sortable()}).
+     *
+     * @param \context $context The report's context.
+     * @return array Column names.
+     */
+    public static function sortable_columns(\context $context): array {
+        return array_keys(report_page::sort_expressions(
+            report_field_visibility::filter(report_rows::report_fields(self::get()), $context)
+        ));
     }
 }

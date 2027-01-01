@@ -1,0 +1,98 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_flexbook\local;
+
+/**
+ * The plugin's one staff rule: a staff capability counts only for a reader who enters the course as staff.
+ *
+ * Every door that decides on a staff capability (:edit, :manage, :viewreport, :editreport, :addinstance, and
+ * moodle/contentbank:access on an authoring path) asks {@see self::require_staff()} or {@see self::is_staff()}, never
+ * has_capability() alone; tests/every_staff_door_test.php holds every call site of the tree to that.
+ * {@see \mod_interactivevideo\local\coursestaff} is the host's copy of the same rule.
+ *
+ * @package    mod_flexbook
+ * @copyright  2026 Anderson Blaine
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+final class coursestaff {
+    /**
+     * Whether the current user has an active way into the course: it is visible to them, and they view it without an
+     * enrolment (moodle/course:view: a manager, an administrator) or hold an active enrolment in it.
+     *
+     * A course role outlives a suspended or ended enrolment, so the capability a staff decision asks stays true for a
+     * teacher whose own enrolment has lapsed; this is the fact that refuses them. Not can_access_course() in any form:
+     * for a user without an active enrolment it grants temporary guest access through try_guestaccess() wherever a
+     * guest method has no password, and the role the enrolment left behind then answers the capability. The caller
+     * asks the capability itself. {@see \mod_interactivevideo\local\coursestaff::enters()} is the host's copy;
+     * tests/import_source_rule_test.php holds the two rules that read them to the same answers.
+     *
+     * @param \stdClass $course The course record, with its visible field.
+     * @return bool
+     */
+    public static function enters(\stdClass $course): bool {
+        $context = \context_course::instance((int) $course->id);
+        if (!$course->visible && !has_capability('moodle/course:viewhiddencourses', $context)) {
+            return false;
+        }
+        return is_viewing($context) || is_enrolled($context, null, '', true);
+    }
+
+    /**
+     * Whether the current user acts as staff in a context: holds one of the capabilities there and, when the
+     * context is in a course, enters that course as staff ({@see self::enters()}).
+     *
+     * A context above every course (a category, the system) has no enrolment that could lapse, so there the
+     * capability alone decides. For the UI flags of a page whose door already let the reader in, and for a decision
+     * that falls back to a learner's own rule; a door asks {@see self::require_staff()}.
+     *
+     * @param \context $context The context the decision is about.
+     * @param string|array $capability A capability, or a list of which any one is enough.
+     * @return bool
+     */
+    public static function is_staff(\context $context, string|array $capability): bool {
+        if (!has_any_capability((array) $capability, $context)) {
+            return false;
+        }
+        $coursecontext = $context->get_course_context(false);
+        return !$coursecontext || self::enters(get_course((int) $coursecontext->instanceid));
+    }
+
+    /**
+     * Require that the current user acts as staff in a context: the capability, then the active way into the course.
+     *
+     * The capability is asked first, so a reader without it gets the refusal every door gave before; the course
+     * half then refuses the holder whose own enrolment lapsed, whom require_login() and validate_context() let in
+     * as a temporary guest where a guest method needs no password. The caller has entered the context already
+     * (require_login(), validate_context()); this decides only what is left.
+     *
+     * @param \context $context The context the decision is about.
+     * @param string|array $capability A capability, or a list of which any one is enough.
+     * @return void
+     * @throws \required_capability_exception Without the capability (the first one named, for a list).
+     * @throws \require_login_exception When the context is in a course the reader does not enter as staff.
+     */
+    public static function require_staff(\context $context, string|array $capability): void {
+        $capabilities = (array) $capability;
+        if (!has_any_capability($capabilities, $context)) {
+            throw new \required_capability_exception($context, reset($capabilities), 'nopermissions', '');
+        }
+        $coursecontext = $context->get_course_context(false);
+        if ($coursecontext && !self::enters(get_course((int) $coursecontext->instanceid))) {
+            throw new \require_login_exception('Course is not available to this user');
+        }
+    }
+}

@@ -1,0 +1,7 @@
+# OLC_commit_writes_owned_log: a browser save writes and overwrites the log row of a type that owns it.
+# Literal text on both sides: \Q quotes the pattern.
+BEGIN {
+    $from = q~            !self::is_log_owned_type($storedtype),~;
+    $to = q~            true,~;
+}
+s/\Q$from\E/$to/;

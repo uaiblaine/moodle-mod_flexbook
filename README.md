@@ -91,8 +91,9 @@ own configuration (`mod_flexbook/<name>`):
 - `defaultappearance`, `defaultaspectratio` — the appearance options a new Flexbook starts with.
 - `defaultbehavior` — the behaviour options a new Flexbook starts with, among them whether
   learners may delete their own progress.
-- `reportfields` — the user fields shown as columns in the report and its export (by default the
-  email address). See "Data stored" for who sees them.
+- `reportfields` — the user fields the report and its export may show as columns (by default the
+  email address). A cap, not a grant: a field reaches a viewer only when core would show it to them
+  elsewhere. See "Data stored".
 
 The report's population limit and the outcome settings are read from mod_interactivevideo's own
 settings.
@@ -126,9 +127,12 @@ named for it happens.
   mode, which is never written to the database).
 - **Logs**: the events the activity raises (viewed, interaction created, updated or deleted,
   progress deleted, XP overridden) go to the site's standard log.
-- **Report columns**: the report shows a learner's name and picture, the fields chosen in
-  `reportfields` and, when the site's identity settings show it to the viewer, the email address.
-  It is open to `mod/flexbook:viewreport` only.
+- **Report columns**: the report shows a learner's name and picture, and those fields chosen in
+  `reportfields` that core shows the viewer: username, ID number, email, phones, department and
+  institution when they are listed in `showuseridentity` and the viewer holds
+  `moodle/site:viewuseridentity`; city and country unless `hiddenuserfields` hides them from a viewer
+  without `moodle/course:viewhiddenuserfields`; a custom profile field by its own visibility. The
+  email address is shown only as such an identity field. It is open to `mod/flexbook:viewreport` only.
 - A scheduled task, `\mod_flexbook\task\reconcile_completion` (nightly), merges duplicate
   `flexbook_completion` rows of one learner into one; it deletes nothing else.
 

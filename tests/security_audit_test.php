@@ -140,7 +140,8 @@ final class security_audit_test extends \advanced_testcase {
         assign_capability('mod/flexbook:edit', CAP_PROHIBIT, $roleid, $locked->contextid, true);
         $this->act_as($teacher);
 
-        $own = new base_form(null, null, 'post', '', [], true, ['id' => 0, 'annotationid' => $mine->id]);
+        // A content type's form, which inherits the check: base_form itself is refused (base_form_registered_form_test).
+        $own = new \ivplugin_richtext\fbform(null, null, 'post', '', [], true, ['id' => 0, 'annotationid' => $mine->id]);
         $this->call($own, 'check_access_for_dynamic_submission');
         $this->assertTrue(has_capability('mod/flexbook:addinstance', \context_course::instance($course->id)));
 
@@ -174,6 +175,43 @@ final class security_audit_test extends \advanced_testcase {
         $this->assertSame((int) $mine->cmid, (int) $data->cmid);
         $this->assertSame((int) $mine->courseid, (int) $data->courseid);
         $this->assertSame((int) $mine->contextid, (int) $data->contextid);
+    }
+
+    /**
+     * The id in get_data() is the resolved interaction's, not the text the browser posted.
+     *
+     * The probe's id element is PARAM_RAW, as the real forms', so a content type that writes get_data()->id
+     * without calling the parent would otherwise take "<id>abc".
+     *
+     * @return void
+     */
+    public function test_submitted_id_is_pinned_to_the_resolved_interaction(): void {
+        $this->setAdminUser();
+        $mine = $this->create_flexbook();
+        $item = $this->create_item($mine);
+
+        $data = $this->submit_probe([
+            'id' => $item->id . 'abc',
+            'type' => 'richtext',
+            'annotationid' => $mine->id,
+        ])->get_data();
+        $this->assertNotNull($data, 'control: the probe submitted');
+        $this->assertSame((int) $item->id, $data->id);
+
+        // Creating: no interaction is resolved, so the id is 0 whatever was posted. The probe is no content type's
+        // form, so the type its registry would derive is set the way that derivation leaves it.
+        $submitted = [
+            'id' => '0abc',
+            'type' => 'richtext',
+            'annotationid' => $mine->id,
+            '_qf__' . str_replace('\\', '_', base_form_probe::class) => 1,
+        ];
+        base_form_probe::mock_submit($submitted);
+        $form = new base_form_probe(null, null, 'post', '', [], true, $submitted);
+        (new \ReflectionProperty(\mod_flexbook\form\base_form::class, 'targettype'))->setValue($form, 'richtext');
+        $data = $form->get_data();
+        $this->assertNotNull($data, 'control: the new-item submission went through');
+        $this->assertSame(0, $data->id);
     }
 
     /**
@@ -492,7 +530,7 @@ final class security_audit_test extends \advanced_testcase {
         );
         $page = file_get_contents($CFG->dirroot . '/mod/flexbook/interactions.php');
         $this->assertStringContainsString(
-            '"cansetdefaults" => has_capability(\'mod/flexbook:manage\', $coursecontext),',
+            '"cansetdefaults" => coursestaff::is_staff($coursecontext, \'mod/flexbook:manage\'),',
             $page
         );
     }

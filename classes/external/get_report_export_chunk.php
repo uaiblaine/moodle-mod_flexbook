@@ -85,7 +85,7 @@ class get_report_export_chunk extends external_api {
         // The course module decides the context; the group is only a request until the helper resolves it.
         [$cm, $context] = util::resolve_cm_context($params['cmid']);
         self::validate_context($context);
-        require_capability('mod/flexbook:viewreport', $context);
+        \mod_flexbook\local\coursestaff::require_staff($context, 'mod/flexbook:viewreport');
         $groupid = util::resolve_report_group($cm, $context, (int) $params['groupid']);
 
         /* Everything that reads the session is above. This call must therefore never be batched with a writer

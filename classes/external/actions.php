@@ -20,6 +20,7 @@ use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_single_structure;
 use core_external\external_value;
+use mod_flexbook\local\coursestaff;
 use mod_flexbook\util;
 
 /**
@@ -63,13 +64,29 @@ class actions extends external_api {
      * therefore resolves the course module from the id it is about — the item, the completion row,
      * the instance — and comes here with that context.
      *
+     * A learner's capability (mod/flexbook:view) is asked as such; any other is a staff capability and is asked
+     * through the staff rule ({@see coursestaff::require_staff()}), because validate_context() admits a teacher whose
+     * own enrolment lapsed as a temporary guest wherever guest access needs no password, and their role still holds
+     * it. Who lacks the capability gets "no permission", as before the rule.
+     *
      * @param \context $context The module context of the activity being acted on.
      * @param string $capability The capability the caller must hold there.
      * @return void
+     * @throws \moodle_exception nopermission without the capability.
+     * @throws \require_login_exception When a staff capability is held by a reader who does not enter the course as
+     *         staff.
      */
     protected static function require_in_context(\context $context, $capability) {
         self::validate_context($context);
-        if (!has_capability($capability, $context)) {
+        if ($capability === 'mod/flexbook:view') {
+            if (!has_capability('mod/flexbook:view', $context)) {
+                throw new \moodle_exception('nopermission', 'error', '', $context->id);
+            }
+            return;
+        }
+        try {
+            coursestaff::require_staff($context, $capability);
+        } catch (\required_capability_exception $e) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
     }
@@ -118,12 +135,7 @@ class actions extends external_api {
         if (!$context) {
             throw new \moodle_exception('invalidcontext', 'error');
         }
-        self::validate_context($context);
-
-        // Check if the user has permission to manage this item.
-        if (!has_capability('mod/flexbook:edit', $context)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
-        }
+        self::require_in_context($context, 'mod/flexbook:edit');
     }
 
     /**
@@ -140,11 +152,7 @@ class actions extends external_api {
         if (!$context) {
             throw new \moodle_exception('invalidcontext', 'error');
         }
-        self::validate_context($context);
-
-        if (!has_capability('mod/flexbook:manage', $context)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
-        }
+        self::require_in_context($context, 'mod/flexbook:manage');
     }
 
     /**
@@ -837,7 +845,8 @@ class actions extends external_api {
 
         [$cm, $context] = util::resolve_cm_context($cmid);
         self::require_in_context($context, 'mod/flexbook:view');
-        $caneditreport = has_capability('mod/flexbook:editreport', $context);
+        // As staff: a report editor whose own enrolment lapsed deletes only as a learner may.
+        $caneditreport = coursestaff::is_staff($context, 'mod/flexbook:editreport');
 
         $moduleinstance = $DB->get_record('flexbook', ['id' => $cm->instance], '*', MUST_EXIST);
         $displayoptions = json_decode($moduleinstance->displayoptions, true);
@@ -866,6 +875,8 @@ class actions extends external_api {
             if ((int) $completion->cmid !== (int) $cm->id) {
                 throw new \moodle_exception('nopermission', 'error', '', $context->id);
             }
+            // Before any row goes, so a batch naming one learner out of reach deletes nothing.
+            util::require_learner_in_visible_group($context, (int) $completion->userid);
             if (!$caneditreport) {
                 if (!$allowdeleteprogress || $completion->userid != $USER->id) {
                     throw new \moodle_exception('nopermission', 'error', '', $context->id);
@@ -957,11 +968,17 @@ class actions extends external_api {
         if ((int) $record->userid !== (int) $USER->id) {
             throw new \moodle_exception('nopermission', 'error', '', $context->id);
         }
-        util::require_own_clearable_item((int) $itemid, (int) $cm->instance);
-        // The control is the activity's to offer, as delete_progress() asks of allowdeleteprogress.
-        if (!has_capability('mod/flexbook:editreport', $context)) {
-            util::require_own_item_deletion_allowed($cm, (int) $itemid, (int) $record->userid);
+        $item = util::require_own_clearable_item((int) $itemid, (int) $cm->instance);
+        /* A type that keeps its own records in the log (a poll's vote, a form's submission) writes and withdraws them
+           through its own services, under rules (one vote, a closed form) this generic clear knows nothing of. The
+           stored type decides, with the refusal require_client_writable_log_type() gives save_log; a grader's clear
+           goes through delete_completion_data. */
+        if (util::is_log_owned_type((string) $item->type)) {
+            throw new \moodle_exception('ownedlogitem', 'mod_flexbook');
         }
+        // The control is the activity's to offer, as delete_progress() asks of allowdeleteprogress; an un-mark
+        // through save_progress() withdraws a completion under the same rule.
+        util::require_own_withdrawal_allowed($cm, (int) $itemid, (int) $record->userid);
 
         $result = util::delete_completion_data($id, $itemid, $userid, $context->id);
         $resdecode = json_decode($result);
@@ -1007,6 +1024,7 @@ class actions extends external_api {
 
         [$record, , $context] = util::resolve_completion_context($id);
         self::require_in_context($context, 'mod/flexbook:editreport');
+        util::require_learner_in_visible_group($context, (int) $record->userid);
         // An interaction deleted since keeps its progress; one that exists must be this activity's.
         util::require_clearable_item_for_record((int) $itemid, $record, $context);
 
@@ -1078,8 +1096,9 @@ class actions extends external_api {
             'reportview' => $reportview,
         ]);
 
-        [, , $context] = util::resolve_completion_context($id);
+        [$record, , $context] = util::resolve_completion_context($id);
         self::require_in_context($context, 'mod/flexbook:editreport');
+        util::require_learner_in_visible_group($context, (int) $record->userid);
 
         $result = util::override_completion_xp($id, $itemid, $userid, $context->id, $xp, $courseid, $reportview);
         $resdecode = json_decode($result);
@@ -1216,8 +1235,9 @@ class actions extends external_api {
         [$item, $cm, $context] = util::resolve_item_context($annotationid);
         self::require_in_context($context, 'mod/flexbook:view');
         util::require_user_access($userid, $context, 'mod/flexbook:editreport');
-        // A server-graded type's report reads this row, so only its grader may write it.
-        util::require_client_writable_type((string) $item->type);
+        /* A server-graded type's report reads this row, so only its grader may write it; a type that keeps its own
+           records in the log validates them in its own service, so this generic write may not stand in for it. */
+        util::require_client_writable_log_type((string) $item->type);
 
         $log = util::save_log($userid, $annotationid, $cm->id, $data, $context->id, $replaceexisting);
 
@@ -1280,7 +1300,7 @@ class actions extends external_api {
             throw new \moodle_exception('guestsarenotallowed', 'error');
         }
         // The recording is a file of the same log row save_log writes, so the same refusal applies.
-        util::require_client_writable_type((string) $item->type);
+        util::require_client_writable_log_type((string) $item->type);
 
         // Created under the completion lock, so a save of the same pair cannot add a second row.
         $logid = util::get_or_create_recording_log($cm->id, $USER->id, $item->id, $cm->course);
@@ -1484,9 +1504,9 @@ class actions extends external_api {
            file areas out of the context the record names, so a payload naming another activity's
            context pulled that activity's files into this one — and every other column was inserted
            as the caller wrote it. The rows are re-read here, the source context is resolved from
-           each row's own annotationid rather than from the request, and the caller has to be able
-           to edit that source: copying between activities is the feature, copying out of one you
-           cannot open is not. */
+           each row's own annotationid rather than from the request, and the caller has to pass
+           util::require_import_source_access() for that source: copying between activities is the
+           feature, copying out of one you cannot open is not. */
         $decoded = json_decode($items, true);
         $ids = [];
         foreach (is_array($decoded) ? $decoded : [] as $item) {
@@ -1499,17 +1519,18 @@ class actions extends external_api {
             throw new \moodle_exception('selectinteraction', 'mod_interactivevideo');
         }
         [$insql, $inparams] = $DB->get_in_or_equal($ids, SQL_PARAMS_NAMED);
-        $records = $DB->get_records_select('flexbook_items', "id $insql", $inparams);
+        // Sorted, so that which source is refused first does not depend on the database.
+        $records = $DB->get_records_select('flexbook_items', "id $insql", $inparams, 'id');
 
         $sourcecontexts = [];
         foreach ($records as $record) {
             $instanceid = (int) $record->annotationid;
+            // Every distinct source is asked here, before the copy below writes anything.
             if (!isset($sourcecontexts[$instanceid])) {
-                [, $sourcecontext] = util::resolve_instance_context($instanceid);
-                /* require_capability rather than require_in_context: the destination is the context
-                   this request belongs to, and entering the source's course mid-request would move
-                   $PAGE and $COURSE for everything after it. Authorisation is all that is wanted. */
-                require_capability('mod/flexbook:edit', $sourcecontext);
+                /* Not require_in_context(): the destination is the context this request belongs to,
+                   and entering the source's course mid-request would move $PAGE and $COURSE for
+                   everything after it. The rule asks the same questions without the page. */
+                [, $sourcecontext] = util::require_import_source_access($instanceid);
                 $sourcecontexts[$instanceid] = $sourcecontext->id;
             }
             $record->contextid = $sourcecontexts[$instanceid];

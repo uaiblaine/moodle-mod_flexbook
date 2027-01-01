@@ -33,6 +33,15 @@ class base_form extends \core_form\dynamic_form {
     /** @var \stdClass|null The course module this submission writes to, resolved once. */
     private $targetcm = null;
 
+    /** @var \stdClass|null The stored interaction (id, annotationid, cmid, type) when editing one. */
+    private $targetitem = null;
+
+    /** @var string|null The interaction type, resolved once; see authoritative_type(). */
+    private $targettype = null;
+
+    /** @var string[] Keys of the posted advanced JSON that are never merged into the form data. */
+    private const RESERVED_ADVANCED_KEYS = ['id', 'annotationid', 'cmid', 'courseid', 'contextid', 'type'];
+
     /**
      * The course module this form writes to, resolved from the record rather than from the request.
      *
@@ -55,7 +64,7 @@ class base_form extends \core_form\dynamic_form {
 
         $itemid = (int) $this->optional_param('id', 0, PARAM_INT);
         if ($itemid > 0) {
-            [, $cm] = \mod_flexbook\util::resolve_item_context($itemid);
+            [$this->targetitem, $cm] = \mod_flexbook\util::resolve_item_context($itemid);
             $this->targetcm = $cm;
             return $cm;
         }
@@ -75,7 +84,8 @@ class base_form extends \core_form\dynamic_form {
      *
      * contextid is a stored column, not decoration: the content types prepare and save their file
      * areas against it and the fragment renders pluginfile URLs from it, so a row written with a
-     * foreign context serves its files out of that context.
+     * foreign context serves its files out of that context. The type picks the content type that
+     * renders and grades the row, see authoritative_type().
      *
      * @return array Field name => value, keyed as the flexbook_items columns.
      */
@@ -87,7 +97,37 @@ class base_form extends \core_form\dynamic_form {
             'courseid' => (int) $cm->course,
             // From the course module, not get_context_for_dynamic_submission(), which content types override.
             'contextid' => (int) \context_module::instance($cm->id)->id,
+            'type' => $this->authoritative_type(),
         ];
+    }
+
+    /**
+     * The interaction type this form writes, never the one the browser posted.
+     *
+     * Editing, the stored row's type: only the form registered for that type may open the row
+     * ({@see self::require_registered_form()}), and process_dynamic_submission() writes this type again
+     * after a content type's own get_data() has run, so a form cannot turn an interaction into another
+     * type. Creating, the type whose content type declares this form class as its flexbook form. A form
+     * no enabled content type declares gets the empty type, which require_usable_type() refuses on save.
+     *
+     * @return string The interaction type name.
+     */
+    private function authoritative_type(): string {
+        if ($this->targettype === null) {
+            $this->get_target_cm();
+            $this->targettype = '';
+            if ($this->targetitem !== null) {
+                $this->targettype = (string) $this->targetitem->type;
+            } else {
+                foreach (\mod_flexbook\util::get_all_activitytypes_unfiltered() as $properties) {
+                    if (ltrim((string) ($properties['fbform'] ?? ''), '\\') === static::class) {
+                        $this->targettype = (string) $properties['name'];
+                        break;
+                    }
+                }
+            }
+        }
+        return $this->targettype;
     }
 
     /**
@@ -107,7 +147,48 @@ class base_form extends \core_form\dynamic_form {
      * activities, and asked at a module context it reached roles the activity's editor does not.
      */
     protected function check_access_for_dynamic_submission(): void {
-        require_capability('mod/flexbook:edit', $this->get_context_for_dynamic_submission());
+        \mod_flexbook\local\coursestaff::require_staff($this->get_context_for_dynamic_submission(), 'mod/flexbook:edit');
+        $this->require_registered_form();
+    }
+
+    /**
+     * Refuse this class unless it is a content type's form, and on edit the one registered for the row's type.
+     *
+     * The browser names the form class, and every save writes what that class collected: a form of
+     * another type would rewrite the row in its own shape, and this class, which declares no field,
+     * would blank it. Creating, a subclass no content type declares is left to require_usable_type(),
+     * which refuses its empty type on save. Editing a row whose type no enabled content type declares
+     * is left to it as well: get_data() keeps the stored type, which it refuses, so no form can write
+     * that row, and the editor still opens it for a teacher as it did.
+     *
+     * @return void
+     * @throws \moodle_exception nopermissionform, core's refusal of a form class.
+     */
+    protected function require_registered_form(): void {
+        $this->get_target_cm();
+        $refused = static::class === self::class;
+        if (!$refused && $this->targetitem !== null) {
+            $registered = $this->registered_form_class((string) $this->targetitem->type);
+            $refused = $registered !== null && $registered !== static::class;
+        }
+        if ($refused) {
+            throw new \moodle_exception('nopermissionform', 'core_form');
+        }
+    }
+
+    /**
+     * The flexbook form class the content type of an interaction type declares.
+     *
+     * @param string $type The interaction type name.
+     * @return string|null The class name without a leading backslash; null when no enabled content type has that name.
+     */
+    protected function registered_form_class(string $type): ?string {
+        foreach (\mod_flexbook\util::get_all_activitytypes_unfiltered() as $properties) {
+            if ((string) ($properties['name'] ?? '') === $type) {
+                return ltrim((string) ($properties['fbform'] ?? ''), '\\');
+            }
+        }
+        return null;
     }
 
     /**
@@ -147,10 +228,13 @@ class base_form extends \core_form\dynamic_form {
      * Forced here rather than in process_dynamic_submission() because the local_iv* content types
      * reimplement that method without calling parent and write what get_data() returns: this is
      * the one join point every form shares. The content bank check repeats validation() as a
-     * backstop for a content type whose validation() does not call parent.
+     * backstop for a content type whose validation() does not call parent. The id is the resolved
+     * interaction's (0 when creating), never the posted text. The type is the derived
+     * one, so the usable-type check here refuses a disabled or unactivated type on every save path.
      *
      * @return \stdClass|null The submitted data, or null when the form did not validate.
-     * @throws \moodle_exception When the data newly names a content bank item this course may not use.
+     * @throws \moodle_exception When the type is not one the site may use, or the data newly names a
+     *     content bank item this course may not use.
      */
     public function get_data() {
         $data = parent::get_data();
@@ -160,6 +244,10 @@ class base_form extends \core_form\dynamic_form {
         foreach ($this->authoritative_fields() as $field => $value) {
             $data->{$field} = $value;
         }
+        /* The id is the stored row's, or 0 when creating: the hidden field is PARAM_RAW and the content types
+           that write get_data()->id directly would otherwise take what the browser posted. */
+        $data->id = $this->targetitem !== null ? (int) $this->targetitem->id : 0;
+        \mod_flexbook\util::require_usable_type($data->type);
         if ($this->is_unusable_new_content($data->contentid ?? 0)) {
             throw new \moodle_exception('invalidcontentid', 'ivplugin_contentbank');
         }
@@ -191,7 +279,6 @@ class base_form extends \core_form\dynamic_form {
         }
         $data->contentform = $this->optional_param('content', '', PARAM_RAW);
         $data->iframeurl = $this->optional_param('iframeurl', '', PARAM_TEXT);
-        $data->type = $this->optional_param('type', 'richtext', PARAM_TEXT);
         $data->contentid = $this->optional_param('contentid', null, PARAM_INT);
         $data->completiontracking = $this->optional_param('completiontracking', null, PARAM_TEXT);
         $data->xp = $this->optional_param('xp', null, PARAM_INT);
@@ -239,9 +326,17 @@ class base_form extends \core_form\dynamic_form {
         // Advanced settings: is a single field that contains all the advanced settings.
         if (is_object($advancedsettings)) {
             foreach ($advancedsettings as $key => $value) {
-                $data->{$key} = $value;
+                if (!in_array((string) $key, self::RESERVED_ADVANCED_KEYS, true)) {
+                    $data->{$key} = $value;
+                }
             }
         }
+        /* The posted JSON is the browser's, and the content types prepare their draft areas from
+           $data->contextid and $data->id right after this: only the derived values may reach them. */
+        foreach ($this->authoritative_fields() as $field => $value) {
+            $data->{$field} = $value;
+        }
+        $data->id = $this->targetitem !== null ? (int) $this->targetitem->id : 0;
         // Prefilled against the activity the form was authorised for, not the posted annotationid.
         $data = \mod_interactivevideo\local\outcome_mapping::flatten_for_form(
             $data,
@@ -451,6 +546,10 @@ class base_form extends \core_form\dynamic_form {
         global $DB;
         // We're going to submit the data to database. If id is not 0, we're updating an existing record.
         $fromform = $this->get_data();
+        /* Pinned again here because a content type's get_data() runs after the parent's and may set them:
+           the row written is the one authorised, and keeps its type. */
+        $fromform->id = $this->targetitem !== null ? (int) $this->targetitem->id : 0;
+        $fromform->type = $this->authoritative_type();
         $fromform = $this->pre_processing_data($fromform);
         $fromform->advanced = $this->process_advanced_settings($fromform);
 

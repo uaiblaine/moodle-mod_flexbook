@@ -26,14 +26,19 @@ defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'mod_flexbook';
 $plugin->release      = '1.7.1+';
-$plugin->version      = 2026110903;
+$plugin->version      = 2026110904;
 $plugin->requires = 2024100700;
 $plugin->supported = [405, 502];
 $plugin->maturity = MATURITY_STABLE;
 $plugin->dependencies = [
-    // Upstream 1.7.1 raised its own floor to its IV 2.5.1, but nothing this line took from 1.7.1 calls into IV, so the
-    // frozen IV line still qualifies. The floor is the fork's merge of Interactive Video 2.4, which ships the
-    // mod_interactivevideo/sound module:
+    // The floor is the release of the fork's 4.5-5.2 line that ships \mod_interactivevideo\local\report_field_visibility and
+    // the one-argument report_rows::email_shown(), which util::get_report_data_by_group() and the report descriptor
+    // call. The same line brought, just before, \mod_interactivevideo\local\public_link, which
+    // flexbook_pluginfile_resolve() asks to verify a signed link to the public area, group_visibility, which
+    // \mod_flexbook\util::learner_in_visible_group() reads, and is_log_owned_type() and
+    // require_client_writable_log_type(), which \mod_flexbook\util inherits: save_log, upload_recording and
+    // save_progress leave the log rows of a type that declares $ownslog to that type's own services. Before that,
+    // it was the fork's merge of Interactive Video 2.4, which ships the mod_interactivevideo/sound module:
     // 1.6.1's player (view.js) and interaction editor (interactions.js) take their sound effects from its
     // effects(), including the undo sound the content types' mark-undone plays (type/base.js), in place of the
     // sounds/*.mp3 files 2.4 deleted. Nothing else 1.6.1 adds calls into 2.4: the cover's and the launch popup's
@@ -54,5 +59,5 @@ $plugin->dependencies = [
     // which 1.5 calls. It also covers the earlier reasons for raising it: read_from_primary() and
     // pin_tables_to_primary(), which custom_completion inherits through \mod_flexbook\util, and
     // contenttype_activation::is_paid(), which resolve_activation_fields() calls.
-    'mod_interactivevideo' => 2026111001,
+    'mod_interactivevideo' => 2026111109,
 ];
