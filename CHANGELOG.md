@@ -4,7 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-Needs Interactive Video `2026122401`.
+Needs Interactive Video `2027010102`.
+
+### Security (version `2027010101`)
+
+- **The report's search no longer reads a learner's text as HTML.** A custom profile field a learner can edit was handed to the
+  search as written.
+
+### Fixed (version `2027010101`)
+
+- **A pack with two content bank items of one file name is imported.** The second one stopped the whole import.
+- A refused action says so in a sentence. It showed `error/nopermission`.
 
 ### Fixed (version `2027010100`)
 

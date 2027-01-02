@@ -440,7 +440,7 @@ class util extends \interactivevideo_util {
             'flexbook_completion'
         );
         if (!$item) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo', '', $context->id);
         }
 
         $displayoptions = json_decode((string) $displayoptions, true) ?: [];
@@ -455,12 +455,12 @@ class util extends \interactivevideo_util {
 
         // The player shows no delete control on an interaction without automatic completion.
         if (empty($item->hascompletion) || in_array($item->completiontracking, ['manual', 'none'], true)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo', '', $context->id);
         }
 
         $advanced = json_decode((string) $item->advanced, true);
         if (!is_array($advanced)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo', '', $context->id);
         }
         $setting = $completed ? 'deleteaftercomplete' : 'deletebeforecomplete';
         if (!empty($advanced[$setting])) {
@@ -468,7 +468,7 @@ class util extends \interactivevideo_util {
         }
         // After the player's own un-mark: see the docblock.
         if (empty($advanced['deleteaftercomplete']) || $stillcompleted) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo', '', $context->id);
         }
     }
 
@@ -1651,7 +1651,9 @@ class util extends \interactivevideo_util {
                         continue;
                     }
                     if ($item->type === 'contentbank') {
-                        $uploaded->rename($uploaded->get_filepath(), $filename);
+                        /* Into a folder of this interaction's own: two items of one pack may share a file name, and
+                           a second rename to the same path in the unpacked files would fail the import. */
+                        $uploaded->rename('/' . $item->id . '/', $filename);
                         $contentbank = new \core_contentbank\contentbank();
                         if (!self::may_create_content_from_file($contentbank, $coursecontext, $uploaded)) {
                             continue;
@@ -2459,7 +2461,7 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('invalidrecord', 'error', '', 'flexbook_completion');
         }
         if ($requireuserid !== null && (int) $record->userid !== (int) $requireuserid) {
-            throw new \moodle_exception('nopermission', 'error');
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo');
         }
         return $record;
     }

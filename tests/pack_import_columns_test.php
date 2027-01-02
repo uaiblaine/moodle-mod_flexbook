@@ -527,4 +527,34 @@ final class pack_import_columns_test extends \advanced_testcase {
         );
         $this->assertSame(['mine.txt'], array_values(array_map(fn($file) => $file->get_filename(), $stored)));
     }
+
+    /**
+     * Two content bank interactions of one pack whose items share a file name are both imported.
+     *
+     * The export keeps the packed files apart by a prefix and gives each item its own file name back, which two
+     * items of one activity can share.
+     *
+     * @return void
+     */
+    public function test_two_items_sharing_a_file_name_are_both_imported(): void {
+        global $CFG, $DB;
+        $h5p = file_get_contents($CFG->dirroot . '/h5p/tests/fixtures/filltheblanks.h5p');
+        $flexbook = $this->create_flexbook();
+        $item = fn(int $id) => $this->row(['id' => $id, 'type' => 'contentbank', 'files' => [
+            ['area' => 'content', 'filename' => 'blanks.h5p', 'formattedfilename' => '$$' . $id . '$$blanks.h5p'],
+        ]]);
+
+        $result = $this->import_rows($flexbook, [$item(5), $item(6)], [
+            '$$5$$blanks.h5p' => [$h5p],
+            '$$6$$blanks.h5p' => [$h5p],
+        ]);
+
+        $this->assertCount(2, $result['items']);
+        $contentids = $DB->get_fieldset_select('flexbook_items', 'contentid', 'annotationid = ?', [$flexbook->id]);
+        $this->assertCount(2, array_unique(array_filter($contentids)), 'each interaction names an item of its own');
+        $this->assertSame(2, $DB->count_records('contentbank_content', [
+            'contextid' => \context_course::instance($flexbook->courseid)->id,
+            'name' => 'blanks.h5p',
+        ]));
+    }
 }
