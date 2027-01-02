@@ -26,14 +26,16 @@ defined('MOODLE_INTERNAL') || die();
 
 $plugin->component    = 'mod_flexbook';
 $plugin->release      = '1.7.1+';
-$plugin->version      = 2027010100;
+$plugin->version      = 2027010101;
 $plugin->requires = 2026100501;   // Requires Moodle 5.3.1 or later, as mod_interactivevideo does.
 $plugin->supported = [503, 503];  // Supported on Moodle 5.3 only.
 $plugin->maturity = MATURITY_STABLE;
 $plugin->dependencies = [
-    // The fork's release whose report_helper::gradable_xp() counts the share answered of what an interaction is worth now,
-    // which \mod_flexbook\util::sum_completed_xp() asks, and whose chapter type leads on the way the player says it is
-    // going. Before that, it was the release that ships the mod_interactivevideo/bsplugin module, which every script here
+    // The fork's release that ships the nopermission string, which every refusal under that code is raised with here.
+    // Before that, it was the release whose report_helper::gradable_xp() counts the share answered of what an
+    // interaction is worth now, which \mod_flexbook\util::sum_completed_xp() asks, and whose chapter type leads on the way
+    // the player says it is going. Before that, it was the release that ships the mod_interactivevideo/bsplugin module,
+    // which every script here
     // calls instead of Bootstrap's jQuery interface, and what a page or a report that cannot be loaded says. Before that, it was
     // the fork's release that ships \mod_interactivevideo\local\learner_results, whose lock
     // \mod_flexbook\local\learner_results writes the grade, the outcomes and the completion under. Before that, it was
@@ -77,5 +79,5 @@ $plugin->dependencies = [
     // which 1.5 calls. It also covers the earlier reasons for raising it: read_from_primary() and
     // pin_tables_to_primary(), which custom_completion inherits through \mod_flexbook\util, and
     // contenttype_activation::is_paid(), which resolve_activation_fields() calls.
-    'mod_interactivevideo' => 2026122401,
+    'mod_interactivevideo' => 2027010102,
 ];

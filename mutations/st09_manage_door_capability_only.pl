@@ -5,7 +5,7 @@ BEGIN {
     }~;
     $to = q~        self::validate_context($context);
         if (!has_capability('mod/flexbook:manage', $context)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo', '', $context->id);
         }
     }~;
 }

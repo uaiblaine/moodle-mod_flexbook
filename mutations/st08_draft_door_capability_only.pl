@@ -8,7 +8,7 @@ BEGIN {
      * Validate manage permission~;
     $to = q~        self::validate_context($context);
         if (!has_capability('mod/flexbook:edit', $context)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo', '', $context->id);
         }
     }
 
