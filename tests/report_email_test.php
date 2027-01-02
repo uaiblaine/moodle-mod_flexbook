@@ -27,9 +27,9 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/flexbook_fixture.php'
 /**
  * The report sends a learner's email address only to a viewer who may read it, and searches it only then.
  *
- * The viewer is an editing teacher. The address is shown when it is a report field, or an identity field
- * (showuseridentity) the teacher may see (moodle/site:viewuseridentity); each case that hides it has a
- * control differing from it by one of those and showing it. Both ways the report loads its rows are read:
+ * The viewer is an editing teacher. The address is shown only as an identity field (showuseridentity) the
+ * teacher may see (moodle/site:viewuseridentity); choosing it as a report field grants nothing. Each case that
+ * hides it has a control differing from it by one of those and showing it. Both ways the report loads its rows are read:
  * the whole population through mod_flexbook_get_report_data, and one page, with its search, through
  * mod_flexbook_get_report_page. Metadata stays in docblocks: the plugin still supports 4.5, whose
  * moodle-cs cannot read attributes.
@@ -143,15 +143,22 @@ final class report_email_test extends \advanced_testcase {
     }
 
     /**
-     * A report field is shown and searched even to a teacher who may not see identity fields.
+     * A report field grants nothing: a teacher who may not see identity fields gets no address and no search on it.
+     *
+     * The control is the same teacher with the capability.
      *
      * @return void
      */
-    public function test_email_as_a_report_field_is_shown_and_searched(): void {
-        $this->viewer('email', false);
+    public function test_email_as_a_report_field_grants_nothing(): void {
+        $this->viewer('email', true);
         $this->assertSame('dora.dias@example.com', $this->client_row()['email']);
         $this->assertSame('dora.dias@example.com', $this->page()['data'][0]['email']);
         $this->assertSame(1, $this->page('dora.dias@')['recordsFiltered']);
+
+        $this->viewer('email', false);
+        $this->assertArrayNotHasKey('email', $this->client_row());
+        $this->assertNull($this->page()['data'][0]['email']);
+        $this->assertSame(0, $this->page('dora.dias@')['recordsFiltered']);
     }
 
     /**
@@ -164,7 +171,7 @@ final class report_email_test extends \advanced_testcase {
         $row = $this->client_row();
         $this->assertArrayNotHasKey('email', $row);
         $this->assertStringNotContainsString('dora.dias', json_encode($row));
-        $this->assertNotEmpty($row['picture'], 'the picture is still drawn');
+        $this->assertSame('DD', $row['initials'], 'the picture is still drawn');
         $page = $this->page();
         $this->assertNull($page['data'][0]['email']);
         $this->assertStringNotContainsString('dora.dias', json_encode($page));

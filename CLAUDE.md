@@ -546,7 +546,8 @@ section and merge commit `14fd48d`, branch `sync/upstream-1.7.1`). Version `2026
 `requires` and `supported` stay; the `mod_interactivevideo` floor stays `2026111001` (nothing taken calls into IV,
 and upstream's `2026121000` is above the frozen IV line). Only where this line differs from master's merge:
 
-- **No staff rule and no groups here.** `util::require_user_access()` is a bare `require_capability()` (default
+- **No staff rule and no groups at the time of this merge** (they came with the security port, next section).
+  `util::require_user_access()` is a bare `require_capability()` (default
   "View report") on this line, and `actions::require_in_context()` a bare `has_capability()`. Upstream's
   "Edit report" for writes for another user (save_progress, save_interaction_data, save_log) is therefore the only
   thing between a report reader and a learner's progress, and was taken; `resolve_target_userid()` delegates to
@@ -560,7 +561,7 @@ and upstream's `2026121000` is above the frozen IV line). Only where this line d
   hybrid, the frozen head with upstream's loop body reading an undefined `$cm` and `$context`. Both restored to the
   frozen side; `actions::import_items()` already reloads every row and asks "Edit Flexbook" on each source
   activity (resolved from `annotationid`), which is upstream's source rule.
-- **Not on this line, and not supplied by upstream either:** master's later fork guards (base_form's type and id
+- **Not on this line at the time, and not supplied by upstream either:** master's later fork guards (base_form's type and id
   pinning and registered-form check, `coursestaff`, `require_learner_in_visible_group()`,
   `require_own_withdrawal_allowed()`, `require_import_source_access()`). Upstream's 1.6.2 does not cover them, so
   this merge neither adds nor removes them.
@@ -572,6 +573,22 @@ and upstream's `2026121000` is above the frozen IV line). Only where this line d
 - `tests/scope_test.php` is master's adaptation with its attributes turned into class-level `@covers` tags.
 - Upstream's 0ab6408 (comments off `if` lines) was lost in `lib.php`'s conflict, which kept this side, and the
   current moodle-cs refuses the same shape in `util::save_progress()`: both comments moved above their `if`.
+
+## The security rules taken from master
+
+The rules of master's pull requests #43 to #73 that this line's code needed, without the features around them. Gates in
+`mutations/frozen_security.conf`. What differs from master, so nobody "restores" it by a merge:
+
+- **A staff capability is asked through `\mod_flexbook\local\coursestaff`**, never `has_capability()` alone;
+  `tests/every_staff_door_test.php` reads every production file for a bare one. Groups: `util::require_user_access()` and
+  `require_learner_in_visible_group()`, whose rule is Interactive Video's `group_visibility`.
+- **An un-mark leaves no tombstone here**, unlike master: the detail goes, as it always did on this line. The dated
+  tombstone exists for master's merge of duplicate rows, which weighs it; this line's `completion_reconciler` does not, so
+  a merge of a learner's duplicate rows can bring a cleared interaction back.
+- **`util::import_unpacked()` exists only here.** Master unpacks a pack into the importer's drafts too, inline, and brings a
+  video page's video through Interactive Video's save guard, which the 4.5-5.2 line of that plugin does not have.
+- **The public area opens with a link signed for `mod_flexbook`** (`\mod_interactivevideo\local\public_link`) or a login; a
+  content type that hands an unsigned address to an online viewer shows the viewer the login page.
 
 ## Known gaps
 

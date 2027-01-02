@@ -25,8 +25,13 @@ Flexbook's rows are arrays on the payload paths: the type receives an object and
 result back into an array. A learner gets no row whose type no enabled content type declares, and an
 empty render for one. `id`, `type`, `annotationid`, `cmid` and `contextid` are copied back from the
 stored row after the projection, and a server-graded type with no `learner_item()` makes the payload
-throw rather than send its rows whole. The editor page (`interactions.php`) requires `mod/flexbook:edit`;
-`import_items` requires it on the source activity as well. The report (`report.php`) sends the stored
+throw rather than send its rows whole. The editor page (`interactions.php`) requires `mod/flexbook:edit`.
+`import_items` asks `util::require_import_source_access()` of every source activity before it copies anything:
+the caller may enter the source course (an active enrolment, or a role that views the course without one), sees
+the activity (`uservisible`, so a hidden or restricted one is refused) and holds `mod/flexbook:edit` on it. The
+capability alone is not the rule, because core keeps a role after the enrolment that gave it is suspended or
+ends. `mod_interactivevideo` keeps the same rule for its import, and `tests/import_source_rule_test.php` asks
+both about the same callers. The report (`report.php`) sends the stored
 rows, answer keys included, to every `mod/flexbook:viewreport` holder (manager and editingteacher by
 default): **granting `:viewreport` without `:edit` to a learner-like role exposes the keys.**
 
@@ -41,6 +46,9 @@ default): **granting `:viewreport` without `:edit` to a learner-like role expose
   switching a grading type off would make its interactions writable from the browser.
 - A learner's `mod_flexbook_delete_own_completion_data`, where the activity offers it, still withdraws
   a server-graded completion. It can only lose the learner their own grade.
+- The same clear refuses an interaction whose type keeps its own log rows (`is_log_owned_type()` on the
+  stored type) with `moodle_exception('ownedlogitem', 'mod_flexbook')`: its records are withdrawn through
+  the type's own services, or by a grader's `mod_flexbook_delete_completion_data`.
 - `\mod_flexbook\util::record_graded_completion(int $cmid, int $userid, int $itemid, array $detail,
   string $logdetails, bool $markdone = true, bool $replace = false): \stdClass` overrides the parent's.
   `$replace` is the parent's "last attempt counts" switch; Flexbook has no XP floor, so every write
@@ -57,3 +65,21 @@ default): **granting `:viewreport` without `:edit` to a learner-like role expose
   once every reachable interaction is completed (the client path still takes the client's flag).
 - A client save's clamped XP now also recomputes the detail's `percent` and patches its `reportView`,
   which `mod_interactivevideo` already did and Flexbook did not.
+
+## Types that keep their own log rows: `$ownslog`
+
+A content type that keeps its own records in `flexbook_log` (told apart by `char1`) and validates them
+in its own services declares `public $ownslog = true;` on its main class, as described in the parent's
+document. `is_log_owned_type()` and `require_client_writable_log_type()` are inherited from the parent
+and resolve through this class's handler lookup. For an interaction of such a type, deciding from the
+stored row's type:
+
+- `mod_flexbook_save_log` and `mod_flexbook_upload_recording` refuse it with
+  `moodle_exception('ownedlogitem', 'mod_flexbook')`, after everything `require_client_writable_type()`
+  refuses.
+- A client `save_progress` (mark-done or un-mark) saves the completion as usual, an un-mark of a completed
+  interaction under the rule of the learner's own clear as for any type, and skips the log block whole: no
+  row is inserted, none is overwritten with the posted type and details, and an un-mark deletes none.
+
+Not changed: `record_graded_completion()` still writes and withdraws the log row a grader hands it, and
+the teacher's clears, the progress deletes and privacy erasure still delete the rows and their files.

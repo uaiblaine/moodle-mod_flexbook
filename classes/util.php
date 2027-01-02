@@ -222,23 +222,103 @@ class util extends \interactivevideo_util {
     }
 
     /**
+     * Resolve the source activity of a paste and require that the caller may copy out of it.
+     *
+     * A paste copies whole rows and their files, answer keys included, so three things are asked of the
+     * source, in this order: the caller may edit it as staff, entering its course
+     * ({@see \mod_flexbook\local\coursestaff::require_staff()}), and sees the activity. The capability
+     * alone is not the rule. Core keeps a role assignment when the enrolment that gave it is suspended or ends,
+     * so it still answers yes for an editor who can no longer open the course, and it never looks at whether
+     * the activity is hidden from the caller or behind a restriction. Nor is can_access_course(): in a course
+     * with a password-less guest method it lets that editor back in as a temporary guest.
+     *
+     * require_login() on the source would ask the first two, but it sets the page's course and course
+     * module, which the request has already done for the destination; these calls leave $PAGE alone.
+     *
+     * Overrides the host's method of the same name, which resolves an Interactive Video instance and asks
+     * that module's capability. The rule is otherwise the same and has to stay so:
+     * tests/import_source_rule_test.php asks both about the same callers.
+     *
+     * @param int $sourceinstance The source flexbook instance id.
+     * @return array The source's course module record and its module context.
+     * @throws \require_login_exception When the caller has no active way into the source course as staff.
+     * @throws \moodle_exception activityiscurrentlyhidden when the caller cannot see the source activity.
+     * @throws \required_capability_exception When the caller may not edit the source activity.
+     */
+    public static function require_import_source_access($sourceinstance): array {
+        global $USER;
+        [$sourcecm, $sourcecontext] = self::resolve_instance_context($sourceinstance);
+        // The capability, then the course as staff, then the activity: the order of Interactive Video's twin, so both
+        // answer every caller alike. The course half is the staff one, not can_access_course(): a password-less guest
+        // method would let back in an editor whose own enrolment in the source has lapsed.
+        \mod_flexbook\local\coursestaff::require_staff($sourcecontext, 'mod/flexbook:edit');
+        $cminfo = get_fast_modinfo($sourcecm->course, (int) $USER->id)->get_cm($sourcecm->id);
+        if (!$cminfo->uservisible) {
+            throw new \moodle_exception('activityiscurrentlyhidden');
+        }
+        return [$sourcecm, $sourcecontext];
+    }
+
+    /**
      * Require that the caller may act on another user's data in this activity.
      *
      * Acting on your own data is always allowed. Anything else needs the plugin's own report
      * capability, and fails loudly: silently substituting the caller's own id would send a write
      * meant for one learner to another learner's record.
      *
+     * Under separate groups the other user must also be one the caller may see
+     * ({@see self::require_learner_in_visible_group()}).
+     *
      * @param int $userid The user whose data is being touched.
      * @param \context $context The module context of the activity.
      * @param string $capability The capability required to act on somebody else's data.
      * @return void
+     * @throws \required_capability_exception When the caller lacks the capability.
+     * @throws \require_login_exception When the caller holds it but does not enter the course as staff
+     *         ({@see \mod_flexbook\local\coursestaff::require_staff()}).
+     * @throws \moodle_exception groupnotamember when separate groups hide the user from the caller.
      */
     public static function require_user_access($userid, $context, $capability = 'mod/flexbook:viewreport') {
         global $USER;
         if ((int) $userid === (int) $USER->id) {
             return;
         }
-        require_capability($capability, $context);
+        \mod_flexbook\local\coursestaff::require_staff($context, $capability);
+        if ($context instanceof \context_module) {
+            self::require_learner_in_visible_group($context, (int) $userid);
+        }
+    }
+
+    /**
+     * Whether the current user may reach a user's data in an activity, as far as groups decide.
+     *
+     * Decides nothing itself: the separate-groups rule has one definition, the host's
+     * {@see \mod_interactivevideo\local\group_visibility::user_visible()}, so the two activities cannot
+     * drift apart. Whether the caller may act on another user at all is a capability, which this does not check.
+     *
+     * @param \context_module $context The activity's module context.
+     * @param int $userid The user whose data is being reached.
+     * @return bool
+     */
+    public static function learner_in_visible_group(\context_module $context, int $userid): bool {
+        return \mod_interactivevideo\local\group_visibility::user_visible($context, $userid);
+    }
+
+    /**
+     * Require that the caller may see a user under the activity's separate groups.
+     *
+     * The user is the owner of the data acted on, so a caller acting on a stored record passes the
+     * record's owner, never a user id the request carried. See {@see self::learner_in_visible_group()}.
+     *
+     * @param \context_module $context The activity's module context.
+     * @param int $targetuserid The user whose data is being reached.
+     * @return void
+     * @throws \moodle_exception groupnotamember when separate groups hide the user from the caller.
+     */
+    public static function require_learner_in_visible_group(\context_module $context, int $targetuserid): void {
+        if (!self::learner_in_visible_group($context, $targetuserid)) {
+            throw new \moodle_exception('groupnotamember', 'group');
+        }
     }
 
     /**
@@ -249,6 +329,15 @@ class util extends \interactivevideo_util {
      * learner, deleteaftercomplete once it is (buildHeaderChrome() in amd/src/type/base.js). Hiding the
      * button is a client decision, so the same rule is applied here. An activity that lets learners
      * delete all their progress (allowdeleteprogress) permits this subset of it too.
+     *
+     * deleteaftercomplete also offers the clear of an interaction the learner's row no longer lists as completed.
+     * The player un-marks the interaction before it asks for the clear (deleteProgress() in amd/src/type/base.js),
+     * and that un-mark can take the activity back to incomplete, where the rule above would read
+     * deletebeforecomplete and refuse the clear the player offered. What is left to clear then is the detail and
+     * the log rows of a completion already withdrawn. The same reading accepts the clear of an interaction never
+     * completed, which is harmless: it has no completion, XP or grade to take away. The un-mark through the save
+     * follows this rule too ({@see require_unmark_allowed()}), so the un-mark the player sends before its clear
+     * is accepted wherever the clear is.
      *
      * @param \stdClass|\cm_info $cm The course module the completion row belongs to.
      * @param int $itemid The interaction whose completion is cleared.
@@ -262,8 +351,8 @@ class util extends \interactivevideo_util {
 
         $context = \context_module::instance($cm->id);
         // From the primary: these rows decide a deletion, and a lagging replica could still offer it.
-        [$item, $displayoptions] = self::read_from_primary(
-            function () use ($DB, $cm, $itemid) {
+        [$item, $displayoptions, $completedlists] = self::read_from_primary(
+            function () use ($DB, $cm, $itemid, $userid) {
                 return [
                     $DB->get_record(
                         'flexbook_items',
@@ -272,13 +361,21 @@ class util extends \interactivevideo_util {
                         IGNORE_MISSING
                     ),
                     $DB->get_field('flexbook', 'displayoptions', ['id' => $cm->instance]),
+                    // Every row of the learner: a duplicate that still lists the interaction keeps it completed.
+                    $DB->get_fieldset_select(
+                        'flexbook_completion',
+                        'completeditems',
+                        'cmid = :cmid AND userid = :userid',
+                        ['cmid' => $cm->id, 'userid' => $userid]
+                    ),
                 ];
             },
             'flexbook_items',
-            'flexbook'
+            'flexbook',
+            'flexbook_completion'
         );
         if (!$item) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo', '', $context->id);
         }
 
         $displayoptions = json_decode((string) $displayoptions, true);
@@ -288,7 +385,7 @@ class util extends \interactivevideo_util {
 
         // The player shows no delete control on an interaction without automatic completion.
         if (empty($item->hascompletion) || in_array($item->completiontracking, ['manual', 'none'], true)) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo', '', $context->id);
         }
 
         // The player's isCompleted: any recorded state other than incomplete, failed included.
@@ -302,10 +399,103 @@ class util extends \interactivevideo_util {
             $completed = (int) $state->completionstate !== COMPLETION_INCOMPLETE;
         }
         $advanced = json_decode((string) $item->advanced, true);
-        $setting = $completed ? 'deleteaftercomplete' : 'deletebeforecomplete';
-        if (!is_array($advanced) || empty($advanced[$setting])) {
-            throw new \moodle_exception('nopermission', 'error', '', $context->id);
+        if (!is_array($advanced)) {
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo', '', $context->id);
         }
+        $setting = $completed ? 'deleteaftercomplete' : 'deletebeforecomplete';
+        if (!empty($advanced[$setting])) {
+            return;
+        }
+        // After the player's own un-mark: see the docblock.
+        $stillcompleted = self::lists_completed_item($completedlists, $itemid);
+        if (empty($advanced['deleteaftercomplete']) || $stillcompleted) {
+            throw new \moodle_exception('nopermission', 'mod_interactivevideo', '', $context->id);
+        }
+    }
+
+    /**
+     * Refuse a learner withdrawing their own completion of one interaction unless they may.
+     *
+     * The one rule of the learner's own clear (delete_own_completion_data()) and of their un-mark through the save
+     * (save_progress()), so the two cannot disagree: whoever may edit the report's completions
+     * (mod/flexbook:editreport) withdraws any, as a teacher's clear does; anyone else as
+     * require_own_item_deletion_allowed() decides from the interaction's settings and the activity's.
+     *
+     * @param \stdClass|\cm_info $cm The course module the completion row belongs to.
+     * @param int $itemid The interaction whose completion is withdrawn.
+     * @param int $userid The learner, the owner of the completion row.
+     * @return void
+     * @throws \moodle_exception nopermission when the activity does not offer it.
+     */
+    public static function require_own_withdrawal_allowed($cm, int $itemid, int $userid): void {
+        if (\mod_flexbook\local\coursestaff::is_staff(\context_module::instance($cm->id), 'mod/flexbook:editreport')) {
+            return;
+        }
+        self::require_own_item_deletion_allowed($cm, $itemid, $userid);
+    }
+
+    /**
+     * Refuse a browser un-mark that withdraws a completion the learner may not withdraw.
+     *
+     * Only an interaction one of the learner's rows lists as completed has a completion to withdraw; an un-mark of
+     * any other changes no completion and is accepted, as the player sends one before every own clear. A manual
+     * interaction's un-mark is the learner's hand toggle, the feature itself. Any other is the withdrawal of a
+     * completion, and follows the learner's own clear ({@see require_own_withdrawal_allowed()}): the player
+     * un-marks an automatic completion only in deleteProgress() (amd/src/type/base.js), under the deletion
+     * setting that drew its clear control, so that un-mark is accepted by the setting that offered it.
+     *
+     * Decided before the completion lock is taken, as the clear decides: a mark-done racing the un-mark can only be
+     * the learner's own, and the un-mark then cancels a completion the learner was making, as not sending it would.
+     *
+     * @param \stdClass $cm The activity's course module.
+     * @param int $itemid The interaction un-marked.
+     * @param int $userid The learner, the owner of the completion row.
+     * @return void
+     * @throws \moodle_exception nopermission when the learner may not withdraw the completion.
+     */
+    private static function require_unmark_allowed(\stdClass $cm, int $itemid, int $userid): void {
+        global $DB;
+        // From the primary, as the clear's rule reads them: a lagging replica could miss the completion.
+        [$tracking, $completedlists] = self::read_from_primary(
+            function () use ($DB, $cm, $itemid, $userid) {
+                return [
+                    $DB->get_field('flexbook_items', 'completiontracking', ['id' => $itemid, 'annotationid' => $cm->instance]),
+                    // Every row of the learner, as the clear reads them: a duplicate that lists it keeps it completed.
+                    $DB->get_fieldset_select(
+                        'flexbook_completion',
+                        'completeditems',
+                        'cmid = :cmid AND userid = :userid',
+                        ['cmid' => $cm->id, 'userid' => $userid]
+                    ),
+                ];
+            },
+            'flexbook_items',
+            'flexbook_completion'
+        );
+        if (!self::lists_completed_item($completedlists, $itemid)) {
+            return;
+        }
+        if ($tracking === 'manual') {
+            return;
+        }
+        self::require_own_withdrawal_allowed($cm, $itemid, $userid);
+    }
+
+    /**
+     * Whether any of a learner's completeditems lists names an interaction.
+     *
+     * @param array $completedlists The completeditems column of each of the learner's rows, as stored.
+     * @param int $itemid The interaction.
+     * @return bool
+     */
+    private static function lists_completed_item(array $completedlists, int $itemid): bool {
+        foreach ($completedlists as $list) {
+            $list = json_decode((string) $list, true);
+            if (is_array($list) && in_array((string) $itemid, array_map('strval', $list), true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -314,7 +504,8 @@ class util extends \interactivevideo_util {
      * Preview is the editor's rehearsal of the book: no view event, no view completion and no
      * progress saved. A learner adding preview=1 to the address would opt out of all three, so the
      * request counts only from someone who may edit the activity, read its reports, or manage the
-     * course's books -- staff capabilities no learner role holds. The same rule as
+     * course's books -- staff capabilities no learner role holds, each counted only for who enters the course
+     * as staff ({@see \mod_flexbook\local\coursestaff::is_staff()}). The same rule as
      * {@see \interactivevideo_util::resolve_preview()}, with this plugin's capabilities.
      *
      * @param bool $requested Whether the request asked for preview mode.
@@ -325,9 +516,9 @@ class util extends \interactivevideo_util {
         if (!$requested) {
             return false;
         }
-        return has_capability('mod/flexbook:edit', $context)
-            || has_capability('mod/flexbook:viewreport', $context)
-            || has_capability('mod/flexbook:manage', $context->get_course_context());
+        $editororreporter = ['mod/flexbook:edit', 'mod/flexbook:viewreport'];
+        return \mod_flexbook\local\coursestaff::is_staff($context, $editororreporter)
+            || \mod_flexbook\local\coursestaff::is_staff($context->get_course_context(), 'mod/flexbook:manage');
     }
 
     /**
@@ -1091,13 +1282,14 @@ class util extends \interactivevideo_util {
      * @param int $afterid Insert after this existing item id, or 0 to append at the end.
      * @return array{items: array, sequence: string, rejected: int} The rejected count is the number of
      *         pack rows dropped because a value could not be stored (see pack_item_record()).
+     * @throws \moodle_exception invalidpack for a file that is not a pack, packtoolarge for one over
+     *     {@see self::pack_limits()}.
      */
     public static function import_pack_from_draft($contextid, $instanceid, $module, $courseid, $draftitemid, $afterid = 0) {
-        global $DB, $USER, $CFG, $PAGE;
+        global $USER, $CFG, $PAGE;
         require_once($CFG->libdir . '/filelib.php');
         $PAGE->set_context(\context::instance_by_id($contextid));
         $usercontextid = \context_user::instance($USER->id)->id;
-        $coursecontext = \context_course::instance($courseid);
         $fs = get_file_storage();
 
         // Locate the uploaded .fbz file in the user draft area.
@@ -1107,27 +1299,101 @@ class util extends \interactivevideo_util {
             throw new \moodle_exception('invaliduploadcontent', 'mod_flexbook');
         }
 
-        // Unpack the archive into the module context.
+        /* Unpack the archive, once its own directory says it is a size worth unpacking, into a draft area of this
+           import's own: two imports into one activity at the same time must not read or delete each other's files,
+           and the files are the importer's until they are copied. The area is removed whatever happens, a failed
+           unpacking included. */
         $packer = get_file_packer('application/zip');
-        $file->extract_to_storage($packer, $contextid, 'mod_flexbook', 'unpacked', $module, '/');
+        self::require_pack_within_limits($file, $packer);
+        $unpackedid = file_get_unused_draft_itemid();
+        try {
+            $file->extract_to_storage($packer, $usercontextid, 'user', 'draft', $unpackedid, '/', $USER->id);
 
-        $jsonfile = $fs->get_file($contextid, 'mod_flexbook', 'unpacked', $module, '/', 'items.json');
-        if (!$jsonfile) {
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
+            $jsonfile = $fs->get_file($usercontextid, 'user', 'draft', $unpackedid, '/', 'items.json');
+            if (!$jsonfile) {
+                throw new \moodle_exception('invalidpack', 'mod_flexbook');
+            }
+
+            $content = str_replace(['&lt;', '&gt;'], ['<', '>'], $jsonfile->get_content());
+            $pack = json_decode($content);
+            if (!is_object($pack) || ($pack->format ?? '') !== 'flexbook' || !is_array($pack->items ?? null)) {
+                throw new \moodle_exception('invalidpack', 'mod_flexbook');
+            }
+            return self::import_unpacked($pack->items, $contextid, $instanceid, $module, $courseid, $unpackedid, $afterid);
+        } finally {
+            self::discard_drafts([$unpackedid]);
+        }
+    }
+
+    /**
+     * The most a pack may hold: entries, and bytes once unpacked.
+     *
+     * An export has no limit of its own and carries one entry per file of every page, long videos included, so the
+     * bounds are far above a real book. Media hardly compresses, so a pack that needs more than the fixed floor is
+     * itself large: the bytes follow its size, and only a small file that declares a huge content is refused.
+     *
+     * @param int $packsize The size of the uploaded file.
+     * @return int[] The entry limit, then the byte limit.
+     */
+    protected static function pack_limits(int $packsize): array {
+        return [5000, max(500 * 1024 * 1024, 10 * $packsize)];
+    }
+
+    /**
+     * Refuse a pack whose directory lists more entries, or more uncompressed bytes, than an import may write.
+     *
+     * The directory is read without unpacking anything, and core's packer refuses an entry longer than the size
+     * declared there, so nothing above the limit reaches the file storage.
+     *
+     * @param \stored_file $file The uploaded pack.
+     * @param \file_packer $packer The packer that would unpack it.
+     * @return void
+     * @throws \moodle_exception invalidpack when the directory cannot be read, packtoolarge over either limit.
+     */
+    protected static function require_pack_within_limits(\stored_file $file, \file_packer $packer): void {
+        [$maxentries, $maxbytes] = static::pack_limits((int) $file->get_filesize());
+        $entries = $file->list_files($packer);
+        if (!is_array($entries)) {
+            // Nothing is known about what unpacking would write, so nothing is unpacked.
             throw new \moodle_exception('invalidpack', 'mod_flexbook');
         }
-
-        $content = str_replace(['&lt;', '&gt;'], ['<', '>'], $jsonfile->get_content());
-        $pack = json_decode($content);
-        if (!is_object($pack) || ($pack->format ?? '') !== 'flexbook' || !isset($pack->items) || !is_array($pack->items)) {
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
-            throw new \moodle_exception('invalidpack', 'mod_flexbook');
+        $bytes = array_sum(array_map(fn($entry) => (int) ($entry->size ?? 0), $entries));
+        if (count($entries) > $maxentries || $bytes > $maxbytes) {
+            throw new \moodle_exception('packtoolarge', 'mod_flexbook', '', (object) [
+                'files' => $maxentries,
+                'size' => display_size($maxbytes),
+            ]);
         }
+    }
+
+    /**
+     * Insert the interactions of an unpacked pack, with their files and content bank items.
+     *
+     * @param array $rows The pack's rows, as decoded.
+     * @param int $contextid Destination module context id.
+     * @param int $instanceid Destination flexbook instance id (annotationid).
+     * @param int $module Destination course module id.
+     * @param int $courseid Destination course id.
+     * @param int $unpackedid The importer's draft area the archive was unpacked into.
+     * @param int $afterid Insert after this existing item id, or 0 to append at the end.
+     * @return array As {@see self::import_pack_from_draft()} returns.
+     */
+    protected static function import_unpacked(
+        array $rows,
+        $contextid,
+        $instanceid,
+        $module,
+        $courseid,
+        int $unpackedid,
+        $afterid
+    ): array {
+        global $DB, $USER;
+        $coursecontext = \context_course::instance($courseid);
+        $fs = get_file_storage();
 
         /* One transaction for the rows: an insert the database refuses must not leave earlier rows behind
            that no sequence lists. The sequence write takes a lock, which core forbids inside a
-           transaction, so it follows the commit and undoes the rows itself when it fails. The unpacked
-           area is removed whatever happens. */
+           transaction, so it follows the commit, and undo_import() deletes the rows when it fails. */
         $copied = [];
         $newids = [];
         $contentids = [];
@@ -1139,7 +1405,7 @@ class util extends \interactivevideo_util {
             $skipped = [];
             // Read at run time: a column a later version adds is accepted from a pack without a code change.
             $columns = $DB->get_columns('flexbook_items');
-            foreach ($pack->items as $item) {
+            foreach ($rows as $item) {
                 $item = (object) $item;
                 // A pack can carry interactions of a content type this site may not use.
                 if (!self::type_is_usable($item->type ?? '')) {
@@ -1173,32 +1439,22 @@ class util extends \interactivevideo_util {
                 $newids[] = (int) $item->id;
 
                 foreach ($packfiles as $packfile) {
-                    $packfile = (object) $packfile;
                     /* The pack is an uploaded file, so its area names are the uploader's choice. Only the
                        interaction's own areas are written: a log area here would attach the file to
-                       whichever learner's answer has this item's id, and the open areas are served
-                       without a session. */
-                    $area = $packfile->area ?? 'content';
+                       whichever learner's answer has this item's id, and the public and poster areas are
+                       not an interaction's to fill. */
+                    $source = self::pack_file($packfile, $unpackedid);
+                    if ($source === null) {
+                        continue;
+                    }
+                    [$area, $filename, $uploaded] = $source;
                     if ($item->type !== 'contentbank' && !in_array($area, self::ITEM_FILEAREAS, true)) {
                         continue;
                     }
-                    $filename = clean_param((string) ($packfile->filename ?? ''), PARAM_FILE);
-                    if ($filename === '') {
-                        continue;
-                    }
-                    $uploaded = $fs->get_file(
-                        $contextid,
-                        'mod_flexbook',
-                        'unpacked',
-                        $module,
-                        '/',
-                        $packfile->formattedfilename
-                    );
-                    if (!$uploaded) {
-                        continue;
-                    }
                     if ($item->type === 'contentbank') {
-                        $uploaded->rename($uploaded->get_filepath(), $filename);
+                        /* Into a folder of this interaction's own: two items of one pack may share a file name, and
+                           a second rename to the same path in the unpacked files would fail the import. */
+                        $uploaded->rename('/' . $item->id . '/', $filename);
                         $contentbank = new \core_contentbank\contentbank();
                         if (!self::may_create_content_from_file($contentbank, $coursecontext, $uploaded)) {
                             continue;
@@ -1236,36 +1492,100 @@ class util extends \interactivevideo_util {
             }
 
             $transaction->allow_commit();
-            try {
-                $sequence = self::append_to_sequence($instanceid, $newids, $afterid);
-            } catch (\Throwable $e) {
-                $DB->delete_records_list('flexbook_items', 'id', $newids);
-                throw $e;
-            }
+            $sequence = self::append_to_sequence($instanceid, $newids, $afterid);
         } catch (\Throwable $e) {
-            // Rolled back with the rows; the files already written for them are not part of it.
-            foreach ($newids as $newid) {
-                foreach (self::ITEM_FILEAREAS as $filearea) {
-                    $fs->delete_area_files($contextid, 'mod_flexbook', $filearea, $newid);
-                }
-            }
-            if (!$transaction->is_disposed()) {
-                try {
-                    $transaction->rollback($e);
-                } catch (\Throwable $rolledback) {
-                    // Rethrown below, after the content bank is cleaned: the rows must be gone first.
-                    unset($rolledback);
-                }
-            }
-            self::discard_pack_content($contentids, $coursecontext);
+            self::undo_import($e, $transaction, $newids, $contentids, (int) $contextid, (int) $courseid);
             throw $e;
-        } finally {
-            $fs->delete_area_files($contextid, 'mod_flexbook', 'unpacked', $module);
         }
 
         self::invalidate_items_cache($module);
 
         return ['items' => array_values($copied), 'sequence' => $sequence, 'rejected' => $rejected];
+    }
+
+    /**
+     * Leave nothing of an import that failed: its rows, their files and the content bank entries it created.
+     *
+     * @param \Throwable $e What failed; the caller throws it again.
+     * @param \moodle_transaction $transaction The transaction of the rows, committed or not.
+     * @param int[] $newids The interactions the import stored.
+     * @param int[] $contentids The content bank entries it created.
+     * @param int $contextid The destination module context id.
+     * @param int $courseid The destination course id.
+     * @return void
+     */
+    protected static function undo_import(
+        \Throwable $e,
+        \moodle_transaction $transaction,
+        array $newids,
+        array $contentids,
+        int $contextid,
+        int $courseid
+    ): void {
+        global $DB;
+        // Files are not part of a rollback.
+        foreach ($newids as $newid) {
+            foreach (self::ITEM_FILEAREAS as $filearea) {
+                get_file_storage()->delete_area_files($contextid, 'mod_flexbook', $filearea, $newid);
+            }
+        }
+        if ($transaction->is_disposed()) {
+            // Committed: what failed is the order, which takes a lock core forbids inside a transaction.
+            $DB->delete_records_list('flexbook_items', 'id', $newids);
+        } else {
+            try {
+                $transaction->rollback($e);
+            } catch (\Throwable $rolledback) {
+                // The caller throws it, after the content bank is cleaned: the rows must be gone first.
+                unset($rolledback);
+            }
+        }
+        self::discard_pack_content($contentids, \context_course::instance($courseid));
+        self::invalidate_items_cache(\context::instance_by_id($contextid)->instanceid);
+    }
+
+    /**
+     * Where one file a pack row lists comes from, and where it goes.
+     *
+     * The pack is an uploaded file, so every name in it is the uploader's: the area is returned for the caller
+     * to check against what it writes, and the filename is cleaned.
+     *
+     * @param mixed $packfile One entry of a pack row's files.
+     * @param int $unpackedid The importer's draft area the archive was unpacked into.
+     * @return array|null The area it names, its cleaned filename and the unpacked file; null when the entry
+     *     names no file or the archive does not carry it.
+     */
+    protected static function pack_file($packfile, int $unpackedid): ?array {
+        global $USER;
+        $packfile = (object) $packfile;
+        $area = $packfile->area ?? 'content';
+        $filename = clean_param((string) ($packfile->filename ?? ''), PARAM_FILE);
+        if ($filename === '') {
+            return null;
+        }
+        $uploaded = get_file_storage()->get_file(
+            \context_user::instance($USER->id)->id,
+            'user',
+            'draft',
+            $unpackedid,
+            '/',
+            (string) ($packfile->formattedfilename ?? '')
+        );
+        return $uploaded ? [$area, $filename, $uploaded] : null;
+    }
+
+    /**
+     * Delete draft areas of the current user's.
+     *
+     * @param array $draftitemids The draft item ids.
+     * @return void
+     */
+    protected static function discard_drafts(array $draftitemids): void {
+        global $USER;
+        $usercontextid = \context_user::instance($USER->id)->id;
+        foreach ($draftitemids as $draftitemid) {
+            get_file_storage()->delete_area_files($usercontextid, 'user', 'draft', (int) $draftitemid);
+        }
     }
 
     /**
@@ -1384,7 +1704,8 @@ class util extends \interactivevideo_util {
      * Whether the current user may add this file to a course's content bank.
      *
      * What create_content_from_file() leaves to its caller: moodle/contentbank:access in the course
-     * and the upload capability of the content type that handles the file. The same check as
+     * and the upload capability of the content type that handles the file, the first asked as staff
+     * ({@see \mod_flexbook\local\coursestaff::is_staff()}): a pack import is an authoring act. The same check as
      * ivplugin_contentbank's own upload path.
      *
      * @param \core_contentbank\contentbank $cb The content bank.
@@ -1397,7 +1718,7 @@ class util extends \interactivevideo_util {
         \context $context,
         \stored_file $file
     ): bool {
-        if (!has_capability('moodle/contentbank:access', $context)) {
+        if (!\mod_flexbook\local\coursestaff::is_staff($context, 'moodle/contentbank:access')) {
             return false;
         }
         $plugin = $cb->get_extension_supporter($cb->get_extension($file->get_filename()), $context);
@@ -1435,8 +1756,9 @@ class util extends \interactivevideo_util {
             return self::require_item_in_context((int) (((object) $item)->id ?? 0), $context);
         }, $items);
 
-        $items = array_map(function ($item) use ($contextid, $fs, $coursecontextid) {
+        $items = array_map(function ($item) use ($contextid, $fs, $coursecontextid, $courseid) {
             $item = (object) $item;
+            $item->id = (int) ($item->id ?? 0);
             $item->files = [];
             foreach (self::ITEM_FILEAREAS as $area) {
                 $areafiles = $fs->get_area_files($contextid, 'mod_flexbook', $area, $item->id, 'id ASC', false);
@@ -1453,9 +1775,14 @@ class util extends \interactivevideo_util {
                     ];
                 }
             }
-            // Content bank files live in the course context.
-            if ($item->type === 'contentbank' && !empty($item->contentid)) {
-                $cbfiles = $fs->get_area_files($coursecontextid, 'contentbank', 'public', $item->contentid);
+            // Content bank files live in the course context. An unlisted item stays out of the package
+            // for anyone the content bank would not show it to.
+            $contentid = (int) ($item->contentid ?? 0);
+            if (
+                ($item->type ?? '') === 'contentbank' && $contentid > 0
+                && \ivplugin_contentbank\main::can_use_content($contentid, (int) $courseid)
+            ) {
+                $cbfiles = $fs->get_area_files($coursecontextid, 'contentbank', 'public', $contentid);
                 foreach ($cbfiles as $file) {
                     if ($file->get_filename() === '.') {
                         continue;
@@ -1503,27 +1830,36 @@ class util extends \interactivevideo_util {
 
         // Build the .fbz archive.
         $zipper = new \zip_packer();
-        $tempzip = tempnam($CFG->tempdir, (string) $cmid) . '.fbz';
-        $archived = [];
-        foreach ($archivefiles as $file) {
-            $name = clean_param('$$' . $file->get_itemid() . '$$' . $file->get_filename(), PARAM_FILE);
-            $archived[$name] = $file;
-        }
-        $archived['items.json'] = $jsonfile;
-        $zipper->archive_to_pathname($archived, $tempzip);
+        // The name tempnam() reserves is a file of its own, so both it and the archive need removing.
+        $tempbase = tempnam($CFG->tempdir, (string) $cmid);
+        $tempzip = $tempbase . '.fbz';
+        try {
+            $archived = [];
+            foreach ($archivefiles as $file) {
+                $name = clean_param('$$' . $file->get_itemid() . '$$' . $file->get_filename(), PARAM_FILE);
+                $archived[$name] = $file;
+            }
+            $archived['items.json'] = $jsonfile;
+            $zipper->archive_to_pathname($archived, $tempzip);
 
-        $zipdraftid = file_get_unused_draft_itemid();
-        $zipinfo = [
-            'contextid' => $usercontext->id,
-            'component' => 'user',
-            'filearea' => 'draft',
-            'itemid' => $zipdraftid,
-            'filepath' => '/',
-            'filename' => $cmid . '.fbz',
-        ];
-        $fs->delete_area_files($usercontext->id, 'user', 'draft', $zipdraftid);
-        $fs->create_file_from_pathname($zipinfo, $tempzip);
-        @unlink($tempzip);
+            $zipdraftid = file_get_unused_draft_itemid();
+            $zipinfo = [
+                'contextid' => $usercontext->id,
+                'component' => 'user',
+                'filearea' => 'draft',
+                'itemid' => $zipdraftid,
+                'filepath' => '/',
+                'filename' => $cmid . '.fbz',
+            ];
+            $fs->delete_area_files($usercontext->id, 'user', 'draft', $zipdraftid);
+            $fs->create_file_from_pathname($zipinfo, $tempzip);
+        } finally {
+            foreach ([$tempzip, $tempbase] as $temppath) {
+                if (is_string($temppath) && file_exists($temppath)) {
+                    unlink($temppath);
+                }
+            }
+        }
 
         return \moodle_url::make_draftfile_url($zipdraftid, '/', $cmid . '.fbz')->out(false);
     }
@@ -1547,7 +1883,10 @@ class util extends \interactivevideo_util {
             $content = $contentbank->get_content_from_id($record->id);
             $contenttype = $content->get_content_type_instance();
             $context = \context::instance_by_id($record->contextid, MUST_EXIST);
-            if (!$contenttype->can_copy($content)) {
+            // The copy is created in the destination course's bank, which can_copy() never looks at.
+            $destinationclass = get_class($contenttype);
+            $destination = new $destinationclass($newcoursecontext);
+            if (!$contenttype->can_copy($content) || !$destination->can_upload()) {
                 return $item;
             }
             $crecord = $content->get_content();
@@ -2125,8 +2464,9 @@ class util extends \interactivevideo_util {
      * @param int $courseid Ignored for storage. The course is resolved from the course module.
      * @return \stdClass The updated progress record.
      * @throws \invalid_parameter_exception When the completion details name no gradable interaction.
-     * @throws \moodle_exception When the interaction's content type is server-graded, or the learner's
-     *      completion lock cannot be acquired.
+     * @throws \moodle_exception When the interaction's content type is server-graded, when an un-mark withdraws
+     *      a completion the learner may not withdraw (nopermission), or when the learner's completion lock
+     *      cannot be acquired.
      */
     public static function save_progress(
         $cmid,
@@ -2144,11 +2484,13 @@ class util extends \interactivevideo_util {
         $updatestate = true,
         $courseid = 0
     ) {
-        $completion = json_decode((string) $completiondetails);
-        $completionid = is_object($completion) && isset($completion->id) ? $completion->id : null;
+        $completion = self::clean_posted_completion_detail(json_decode((string) $completiondetails), time() * 1000);
+        $completionid = $completion !== null ? $completion->id : null;
         $completeditems = json_encode(array_values(self::decode_json_list($completeditems)));
 
-        // If guess user, save progress in the session; otherwise in the database.
+        /* If guess user, save progress in the session; otherwise in the database. The un-mark rule below does not
+           reach this branch: a guest's progress is a copy in their own session cache, which records no completion,
+           grade or log row a withdrawal could take away, and which the session drops when it ends. */
         if ($userid == 1 || isguestuser()) {
             $cache = \cache::make('mod_flexbook', 'fb_progress');
             // First get the progress from the cache.
@@ -2171,7 +2513,7 @@ class util extends \interactivevideo_util {
                     return !is_object($item) || !isset($item->id) || $item->id != $completionid;
                 });
                 if ($markdone) {
-                    $cdetails[] = $completiondetails;
+                    $cdetails[] = json_encode($completion);
                 }
                 $progress['completiondetails'] = json_encode(array_values($cdetails));
             }
@@ -2179,8 +2521,8 @@ class util extends \interactivevideo_util {
             return $progress;
         }
 
-        if (!is_object($completion) || !isset($completion->id) || !is_numeric($completion->id)) {
-            throw new \invalid_parameter_exception('completiondetails must be an object with a numeric id');
+        if ($completion === null) {
+            throw new \invalid_parameter_exception('completiondetails must be an object with a positive integer id');
         }
         $completion->hasDetails = !empty($completion->hasDetails);
 
@@ -2196,7 +2538,15 @@ class util extends \interactivevideo_util {
            which nothing can vouch is not a grading one switched off. Unlike mod_interactivevideo's,
            the completion items here keep disabled types, so this is the only guard. The type comes
            from the stored row; the posted annotationtype only labels the log row. */
-        self::require_client_writable_type($completioninputs['types'][$toggledid]);
+        $storedtype = (string) $completioninputs['types'][$toggledid];
+        self::require_client_writable_type($storedtype);
+
+        /* An un-mark of a completed interaction withdraws the completion, so it follows the learner's own clear.
+           A grader's withdrawal goes through record_graded_completion(), which does not come here. Refused, the
+           save writes nothing. */
+        if (!$markdone) {
+            self::require_unmark_allowed($cm, (int) $toggledid, (int) $userid);
+        }
 
         /* Never trust the XP the client attached to the interaction: clamp it to what the interaction
            is configured to be worth. A detail without one is left alone, because sum_completed_xp()
@@ -2215,7 +2565,12 @@ class util extends \interactivevideo_util {
             (bool) $completed,
             (bool) $updatestate,
             $completioninputs,
-            $cm
+            $cm,
+            // A type that owns its log rows writes them through its own services; the browser's save of
+            // its completion neither creates, overwrites nor deletes them. The stored type decides.
+            !self::is_log_owned_type($storedtype),
+            // An un-mark posted with details withdraws the completion only; the posted flag never deletes log rows.
+            false
         );
     }
 
@@ -2228,6 +2583,43 @@ class util extends \interactivevideo_util {
     private static function decode_json_list($value): array {
         $decoded = json_decode((string) $value);
         return is_array($decoded) ? $decoded : [];
+    }
+
+    /**
+     * The completion detail a browser posted, reduced to what a save may store.
+     *
+     * The id names the interaction and must be a positive integer, an integer or a string of digits as the player
+     * sends it; it is stored as an integer, the form a clear's tombstone and a grader's detail carry. A numeric
+     * timecompleted (milliseconds) is kept but never later than now, and any other one is dropped, never replaced.
+     * deleted and timedeleted go: the tombstone, which the report shows as a teacher's clear, is the server's to
+     * write.
+     *
+     * @param mixed $detail The decoded posted detail.
+     * @param int $nowms The current time in milliseconds.
+     * @return \stdClass|null The detail to store, or null when it is not an object with a positive integer id.
+     */
+    private static function clean_posted_completion_detail($detail, int $nowms): ?\stdClass {
+        if (!is_object($detail) || !isset($detail->id)) {
+            return null;
+        }
+        $id = $detail->id;
+        if (is_string($id) && preg_match('/^[1-9][0-9]*$/', $id)) {
+            $id = (int) $id;
+        }
+        if (!is_int($id) || $id <= 0) {
+            return null;
+        }
+        $detail->id = $id;
+
+        if (property_exists($detail, 'timecompleted')) {
+            if (!is_numeric($detail->timecompleted)) {
+                unset($detail->timecompleted);
+            } else if ((float) $detail->timecompleted > $nowms) {
+                $detail->timecompleted = $nowms;
+            }
+        }
+        unset($detail->deleted, $detail->timedeleted);
+        return $detail;
     }
 
     /**
@@ -2256,6 +2648,34 @@ class util extends \interactivevideo_util {
             }
         }
         return $completioninputs;
+    }
+
+    /**
+     * Whether a learner's stored progress meets the activity's completion rule, as the stored percentage counts it.
+     *
+     * With a threshold the stored percentage decides. Without one, the caller's answer decides when it has one,
+     * and otherwise every reachable interaction must be completed, which an activity with none never is.
+     *
+     * @param array $completioninputs What get_completion_inputs() returned.
+     * @param int $percentage The stored percentage, from calculate_completion_percentage().
+     * @param array $completeditems The completed interaction ids.
+     * @param bool|null $completed Without a threshold, the caller's answer, or null to derive it.
+     * @return bool
+     */
+    private static function meets_completion_rule(
+        array $completioninputs,
+        int $percentage,
+        array $completeditems,
+        ?bool $completed = null
+    ): bool {
+        if ($completioninputs['threshold'] > 0) {
+            return $percentage >= $completioninputs['threshold'];
+        }
+        if ($completed !== null) {
+            return $completed;
+        }
+        return !empty($completioninputs['reachable'])
+            && !array_diff($completioninputs['reachable'], array_map('strval', $completeditems));
     }
 
     /**
@@ -2296,6 +2716,11 @@ class util extends \interactivevideo_util {
      * @param bool $updatestate Whether to update core's activity completion state.
      * @param array $completioninputs What require_gradable_item() returned for the interaction.
      * @param \stdClass $cm The activity's course module.
+     * @param bool $writelog Whether the learner's log row for the interaction is written or deleted; false for
+     *      a browser save of a type that owns its log rows (see is_log_owned_type()).
+     * @param bool $deletelog Whether an un-mark that carries details deletes the learner's log rows for the
+     *      interaction; false for the learner's own un-mark from the browser, which only withdraws the
+     *      completion. Log rows leave through the own clear, a teacher's clear or a grader's withdrawal.
      * @return \stdClass The updated progress record.
      * @throws \moodle_exception When the completion lock cannot be acquired.
      */
@@ -2309,7 +2734,9 @@ class util extends \interactivevideo_util {
         ?bool $completed,
         bool $updatestate,
         array $completioninputs,
-        \stdClass $cm
+        \stdClass $cm,
+        bool $writelog = true,
+        bool $deletelog = true
     ): \stdClass {
         global $DB, $CFG;
 
@@ -2377,15 +2804,12 @@ class util extends \interactivevideo_util {
             /* Derive completeness from the server state rather than the client's snapshot flag, and
                preserve the original completion instant once it has been reached: reports depend
                on it. */
-            $threshold = $completioninputs['threshold'];
-            if ($completed === null) {
-                // A grader has no client snapshot to offer, so without a threshold complete means every reachable one.
-                $completed = !empty($completioninputs['reachable'])
-                    && !array_diff($completioninputs['reachable'], array_map('strval', $storeditems));
-            }
-            $iscomplete = $threshold > 0
-                ? $record->completionpercentage >= $threshold
-                : $completed;
+            $iscomplete = self::meets_completion_rule(
+                $completioninputs,
+                (int) $record->completionpercentage,
+                $storeditems,
+                $completed
+            );
             if ($iscomplete) {
                 if (empty($record->timecompleted)) {
                     $record->timecompleted = time();
@@ -2406,7 +2830,7 @@ class util extends \interactivevideo_util {
 
             // Add/delete details to flexbook_log table.
             // We don't want to query the database if there is no details.
-            if ($completion->hasDetails) {
+            if ($writelog && $completion->hasDetails && ($markdone || $deletelog)) {
                 if (!$markdone) {
                     $DB->delete_records_select('flexbook_log', "annotationid = :annotationid AND userid = :userid", [
                         'annotationid' => $completion->id,
@@ -2562,7 +2986,9 @@ class util extends \interactivevideo_util {
             }
         }
 
-        if ($type === 'peerwork' && $completionid && class_exists(\local_ivpeerwork\score::class)) {
+        // The stored row's type, not the posted one: a forged label must not resync another item's score.
+        $storedtype = (string) ($completioninputs['types'][$toggledid] ?? '');
+        if ($storedtype === 'peerwork' && $completionid && class_exists(\local_ivpeerwork\score::class)) {
             \local_ivpeerwork\score::sync('flexbook', (int) $userid, (int) $completionid);
         }
 
@@ -2640,12 +3066,15 @@ class util extends \interactivevideo_util {
     /**
      * Get report data by group.
      *
-     * A row keeps the learner's email address only for a viewer who may read it: when it is one of the
-     * report fields, or an identity field core shows this viewer (showuseridentity, read under
-     * moodle/site:viewuseridentity). The address is still selected, because the picture rendered here
-     * reads it (a deleted user's test, the Gravatar hash), and dropped once the picture is drawn. The
-     * same rule as {@see \mod_interactivevideo\local\report_rows::email_shown()}, which decides it for
-     * the server-side table; keep the two in step.
+     * The report fields setting is a limit, never a grant: a row carries only the fields the viewer may see
+     * as core decides them ({@see \mod_interactivevideo\local\report_field_visibility}), the same set the
+     * header and the server-side table use. A row keeps the learner's email address only when it is an
+     * identity field core shows this viewer, as
+     * {@see \mod_interactivevideo\local\report_rows::email_shown()} decides it; listing email in the
+     * setting grants nothing. The address is still selected, because the learner's picture reads it
+     * (a deleted user's test, the Gravatar hash), and dropped once the picture is known. The row carries the
+     * fields of that picture, which the page draws with the name escaped
+     * ({@see \mod_interactivevideo\local\report_picture}).
      *
      * @param int $cmid
      * @param int $group
@@ -2654,7 +3083,7 @@ class util extends \interactivevideo_util {
      * @return array
      */
     public static function get_report_data_by_group($cmid, $group, $contextid, $courseid = 0) {
-        global $DB, $OUTPUT, $PAGE, $CFG;
+        global $DB, $PAGE, $CFG;
         require_once($CFG->dirroot . '/user/profile/lib.php');
         require_once($CFG->dirroot . '/user/lib.php');
         $context = \context::instance_by_id($contextid);
@@ -2666,33 +3095,11 @@ class util extends \interactivevideo_util {
         }
         $coursecontext = \context_course::instance($courseid);
 
-        // Prepare user fields using the modern Moodle API.
-        // This handles both core fields and custom profile fields efficiently with joins.
-        $identityfields = get_config('mod_flexbook', 'reportfields');
-        $extrafields = !empty($identityfields) ? explode(',', $identityfields) : [];
-        $extrafields = array_map('strtolower', $extrafields);
-
-        // Fetch custom field metadata once to avoid N+1 queries.
-        $customfieldmetadata = [];
-        if (!empty($extrafields)) {
-            $customfieldshortnames = [];
-            foreach ($extrafields as $field) {
-                if (strpos($field, 'profile_field_') === 0) {
-                    $customfieldshortnames[] = str_replace('profile_field_', '', $field);
-                }
-            }
-            if (!empty($customfieldshortnames)) {
-                [$insql, $inparams] = $DB->get_in_or_equal($customfieldshortnames, SQL_PARAMS_NAMED);
-                $customfieldmetadata = $DB->get_records_select(
-                    'user_info_field',
-                    "shortname $insql",
-                    $inparams,
-                    '',
-                    'shortname, datatype as type, id'
-                );
-                $customfieldmetadata = array_change_key_case($customfieldmetadata, CASE_LOWER);
-            }
-        }
+        // The setting caps the columns; the viewer's rights decide which of them each row carries.
+        $extrafields = \mod_interactivevideo\local\report_field_visibility::filter(
+            \mod_interactivevideo\local\report_rows::report_fields(\mod_flexbook\local\report_descriptor::get()),
+            $context
+        );
 
         // Pre-instantiate field objects and prepare mapping to avoid overhead inside the student loop.
         $fieldobjects = [];
@@ -2700,16 +3107,17 @@ class util extends \interactivevideo_util {
         foreach ($extrafields as $field) {
             if (strpos($field, 'profile_field_') === 0) {
                 $shortname = str_replace('profile_field_', '', $field);
-                $metadata = $customfieldmetadata[$shortname] ?? null;
+                // The setting is lower-cased; the field is found as core finds it, ignoring case.
+                $metadata = profile_get_custom_field_data_by_shortname($shortname, false);
                 if ($metadata) {
                     if (!isset($fieldobjects[$metadata->id])) {
-                        require_once($CFG->dirroot . '/user/profile/field/' . $metadata->type . '/field.class.php');
-                        $classname = 'profile_field_' . $metadata->type;
+                        require_once($CFG->dirroot . '/user/profile/field/' . $metadata->datatype . '/field.class.php');
+                        $classname = 'profile_field_' . $metadata->datatype;
                         $fieldobjects[$metadata->id] = new $classname($metadata->id);
                     }
                     $customfieldmap[$field] = [
                         'shortname' => $shortname,
-                        'type' => $metadata->type,
+                        'type' => $metadata->datatype,
                         'id' => $metadata->id,
                         'lowercased' => strtolower($field),
                     ];
@@ -2719,8 +3127,7 @@ class util extends \interactivevideo_util {
 
         // We use for_userpic() as a base and add identity fields.
         $userfields = \core_user\fields::for_userpic()->with_identity($context)->including(...$extrafields);
-        $showemail = in_array('email', $extrafields, true)
-            || in_array('email', \core_user\fields::get_identity_fields($context, false), true);
+        $showemail = \mod_interactivevideo\local\report_rows::email_shown($context);
         $fieldsql = $userfields->get_sql('u', true, '', '', false);
 
         // Graded roles.
@@ -2768,19 +3175,12 @@ class util extends \interactivevideo_util {
             ? \mod_interactivevideo\local\outcome_mapping::report_ratings('flexbook', $outcomeinstance)
             : [];
 
+        $pictures = new \mod_interactivevideo\local\report_picture($PAGE, $context);
         $records = [];
         $rs = $DB->get_recordset_sql($sql, $params);
         foreach ($rs as $record) {
-            // Render the photo of the user.
-            $userpic = new \user_picture($record);
-            $userpic->link = false;
-            $userpic->includefullname = true;
-            $record->pictureonly = $OUTPUT->render($userpic);
-            $userpic->courseid = $courseid;
-            $userpic->link = true;
-            $userpic->popup = true;
-            $record->picture = $OUTPUT->render($userpic);
             $record->fullname = fullname($record);
+            $pictures->add_to($record, $record->fullname);
             if (!$showemail) {
                 unset($record->email);
             }
@@ -3109,6 +3509,11 @@ class util extends \interactivevideo_util {
     /**
      * Delete completion data.
      *
+     * Clears one interaction from a learner's completion row: the teacher's clear from the report and the
+     * learner's own both come here. The interaction's detail becomes a tombstone, {id, deleted: true}, which
+     * every reader skips as progress. The XP, the percentage and the completion instant follow what is left, the
+     * instant only ever taken away, and core's activity completion is re-derived from the row.
+     *
      * @param int $id
      * @param int $itemid
      * @param int $userid
@@ -3117,7 +3522,7 @@ class util extends \interactivevideo_util {
      * @throws \moodle_exception When the learner's completion lock cannot be acquired.
      */
     public static function delete_completion_data($id, $itemid, $userid, $contextid) {
-        global $DB;
+        global $CFG, $DB;
         $owner = $DB->get_record('flexbook_completion', ['id' => $id], 'id, cmid, userid');
         if (!$owner) {
             return json_encode(['error' => 'Completion record not found']);
@@ -3179,13 +3584,30 @@ class util extends \interactivevideo_util {
                 array_values($completiondetails)
             );
             $inputs = self::get_completion_inputs((int) $owner->cmid);
-            $completion->xp = self::sum_completed_xp(
-                $decodeddetails,
-                json_decode($completion->completeditems) ?: [],
-                $inputs['items']
-            );
+            $remaining = json_decode($completion->completeditems) ?: [];
+            $completion->xp = self::sum_completed_xp($decodeddetails, $remaining, $inputs['items']);
 
-            self::write_owned_completion_fields($completion, ['completeditems', 'completiondetails', 'xp']);
+            /* The percentage and the completion instant follow what is left, as an un-mark's save derives them; left
+               as they were, the report and core's completion would show a completion the learner no longer has. */
+            $completion->completionpercentage = self::calculate_completion_percentage(
+                $remaining,
+                $inputs['items'],
+                $completion->completionpercentage,
+                $inputs['reachable']
+            );
+            /* Only ever taken away: the rule is read under today's threshold, so a row saved under a higher one can
+               meet it here without an instant, and stamping one would award a completion the clear did not earn. */
+            if (!self::meets_completion_rule($inputs, (int) $completion->completionpercentage, $remaining)) {
+                $completion->timecompleted = 0;
+            }
+
+            self::write_owned_completion_fields($completion, [
+                'completeditems',
+                'completiondetails',
+                'xp',
+                'completionpercentage',
+                'timecompleted',
+            ]);
 
             /* Remove the per-item timespent and views. details is one of the columns
                save_interaction_data writes without the lock, so it is written on its own rather than
@@ -3211,17 +3633,31 @@ class util extends \interactivevideo_util {
         self::push_grade_from_xp((int) $owner->cmid, $userid, $earned, $totalmax);
 
         // The interaction no longer counts, so the outcomes it fed are recomputed from what was written.
-        $outcomecm = get_coursemodule_from_id('flexbook', (int) $owner->cmid, 0, false, IGNORE_MISSING);
-        if ($outcomecm) {
+        $cm = get_coursemodule_from_id('flexbook', (int) $owner->cmid, 0, false, IGNORE_MISSING);
+        if ($cm) {
             [$outcomedetails, $outcomecompleted] = \mod_interactivevideo\local\outcome_mapping::decode_progress($completion);
             \mod_interactivevideo\local\outcome_mapping::rate_user(
                 'flexbook',
-                (int) $outcomecm->instance,
+                (int) $cm->instance,
                 $userid,
-                \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $outcomecm->id),
+                \mod_flexbook\local\outcome_source::gradable_items_for_cm((int) $cm->id),
                 $outcomedetails,
                 $outcomecompleted
             );
+
+            /* After the grade, which a grade condition reads: core re-derives the activity's completion from the row
+               written above. UNKNOWN, because a clear only moves a rule away from complete, and a COMPLETE hint lets
+               update_state() exit early on a completion the learner no longer has. */
+            require_once($CFG->libdir . '/completionlib.php');
+            if ((int) $cm->completion === COMPLETION_TRACKING_AUTOMATIC) {
+                // A real course record: completion_info reads its cacherev.
+                $completioninfo = new \completion_info(get_course($cm->course));
+                // For core's read of the stored state it compares against; the plugin's rules route their own.
+                if (self::uses_read_replica()) {
+                    self::pin_tables_to_primary('flexbook_completion', 'course_modules_completion');
+                }
+                $completioninfo->update_state($cm, COMPLETION_UNKNOWN, $userid);
+            }
         }
 
         return json_encode(['id' => $id, 'itemid' => $itemid]);
@@ -3297,7 +3733,7 @@ class util extends \interactivevideo_util {
            by the caller would let anyone holding editreport in any single course override XP for
            every record on the site. */
         [$ownercm, $context] = self::resolve_cm_context($cmid);
-        require_capability('mod/flexbook:editreport', $context);
+        \mod_flexbook\local\coursestaff::require_staff($context, 'mod/flexbook:editreport');
         $contextid = $context->id;
         $courseid = (int) $ownercm->course;
 

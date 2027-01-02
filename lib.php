@@ -412,6 +412,21 @@ function flexbook_is_user_owned_filearea($filearea) {
 }
 
 /**
+ * Whether a file of this area must be sent as an attachment rather than rendered by the browser.
+ *
+ * A file a learner wrote into, or a copy in the public area, served to the online document viewers through a signed
+ * link, would otherwise run as a page of the site for whoever opens it. The content area stays inline because
+ * local_ivhtmlviewer frames it on purpose;
+ * itext1-3, asset, endscreentext and posterimage are authored content that pages render.
+ *
+ * @param string $filearea The file area being served.
+ * @return bool True when the file is sent as an attachment.
+ */
+function flexbook_pluginfile_forcedownload(string $filearea): bool {
+    return flexbook_is_user_owned_filearea($filearea) || $filearea === 'public';
+}
+
+/**
  * Whether the current user may read the files attached to a flexbook log.
  *
  * The course module id confines the log to one activity: without it, a viewreport holder on one
@@ -436,9 +451,13 @@ function flexbook_can_access_log_file($logid, $context, $cmid = 0) {
     if ((int) $log->userid === (int) $USER->id) {
         return true;
     }
-    if (has_capability('mod/flexbook:viewreport', $context)) {
+    if (
+        \mod_flexbook\local\coursestaff::is_staff($context, 'mod/flexbook:viewreport')
+        && \mod_flexbook\util::learner_in_visible_group($context, (int) $log->userid)
+    ) {
         return true;
     }
+    // An allocated peer reviewer is not held to groups: the allocation is the grant.
     if (class_exists(\local_ivpeerwork\access::class)) {
         return \local_ivpeerwork\access::reviewer_can_read('flexbook', (int) $log->id, (int) $USER->id);
     }
@@ -449,12 +468,12 @@ function flexbook_can_access_log_file($logid, $context, $cmid = 0) {
  * The file areas flexbook_pluginfile() serves, and nothing else.
  *
  * Grouped by what the item id means, because that decides who may read them: an interaction's own
- * content, one learner's answer (keyed by log id), the activity's end screen, and the two areas
- * served without a session (the document viewers are external services that fetch these
- * themselves, and the poster image is rendered on the course page). unpacked is absent on purpose:
- * it is the transient extract of an uploaded pack, keyed by course module id, and is never linked.
+ * content, one learner's answer (keyed by log id), the activity's end screen and poster, and the
+ * public copy the online document viewers fetch without a session, which only a signed link opens
+ * that way ({@see \mod_interactivevideo\local\public_link}). unpacked is absent on purpose: it is
+ * the transient extract of an uploaded pack, keyed by course module id, and is never linked.
  *
- * @return array Area name => 'item', 'log', 'instance' or 'open'.
+ * @return array Area name => 'item', 'log', 'instance' or 'public'.
  */
 function flexbook_servable_fileareas(): array {
     return [
@@ -468,8 +487,8 @@ function flexbook_servable_fileareas(): array {
         'text2' => 'log',
         'text3' => 'log',
         'endscreentext' => 'instance',
-        'public' => 'open',
-        'posterimage' => 'open',
+        'public' => 'public',
+        'posterimage' => 'instance',
     ];
 }
 
@@ -479,25 +498,74 @@ function flexbook_servable_fileareas(): array {
  * Everything flexbook_pluginfile() decides, apart from sending: kept separate so the decision can
  * be exercised without the headers and output the sending produces.
  *
+ * Core calls the module's file function for any context of the component, with a course module only
+ * in a module context (file_pluginfile() in lib/filelib.php). The plugin writes one area at course
+ * level, the default end screen classes/form/settings_form.php saves for the course; every other
+ * context level, every other area at course level, and a module context without its course module
+ * are not found before anything reads the course module.
+ *
  * @param \stdClass $course The course object.
- * @param \stdClass $cm The course module object.
- * @param \context $context The mod_flexbook's context.
+ * @param \stdClass|null $cm The course module object, null outside a module context.
+ * @param \context $context The context the file was asked for in.
  * @param string $filearea The name of the file area.
  * @param array $args Extra arguments (itemid, path).
  * @return \stored_file
  * @throws \moodle_exception filenotfound (from send_file_not_found()) when it may not be served.
  */
 function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $args): \stored_file {
-    $kind = flexbook_servable_fileareas()[$filearea] ?? null;
-    if ($kind === null) {
+    if ($context->contextlevel == CONTEXT_COURSE) {
+        /* The course's default end screen, for those who edit the defaults or add a Flexbook from them. No
+           learner page reads the course-level copy: view.php and the course module info rewrite the end screen
+           and the poster in the module context. The poster has no course-level copy, since the defaults form
+           removes its field, so it is not found here. */
+        if ($filearea !== 'endscreentext') {
+            send_file_not_found();
+        }
+        $kind = 'instance';
+        require_login($course, true);
+        // As staff: require_login() admits a teacher whose own enrolment lapsed as a temporary guest wherever guest
+        // access needs no password.
+        \mod_flexbook\local\coursestaff::require_staff($context, ['mod/flexbook:manage', 'mod/flexbook:addinstance']);
+    } else {
+        /* Only a module context reaches the log check below, whose group helper is typed
+           \context_module and which confines the log by the course module's id. */
+        if ($context->contextlevel != CONTEXT_MODULE || empty($cm)) {
+            send_file_not_found();
+        }
+        $kind = flexbook_servable_fileareas()[$filearea] ?? null;
+        if ($kind === null) {
+            send_file_not_found();
+        }
+
+        /* Null without a signature. A signature that does not open this very file now is the not-found answer a
+           missing file gets, never a fall back to the login, so a viewer cannot tell a wrong MAC from an expired one.
+           The component is this module's own: a link mod_interactivevideo signed never opens a file here. */
+        $signed = null;
+        if ($kind === 'public') {
+            $signed = \mod_interactivevideo\local\public_link::verify_request($context, 'mod_flexbook', $args);
+            if ($signed === false) {
+                send_file_not_found();
+            }
+        }
+
+        if ($signed !== true) {
+            require_login($course, true, $cm);
+            /* A second line, not a change of behaviour: require_login() with the course module already
+               refuses a viewer without mod/flexbook:view, because cm_info marks the activity not
+               uservisible when is_user_access_restricted_by_capability() finds no :view, and
+               require_login() then redirects or throws. Asked again so the check stays if the module
+               stops being handed to require_login(). */
+            require_capability('mod/flexbook:view', $context);
+        }
+    }
+
+    /* Item ids are digits. A text that is not is not found rather than read as item 0, which the course's default
+       end screen uses, and the log query never receives it. */
+    $itemid = array_shift($args);
+    if (!is_string($itemid) && !is_int($itemid) || !ctype_digit((string) $itemid)) {
         send_file_not_found();
     }
-
-    if ($kind !== 'open') {
-        require_login($course, true, $cm);
-    }
-
-    $itemid = array_shift($args);
+    $itemid = (int) $itemid;
     $filename = array_pop($args);
     if (!$args) {
         $filepath = '/';
@@ -512,7 +580,8 @@ function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $a
 
     $fs = get_file_storage();
     $file = $fs->get_file($context->id, 'mod_flexbook', $filearea, $itemid, $filepath, $filename);
-    if (!$file) {
+    // A directory entry (the name '.') is not a file to send.
+    if (!$file || $file->is_directory()) {
         send_file_not_found();
     }
     return $file;
@@ -522,8 +591,8 @@ function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $a
  * Serves the files from the mod_flexbook file areas.
  *
  * @param \stdClass $course The course object.
- * @param \stdClass $cm The course module object.
- * @param \context $context The mod_flexbook's context.
+ * @param \stdClass|null $cm The course module object, null outside a module context.
+ * @param \context $context The context the file was asked for in.
  * @param string $filearea The name of the file area.
  * @param array $args Extra arguments (itemid, path).
  * @param bool $forcedownload Whether or not force download.
@@ -532,6 +601,7 @@ function flexbook_pluginfile_resolve($course, $cm, $context, $filearea, array $a
  */
 function flexbook_pluginfile($course, $cm, $context, $filearea, $args, $forcedownload, $options = []) {
     $file = flexbook_pluginfile_resolve($course, $cm, $context, $filearea, $args);
+    $forcedownload = $forcedownload || flexbook_pluginfile_forcedownload($filearea);
     send_stored_file($file, 0, 0, $forcedownload, $options);
 }
 
@@ -548,7 +618,7 @@ function flexbook_extend_settings_navigation($settingsnav, $interactivevideonode
     $page = $settingsnav->get_page();
 
     // Interaction tab.
-    if (has_capability('mod/flexbook:edit', $page->context)) {
+    if (\mod_flexbook\local\coursestaff::is_staff($page->context, 'mod/flexbook:edit')) {
         $interactivevideonode->add(
             get_string('interactions', 'mod_flexbook'),
             new \moodle_url('/mod/flexbook/interactions.php', ['id' => $page->cm->id]),
@@ -560,7 +630,7 @@ function flexbook_extend_settings_navigation($settingsnav, $interactivevideonode
     }
 
     // Report tab.
-    if (has_capability('mod/flexbook:viewreport', $page->context)) {
+    if (\mod_flexbook\local\coursestaff::is_staff($page->context, 'mod/flexbook:viewreport')) {
         $interactivevideonode->add(
             get_string('report', 'mod_flexbook'),
             new \moodle_url('/mod/flexbook/report.php', ['id' => $page->cm->id, 'group' => 0]),
@@ -580,7 +650,7 @@ function flexbook_extend_settings_navigation($settingsnav, $interactivevideonode
  * @param \context $context The context of the course.
  */
 function flexbook_extend_navigation_course(\navigation_node $navigation, \stdClass $course, \context $context) {
-    if (!has_capability('mod/flexbook:manage', $context)) {
+    if (!\mod_flexbook\local\coursestaff::is_staff($context, 'mod/flexbook:manage')) {
         return;
     }
     $url = new moodle_url('/mod/flexbook/manage.php', ['courseid' => $course->id]);
@@ -988,7 +1058,7 @@ function flexbook_output_fragment_getcontent($arg) {
        in their own JS to ask for the draft file area instead of the permanent one while their edit
        form is open. It survives the rebuild, but only for someone who may actually edit here — a
        learner asserting it would otherwise decide a server-side file path for themselves. */
-    $arg['editmode'] = $wantseditmode && has_capability('mod/flexbook:edit', $modulecontext);
+    $arg['editmode'] = $wantseditmode && \mod_flexbook\local\coursestaff::is_staff($modulecontext, 'mod/flexbook:edit');
 
     // The handler comes from the row's own type, through the registry of enabled content types.
     $classmap = [];
@@ -1745,7 +1815,7 @@ function flexbook_output_fragment_format_text($args) {
         }
         require_capability('mod/flexbook:view', $context);
     } else if ($context->contextlevel == CONTEXT_COURSE) {
-        require_capability('mod/flexbook:manage', $context);
+        \mod_flexbook\local\coursestaff::require_staff($context, 'mod/flexbook:manage');
     } else {
         throw new moodle_exception('invalidcontext', 'error');
     }

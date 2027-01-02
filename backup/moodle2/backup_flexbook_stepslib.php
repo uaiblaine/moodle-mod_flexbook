@@ -74,18 +74,25 @@ class backup_flexbook_activity_structure_step extends backup_activity_structure_
 
         // Define sources.
         $flexbook->set_source_table('flexbook', ['id' => backup::VAR_ACTIVITYID]);
+        // We only want the contents that are relevant to the activity, not the whole contentbank. A row that
+        // points at an item elsewhere is kept without its metadata; restore treats it like a missing source item.
         $item->set_source_sql(
             'SELECT fi.*, cc.name as cbname, cc.contextid as cbcontextid,
             cc.contenttype as cbcontenttype, cc.instanceid as cbinstanceid, cc.configdata as cbconfigdata,
             cc.usercreated as cbusercreated, cc.usermodified as cbusermodified, cc.timecreated as cbtimecreated,
             cc.timemodified as cbtimemodified, f.contenthash as cbfilecontenthash
             FROM {flexbook_items} fi
-            LEFT JOIN {contentbank_content} cc ON fi.contentid = cc.id
-            LEFT JOIN {files} f ON fi.contentid = f.itemid AND f.component = \'contentbank\' AND f.filearea = \'public\'
+            LEFT JOIN {contentbank_content} cc ON fi.contentid = cc.id AND cc.contextid = :cbcontextid
+            LEFT JOIN {files} f ON fi.contentid = f.itemid AND f.contextid = cc.contextid
+            AND f.component = \'contentbank\' AND f.filearea = \'public\'
             AND f.mimetype IS NOT NULL
             WHERE fi.annotationid = :annotationid
             ORDER BY fi.id ASC',
-            ['annotationid' => backup::VAR_ACTIVITYID]
+            [
+                'annotationid' => backup::VAR_ACTIVITYID,
+                // Only an item of the activity's own course travels: the package carries that context's files alone.
+                'cbcontextid' => backup_helper::is_sqlparam(context_course::instance($this->task->get_courseid())->id),
+            ]
         );
 
         // Define id annotations.

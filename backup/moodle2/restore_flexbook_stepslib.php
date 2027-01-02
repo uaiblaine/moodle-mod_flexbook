@@ -97,11 +97,11 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
      * The content bank item an interaction points at once restored, or null when there is none.
      *
      * In order: the same file already in the target course's bank (a course restore, whose own
-     * content bank step ran first), an item an earlier interaction of this restore already created,
-     * a new item built from the backup, and the original item where this site still has it and the
-     * restoring user may use it from the target course. Anything else is cleared rather than kept:
-     * an id taken from the backup names whatever item carries that number here, which on another
-     * site is somebody else's.
+     * content bank step ran first) when the restoring user may use that item, an item an earlier
+     * interaction of this restore already created, a new item built from the backup, and the
+     * original item where this site still has it and the restoring user may use it from the target
+     * course. Anything else is cleared rather than kept: an id taken from the backup names whatever
+     * item carries that number here, which on another site is somebody else's.
      *
      * Only an item that lived in the source course's context is rebuilt, because the backup carries
      * the files of that context alone; asking for another context's files throws
@@ -115,18 +115,35 @@ class restore_flexbook_activity_structure_step extends restore_activity_structur
         global $DB;
 
         $coursecontextid = context_course::instance($this->get_courseid())->id;
-        $file = $DB->get_record(
-            'files',
-            [
-                'contenthash' => $data->cbfilecontenthash ?? '',
-                'contextid' => $coursecontextid,
-                'component' => 'contentbank',
-                'filearea' => 'public',
-            ],
-            'itemid',
-            IGNORE_MULTIPLE
-        );
-        if ($file) {
+        // The hash comes from the backup, and the empty string's hash is every directory entry's and every empty
+        // file's, so it names no item; a match is also bound only to an item the restoring user may use. A
+        // refused match falls through to the cases below.
+        $hash = (string) ($data->cbfilecontenthash ?? '');
+        $file = false;
+        if ($hash !== '' && $hash !== sha1('')) {
+            $file = $DB->get_record_select(
+                'files',
+                'contenthash = :contenthash AND contextid = :contextid AND component = :component
+                    AND filearea = :filearea AND filename <> :dir',
+                [
+                    'contenthash' => $hash,
+                    'contextid' => $coursecontextid,
+                    'component' => 'contentbank',
+                    'filearea' => 'public',
+                    'dir' => '.',
+                ],
+                'itemid',
+                IGNORE_MULTIPLE
+            );
+        }
+        if (
+            $file
+            && \ivplugin_contentbank\main::can_use_content(
+                (int) $file->itemid,
+                (int) $this->get_courseid(),
+                (int) $this->task->get_userid()
+            )
+        ) {
             return (int) $file->itemid;
         }
 

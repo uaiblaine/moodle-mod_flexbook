@@ -33,6 +33,8 @@ require_once($CFG->dirroot . '/mod/flexbook/tests/fixtures/unavailable_lock_fact
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \mod_flexbook\util::import_pack_from_draft
  * @covers     \mod_flexbook\util::pack_item_record
+ * @covers     \mod_flexbook\util::pack_limits
+ * @covers     \mod_flexbook\util::require_pack_within_limits
  */
 final class pack_import_columns_test extends \advanced_testcase {
     use flexbook_fixture;
@@ -236,7 +238,7 @@ final class pack_import_columns_test extends \advanced_testcase {
 
     /**
      * An import that fails after its rows were written leaves no rows, no files, no content bank entry
-     * and no unpacked area.
+     * and nothing of the unpacked archive.
      *
      * @return void
      */
@@ -270,7 +272,7 @@ final class pack_import_columns_test extends \advanced_testcase {
 
         $this->assertSame(0, $DB->count_records('flexbook_items', ['annotationid' => $flexbook->id]));
         $this->assertSame(0, $DB->count_records('contentbank_content', ['contextid' => $coursecontextid]));
-        $this->assertTrue($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'unpacked', $flexbook->cmid));
+        $this->assertSame(['pack.fbz'], $this->draft_files(), 'the unpacked files were left in the importer\'s drafts');
         $this->assertTrue($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'content'), 'No item file is left.');
         $this->assertTrue($fs->is_area_empty($coursecontextid, 'contentbank', 'public'), 'No content bank file is left.');
 
@@ -279,5 +281,245 @@ final class pack_import_columns_test extends \advanced_testcase {
         $this->assertCount(2, $result['items']);
         $this->assertSame(1, $DB->count_records('contentbank_content', ['contextid' => $coursecontextid]));
         $this->assertFalse($fs->is_area_empty($flexbook->contextid, 'mod_flexbook', 'content'));
+    }
+
+    /**
+     * The names of the files in the current user's draft areas.
+     *
+     * @return array
+     */
+    private function draft_files(): array {
+        global $DB, $USER;
+        return array_values($DB->get_fieldset_select(
+            'files',
+            'filename',
+            "contextid = :contextid AND component = 'user' AND filearea = 'draft' AND filename <> '.'",
+            ['contextid' => \context_user::instance($USER->id)->id]
+        ));
+    }
+
+    /**
+     * An import unpacks into an area of its own, as the importer's files, and removes it.
+     *
+     * What another import of the same activity has unpacked meanwhile, where this one used to unpack too, is
+     * neither read nor deleted. The control is the import itself, whose file lands and belongs to the importer.
+     *
+     * @return void
+     */
+    public function test_an_import_keeps_to_its_own_unpacked_files(): void {
+        $flexbook = $this->create_flexbook();
+        $teacher = $this->getDataGenerator()->create_and_enrol(get_course($flexbook->courseid), 'editingteacher');
+        $fs = get_file_storage();
+        $other = [
+            'contextid' => $flexbook->contextid,
+            'component' => 'mod_flexbook',
+            'filearea' => 'unpacked',
+            'itemid' => $flexbook->cmid,
+            'filepath' => '/',
+            'filename' => '$$5$$other.txt',
+        ];
+        $fs->create_file_from_string($other, 'another import');
+        $this->setUser($teacher);
+
+        $result = $this->import_rows($flexbook, [$this->row(['files' => [
+            ['area' => 'content', 'filename' => 'page.txt', 'formattedfilename' => '$$5$$page.txt'],
+            ['area' => 'content', 'filename' => 'other.txt', 'formattedfilename' => '$$5$$other.txt'],
+        ]])], ['$$5$$page.txt' => ['mine']]);
+
+        $itemid = (int) $result['items'][0]->id;
+        $file = $fs->get_file($flexbook->contextid, 'mod_flexbook', 'content', $itemid, '/', 'page.txt');
+        $this->assertNotFalse($file, 'control: the file of the pack was not imported');
+        $this->assertSame('mine', $file->get_content());
+        $this->assertSame((int) $teacher->id, (int) $file->get_userid(), 'the file is not the importer\'s');
+        $this->assertFalse(
+            $fs->file_exists($flexbook->contextid, 'mod_flexbook', 'content', $itemid, '/', 'other.txt'),
+            'a file another import unpacked was read'
+        );
+        $this->assertTrue($fs->file_exists(...array_values($other)), 'a file another import unpacked was deleted');
+        $this->assertSame(['pack.fbz'], $this->draft_files(), 'the unpacked files were left behind');
+    }
+
+    /**
+     * A file that is no pack leaves nothing of what it unpacked to; the same archive with its list imports.
+     *
+     * @return void
+     */
+    public function test_a_refused_pack_leaves_nothing_unpacked(): void {
+        global $USER;
+        $flexbook = $this->create_flexbook();
+        $draftitemid = file_get_unused_draft_itemid();
+        (new \zip_packer())->archive_to_storage(
+            ['page.txt' => ['hello']],
+            \context_user::instance($USER->id)->id,
+            'user',
+            'draft',
+            $draftitemid,
+            '/',
+            'pack.fbz'
+        );
+
+        try {
+            util::import_pack_from_draft($flexbook->contextid, $flexbook->id, $flexbook->cmid, $flexbook->courseid, $draftitemid);
+            $this->fail('An archive without items.json was imported.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('invalidpack', $e->errorcode);
+        }
+        $this->assertSame(['pack.fbz'], $this->draft_files(), 'the refused archive stayed unpacked');
+
+        // Control: the importer may import here.
+        $this->assertCount(1, $this->import_rows($flexbook, [$this->row()], ['page.txt' => ['hello']])['items']);
+    }
+
+    /**
+     * Two content bank interactions of one pack whose items share a file name are both imported.
+     *
+     * The export keeps the packed files apart by a prefix and gives each item its own file name back, which two
+     * items of one activity can share.
+     *
+     * @return void
+     */
+    public function test_two_items_sharing_a_file_name_are_both_imported(): void {
+        global $CFG, $DB;
+        $h5p = file_get_contents($CFG->dirroot . '/h5p/tests/fixtures/filltheblanks.h5p');
+        $flexbook = $this->create_flexbook();
+        $item = fn(int $id) => $this->row(['id' => $id, 'type' => 'contentbank', 'files' => [
+            ['area' => 'content', 'filename' => 'blanks.h5p', 'formattedfilename' => '$$' . $id . '$$blanks.h5p'],
+        ]]);
+
+        $result = $this->import_rows($flexbook, [$item(5), $item(6)], [
+            '$$5$$blanks.h5p' => [$h5p],
+            '$$6$$blanks.h5p' => [$h5p],
+        ]);
+
+        $this->assertCount(2, $result['items']);
+        $contentids = $DB->get_fieldset_select('flexbook_items', 'contentid', 'annotationid = ?', [$flexbook->id]);
+        $this->assertCount(2, array_unique(array_filter($contentids)), 'each interaction names an item of its own');
+        $this->assertSame(2, $DB->count_records('contentbank_content', [
+            'contextid' => \context_course::instance($flexbook->courseid)->id,
+            'name' => 'blanks.h5p',
+        ]));
+    }
+
+    /**
+     * A pack over either limit, or one whose directory cannot be read, is refused before anything is unpacked.
+     *
+     * @return void
+     */
+    public function test_a_pack_over_the_limits_is_refused_before_unpacking(): void {
+        global $DB, $USER;
+        $flexbook = $this->create_flexbook();
+        $usercontextid = \context_user::instance($USER->id)->id;
+        $draft = function (array $extra) use ($usercontextid): int {
+            $draftitemid = file_get_unused_draft_itemid();
+            $pack = json_encode(['format' => 'flexbook', 'version' => 1, 'items' => [$this->row()]]);
+            (new \zip_packer())->archive_to_storage(
+                ['items.json' => [$pack]] + $extra,
+                $usercontextid,
+                'user',
+                'draft',
+                $draftitemid,
+                '/',
+                'pack.fbz'
+            );
+            return $draftitemid;
+        };
+        $broken = file_get_unused_draft_itemid();
+        get_file_storage()->create_file_from_string([
+            'contextid' => $usercontextid,
+            'component' => 'user',
+            'filearea' => 'draft',
+            'itemid' => $broken,
+            'filepath' => '/',
+            'filename' => 'pack.fbz',
+        ], 'no archive');
+        // Three entries and a thousand bytes, instead of what a real book needs.
+        $limited = new class extends util {
+            /**
+             * Limits a test pack can go over.
+             *
+             * @param int $packsize The size of the pack.
+             * @return int[]
+             */
+            protected static function pack_limits(int $packsize): array {
+                return [3, 1000];
+            }
+        };
+        $import = fn(int $draftitemid) => $limited::import_pack_from_draft(
+            $flexbook->contextid,
+            $flexbook->id,
+            $flexbook->cmid,
+            $flexbook->courseid,
+            $draftitemid
+        );
+        // Compresses to a few bytes, so only its declared size gives it away.
+        $large = ['large.txt' => [str_repeat('a', 1001)]];
+        $many = ['a.txt' => ['a'], 'b.txt' => ['b'], 'c.txt' => ['c']];
+        $cases = [[$draft($large), 'packtoolarge'], [$draft($many), 'packtoolarge'], [$broken, 'invalidpack']];
+        foreach ($cases as [$draftitemid, $code]) {
+            // Written last, so a file left by the refusal is told from one that was there.
+            $before = (int) $DB->get_field_sql('SELECT MAX(id) FROM {files}');
+            try {
+                $import($draftitemid);
+                $this->fail("Imported a pack that should be refused with {$code}");
+            } catch (\moodle_exception $e) {
+                $this->assertSame($code, $e->errorcode);
+            }
+            $this->assertSame($before, (int) $DB->get_field_sql('SELECT MAX(id) FROM {files}'), 'nothing was unpacked');
+        }
+        $this->resetDebugging();
+        $this->assertSame(0, $DB->count_records('flexbook_items'));
+
+        $result = $import($draft(['a.txt' => ['a'], 'b.txt' => ['b']]));
+        $this->assertCount(1, $result['items'], 'the control: a pack at the limit');
+    }
+
+    /**
+     * The limits leave room for a book of many files and for a long video.
+     *
+     * @return void
+     */
+    public function test_the_limits_follow_the_size_of_the_pack(): void {
+        $limits = new \ReflectionMethod(util::class, 'pack_limits');
+        [$entries, $small] = $limits->invoke(null, 1000);
+        $this->assertGreaterThanOrEqual(5000, $entries);
+        $this->assertSame(500 * 1024 * 1024, $small);
+        // A video does not compress: a pack of 2 GB unpacks to about as much.
+        $this->assertGreaterThan(2 * 1024 ** 3, $limits->invoke(null, 2 * 1024 ** 3)[1]);
+    }
+
+    /**
+     * A file whose directory cannot be listed is refused by the size rule itself, before anything is unpacked.
+     *
+     * The rule is asked directly: an import of the same file fails later anyway, for want of its list of items, with
+     * the same code. The control is a file that can be listed.
+     *
+     * @return void
+     */
+    public function test_a_pack_that_cannot_be_listed_is_refused(): void {
+        global $USER;
+        $record = [
+            'contextid' => \context_user::instance($USER->id)->id,
+            'component' => 'user',
+            'filearea' => 'draft',
+            'itemid' => file_get_unused_draft_itemid(),
+            'filepath' => '/',
+        ];
+        $fs = get_file_storage();
+        $broken = $fs->create_file_from_string($record + ['filename' => 'broken.fbz'], 'no archive');
+        $packer = new \zip_packer();
+        $good = $packer->archive_to_storage(['items.json' => ['{}']], ...array_values($record + ['filename' => 'good.fbz']));
+        $this->assertFalse($broken->list_files($packer), 'precondition: it cannot be listed');
+        $this->resetDebugging();
+
+        $rule = new \ReflectionMethod(util::class, 'require_pack_within_limits');
+        $rule->invoke(null, $good, $packer);
+        try {
+            $rule->invoke(null, $broken, $packer);
+            $this->fail('A file that cannot be listed passed the size rule.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('invalidpack', $e->errorcode);
+        }
+        // The packer says what it could not open.
+        $this->resetDebugging();
     }
 }

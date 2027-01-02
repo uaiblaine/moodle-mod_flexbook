@@ -40,6 +40,7 @@ import state from 'mod_flexbook/state';
 import {getMoodleVersion, safeParse} from 'mod_flexbook/utils';
 import ReportBase from 'mod_interactivevideo/report_base';
 import {sanitiseReportHtml} from 'mod_interactivevideo/report_view';
+import {escapeHtml, plainText} from 'mod_interactivevideo/sink_text';
 import * as ReportOutcomes from 'mod_interactivevideo/report_outcomes';
 import {addPictures} from 'mod_interactivevideo/report_picture';
 import {interactionSortValue} from 'mod_interactivevideo/report_sort';
@@ -129,7 +130,7 @@ const init = async(config) => {
                 courseid: courseid,
             }
         }])[0];
-        // The server sends picture markup in these rows; addPictures() leaves such rows as they are.
+        // The rows carry the fields of each picture; addPictures() draws it, with the name escaped.
         return addPictures(safeParse(response.data, []), courseid);
     };
     // In server mode nothing is loaded up front: each draw asks the report page service for its page.
@@ -245,20 +246,24 @@ const init = async(config) => {
     if ($identitycolumn.length > 0) {
         $identitycolumn.each(function() {
             let $this = $(this);
+            // A user field is plain text, which the learner may be able to edit; a custom field's formatted value is
+            // HTML the server rendered. DataTables parses the text it searches as HTML, to decode its entities, so
+            // that is escaped as well as what is displayed.
+            const cellText = (data, type) => (['display', 'filter'].includes(type) ? escapeHtml(data) : data);
             columns.push({
                 data: $(this).attr('id'),
                 render: function(data, type, row) {
                     if (!row.customfields) {
-                        return data;
+                        return cellText(data, type);
                     }
                     let field = row.customfields.find(x => x.shortname === $this.attr('id').replace('profile_field_', ''));
                     if (!field) {
-                        return data;
+                        return cellText(data, type);
                     }
                     if (type === 'display') {
-                        return field.formatted !== undefined ? field.formatted : data;
+                        return field.formatted !== undefined ? field.formatted : cellText(data, type);
                     }
-                    return field.value; // Raw value for filtering/sorting.
+                    return cellText(field.value, type); // The stored value, for filtering and sorting.
                 },
             });
         });
@@ -642,10 +647,11 @@ const init = async(config) => {
         }
         let rowData = tabledata.row($this.closest('tr')).data();
         let userid = rowData.id;
-        let userfullname = rowData.fullname;
+        // The confirmation and the toast insert HTML, and both of these are plain text.
+        let userfullname = escapeHtml(rowData.fullname);
         let recordid = rowData.completionid;
         let cellIndex = $this.index();
-        let title = $this.closest('table').find('th').eq(cellIndex).text();
+        let title = escapeHtml($this.closest('table').find('th').eq(cellIndex).text());
 
         const deleteCompletionData = async() => {
             // A confirmed delete runs once, however often the button is pressed while it does.
@@ -674,7 +680,7 @@ const init = async(config) => {
             if (res.status === 'success') {
                 const resData = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
                 if (resData.error) {
-                    addToast(resData.error, {type: 'error'});
+                    addToast(escapeHtml(resData.error), {type: 'error'});
                     return;
                 }
                 if (serverMode) {
@@ -819,7 +825,7 @@ const init = async(config) => {
         let theAnnotation = itemsdata.find(x => x.id == annotationid);
         // In server mode the table holds one page, which is not the report's population.
         let tabledatajson = serverMode ? null : tabledata.rows().data().toArray();
-        let title = theAnnotation.formattedtitle;
+        let title = escapeHtml(plainText(theAnnotation.formattedtitle));
         const typeIcon = getAnnotationTypeIcon(theAnnotation);
 
         $('#annotation-modal').remove();

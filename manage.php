@@ -30,7 +30,9 @@ $tab = optional_param('tab', 'defaults', PARAM_ALPHA);
 require_course_login($courseid);
 $course = get_course($courseid);
 $coursecontext = context_course::instance($courseid);
-require_capability('mod/flexbook:manage', $coursecontext);
+// As staff: require_course_login() admits a teacher whose own enrolment lapsed as a temporary guest wherever guest
+// access needs no password, and their role still holds :manage.
+\mod_flexbook\local\coursestaff::require_staff($coursecontext, 'mod/flexbook:manage');
 
 $PAGE->set_url(new moodle_url('/mod/flexbook/manage.php', ['courseid' => $courseid, 'tab' => $tab]));
 $PAGE->set_context($coursecontext);

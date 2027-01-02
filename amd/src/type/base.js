@@ -1354,6 +1354,15 @@ export default class Base {
             this.completionid = Number(savedprogress.id);
         }
 
+        /* The activity's state as the server now holds it, before the controls below are drawn from it: the
+           server judges a learner's un-mark and clear by that state, so a delete control drawn from an older one
+           would be refused. The state is in the response's data, and only when the save updated it; otherwise
+           the state the page had stands. */
+        const completion = savedprogress.overallcomplete;
+        if (completion !== undefined && completion !== null) {
+            this.options.isCompleted = Number(completion) > 0;
+        }
+
         this.annotations = this.annotations.map(x => {
             if (x.id == id) {
                 x.completed = action == 'mark-done';
@@ -1369,8 +1378,6 @@ export default class Base {
         if (callback == true) {
             this.completionCallback(this.annotations, thisItem, action, type);
         }
-        let completion = saveProgress.overallcomplete;
-        this.options.isCompleted = completion && completion > 0;
 
         dispatchEvent('completionupdated', {
             annotations: this.annotations,
@@ -1831,6 +1838,11 @@ export default class Base {
             self.addNotification(await getString('progressdeleted', 'mod_flexbook'), 'success', '🗑️');
         } catch (error) {
             window.console.error(error);
+            // The server says why it refused; a lost connection says nothing. The toast takes markup.
+            self.addNotification(
+                escapeHtml(error?.message || await getString('anerroroccured', 'mod_flexbook')),
+                'danger'
+            );
         } finally {
             $message.find('[data-action="refresh"]').find('i').removeClass('fa-spin');
         }

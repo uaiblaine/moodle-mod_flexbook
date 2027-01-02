@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security (version `2026110904`, needs Interactive Video `2026111109`)
+
+These rules were already in force on the 5.3 line. Update Interactive Video first, then this plugin, as soon as possible.
+
+- **A file a learner uploaded is always sent as a download,** as are the public copies of a document. Folders and addresses
+  whose item is not a number are not found, and the default end screen of a course is served only to those who may author it.
+- **The poster and the public copies are no longer served without a login.** The online document viewers open a public copy
+  through a signed link that lasts up to two hours, which Office viewer (`local_ivofficeviewer`) `2026120400` or later gives them.
+- **Separate groups apply to every action on one learner's data,** their files included.
+- **A learner clears or un-marks an interaction only where its settings offer it.** An un-mark keeps the answers, a content type that
+  keeps its own records is never cleared this way, and the player says why when the server refuses.
+- **The interaction form takes no id, context or type from the browser,** and an interaction opens only in its own type's form.
+- **Export, restore, copy and packs use a content bank item only when the person may use it.** A pack is unpacked as the
+  importer's own files, which are removed if the import fails. Two items with one file name import.
+- **A teacher whose own enrolment is suspended or has ended is refused at every staff door.**
+- **The "Report fields" setting limits the report and no longer grants anything.** A chosen field is shown only to a person who would see
+  it elsewhere in Moodle, so email and the other identity fields need "Show user identity" and its permission.
+- **Names and fields a learner can edit are always text in the report,** its search and its dialogues included.
+- **A pack above 5,000 files, or that would unpack to far more than its own size, is refused before it is unpacked.**
+
 ### Fixed
 
 - **`util::quick_edit()` checks the interaction itself.** It trusted its only caller to have tied the id to the posted

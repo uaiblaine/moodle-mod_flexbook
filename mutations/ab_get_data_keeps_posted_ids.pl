@@ -4,7 +4,7 @@ BEGIN {
     $from = q~        foreach ($this->authoritative_fields() as $field => $value) {
             $data->{$field} = $value;
         }
-        if ($this->is_unusable_new_content($data->contentid ?? 0)) {~;
-    $to = q~        if ($this->is_unusable_new_content($data->contentid ?? 0)) {~;
+        /* The id is the stored row's~;
+    $to = q~        /* The id is the stored row's~;
 }
 s/\Q$from\E/$to/;
