@@ -6,6 +6,12 @@ All notable changes to this project will be documented in this file.
 
 Needs Interactive Video `2026122401`.
 
+### Fixed (version `2027010100`)
+
+- **SoundCloud, Bunny Stream and other videos play for learners again.** A video page stayed black for a learner, with no
+  message, while the teacher saw it play: Interactive Video gives a learner the provider's data only for the videos the
+  activity lists, and a flexbook listed none. Videos from Rumble, DynTube and SproutVideo were refused the same way.
+
 ### Fixed (version `2026122401`)
 
 - **Lowering the XP of a page no longer turns part of its answers into all of them.** Half the answers of a page counted in
